@@ -9,6 +9,13 @@ import {
 export const MOBILE_GATEWAY_PROFILE_KEY = 'mobile-gateway-profile'
 export const MOBILE_DEVICE_ID_KEY = 'mobile-device-id'
 
+function assertSecureMobileGatewayUrl(gatewayUrl) {
+  if (new URL(gatewayUrl).protocol === 'https:') return
+  const error = new Error('移动端连接需要 HTTPS Gateway；请使用 Tailnet 或受信任的 HTTPS 反向代理')
+  error.code = 'mobile_gateway_requires_https'
+  throw error
+}
+
 export function parseMobileGatewayProfile(value) {
   if (!value || typeof value !== 'object') return null
   const gatewayUrl = String(value.gatewayUrl || '').trim()
@@ -37,6 +44,7 @@ export function parseMobileGatewayProfile(value) {
 export function mobileGatewayTransport(profile) {
   const parsed = parseMobileGatewayProfile(profile)
   if (!parsed) throw new TypeError('complete mobile Gateway profile is required')
+  assertSecureMobileGatewayUrl(parsed.gatewayUrl)
   return {
     gatewayUrl: parsed.gatewayUrl,
     accessToken: parsed.accessToken,
@@ -56,11 +64,7 @@ export async function pairMobileGateway(pairingUrl, {
   if (decoded.kind === 'direct') {
     const direct = decoded.connection
     const gatewayUrl = gatewayOriginFromWebSocketUrl(direct.websocket_url)
-    if (!gatewayUrl.startsWith('https://') && !isLiteralIpv4GatewayUrl(gatewayUrl)) {
-      const error = new Error('移动端只连接 HTTPS Gateway 或连接码指定的局域网 IPv4 Gateway')
-      error.code = 'mobile_gateway_endpoint_unsafe'
-      throw error
-    }
+    assertSecureMobileGatewayUrl(gatewayUrl)
     return parseMobileGatewayProfile({
       gatewayUrl,
       accessToken: direct.access_token,

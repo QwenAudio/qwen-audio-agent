@@ -19,9 +19,9 @@ import { desktopGatewayEnvironment } from '../desktop/src/gateway-process.mjs'
 const legacyKeys = {
   dashscope: ['DASHSCOPE_API_KEY', 'QWEN_AUDIO_REALTIME_BASE_URL'],
   stepfun: ['STEPFUN_API_KEY', 'STEPFUN_REALTIME_URL'],
-  'gpt-live': ['OPENAI_API_KEY', 'GPT_LIVE_REALTIME_URL'],
-  'google-live': ['GOOGLE_API_KEY', 'GOOGLE_LIVE_REALTIME_URL'],
-  'doubao-seeduplex': ['DOUBAO_API_KEY', 'DOUBAO_SEEDUPLEX_REALTIME_URL'],
+  openai: ['OPENAI_API_KEY', 'GPT_LIVE_REALTIME_URL'],
+  google: ['GOOGLE_API_KEY', 'GOOGLE_LIVE_REALTIME_URL'],
+  volcengine: ['DOUBAO_API_KEY', 'DOUBAO_SEEDUPLEX_REALTIME_URL'],
   'speech-to-speech': ['SPEECH_TO_SPEECH_AUTH_TOKEN', 'SPEECH_TO_SPEECH_REALTIME_URL'],
   'minicpm-o': ['MINICPM_O_AUTH_TOKEN', 'MINICPM_O_REALTIME_URL'],
 }

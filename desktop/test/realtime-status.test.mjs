@@ -23,9 +23,27 @@ test('uses compact realtime provider labels in the desktop status card', () => {
   )
   assert.equal(realtimeStatusLabel('minicpm-o'), '面壁智能')
   assert.equal(realtimeStatusLabel('stepfun'), 'StepFun')
-  assert.equal(realtimeStatusLabel('doubao-seeduplex'), 'Doubao Seeduplex')
+  assert.equal(realtimeStatusLabel('doubao-seeduplex'), '火山引擎')
+  assert.equal(realtimeStatusLabel('volcengine'), '火山引擎')
+  assert.equal(realtimeStatusLabel('google'), 'Google')
+  assert.equal(realtimeStatusLabel('google-live'), 'Google')
+  assert.equal(realtimeStatusLabel('openai'), 'OpenAI')
   assert.equal(realtimeRuntimeLabel('stepfun', 'stepaudio-3-realtime-preview'), 'StepAudio 3 Preview')
   assert.equal(realtimeRuntimeLabel('doubao-seeduplex', '1.2.6.1'), 'Doubao Seeduplex 3.0')
+  assert.equal(realtimeRuntimeLabel('volcengine', '1.2.6.1'), 'Doubao Seeduplex 3.0')
+  assert.equal(realtimeRuntimeLabel('google', 'gemini-3.8-live'), 'Gemini 3.8 Live')
+  assert.equal(realtimeRuntimeLabel('google-live', 'gemini-3.8-live'), 'Gemini 3.8 Live')
+})
+
+test('OpenAI status keeps the model API name and resolves historical provider aliases', () => {
+  for (const provider of ['openai', 'openai-realtime', 'gpt-live', 'openai-live', 'gpt-live-1']) {
+    assert.equal(realtimeStatusLabel(provider), 'OpenAI')
+    assert.equal(realtimeRuntimeLabel(provider, 'gpt-realtime-2.1'), 'GPT Realtime 2.1')
+    assert.equal(realtimeRuntimeLabel(provider, 'gpt-live-1'), 'GPT-Live 1')
+    assert.deepEqual(realtimeModelRuntimeStatus({
+      realtimeProvider: provider, realtimeModel: 'gpt-live-1',
+    }, 'gpt-live-1'), { label: 'GPT-Live 1', mismatch: false })
+  }
 })
 
 test('uses compact gateway and realtime runtime identities', () => {

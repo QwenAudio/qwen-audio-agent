@@ -4,15 +4,200 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { REALTIME_PROVIDERS, realtimeRuntimeEnvironment, realtimeSettingsFromEnvironment } from '../shared/realtime-provider-definitions.mjs'
+import { REALTIME_PROVIDERS, mergeRealtimeEnvironment, mergeRealtimeSettings, realtimeRuntimeEnvironment, realtimeSettingsFromEnvironment } from '../shared/realtime-provider-definitions.mjs'
 import { resolveRealtimeFrontendConfiguration } from '../shared/realtime-provider-catalog.mjs'
 
 const profiles = [
-  { provider: 'doubao-seeduplex', alias: 'seeduplex', modelValue: '1.2.6.1' },
-  { provider: 'gpt-live', alias: 'openai', modelValue: 'gpt-realtime-2.1' },
-  { provider: 'gpt-live-1', alias: 'openai-live', modelValue: 'gpt-live-1' },
-  { provider: 'google-live', alias: 'gemini-live', modelValue: 'gemini-3.8-live' },
+  { provider: 'volcengine', alias: 'seeduplex', modelValue: '1.2.6.1' },
+  { provider: 'openai', alias: 'openai', modelValue: 'gpt-realtime-2.1' },
+  { provider: 'openai', alias: 'openai-live', modelValue: 'gpt-live-1' },
+  { provider: 'google', alias: 'gemini-live', modelValue: 'gemini-3.8-live' },
 ]
+
+test('legacy OpenAI Realtime names normalize without switching APIs or clearing the connection', () => {
+  assert.equal(REALTIME_PROVIDERS.find(provider => provider.key === 'openai').label, 'OpenAI')
+  assert.equal(REALTIME_PROVIDERS.filter(provider => provider.key.startsWith('openai')).length, 1)
+  assert.equal(REALTIME_PROVIDERS.some(provider => provider.key === 'gpt-live'), false)
+  for (const alias of ['gpt-live', 'openai-realtime', 'openai', 'gptlive', 'gpt-realtime']) {
+    const saved = {
+      QWEN_AUDIO_REALTIME_PROVIDER: alias,
+      QWEN_AUDIO_REALTIME_API_KEY: 'realtime-only',
+      QWEN_AUDIO_REALTIME_MODEL: 'gpt-realtime-2.1',
+      QWEN_AUDIO_REALTIME_URL: 'wss://realtime.example/v1/realtime',
+      QWEN_AUDIO_REALTIME_VOICE: 'marin',
+    }
+    const before = resolveRealtimeFrontendConfiguration(saved)
+    const renamed = mergeRealtimeEnvironment(saved, { QWEN_AUDIO_REALTIME_PROVIDER: 'openai' })
+    assert.deepEqual(resolveRealtimeFrontendConfiguration(renamed), before)
+    assert.equal(before.active.provider, 'openai')
+    assert.equal(before.active.adapter, 'openai-realtime')
+    assert.equal(before.active.modelProfile.family, 'openai-realtime')
+    assert.equal(before.credential, 'realtime-only')
+    const serialized = realtimeRuntimeEnvironment(realtimeSettingsFromEnvironment(saved))
+    assert.equal(serialized.QWEN_AUDIO_REALTIME_PROVIDER, 'openai')
+    assert.equal(serialized.QWEN_AUDIO_REALTIME_URL, saved.QWEN_AUDIO_REALTIME_URL)
+    const live = resolveRealtimeFrontendConfiguration(mergeRealtimeEnvironment(saved, {
+      QWEN_AUDIO_REALTIME_PROVIDER: 'openai-live',
+    }))
+    assert.equal(live.active.provider, 'openai')
+    assert.equal(live.active.adapter, 'openai-live')
+    assert.equal(live.active.model, 'gpt-live-1')
+    assert.equal(live.active.endpoint, 'wss://api.openai.com/v1/live/sessions')
+    assert.equal(live.active.voice, '')
+    assert.equal(live.credential, 'realtime-only')
+  }
+})
+
+test('legacy Live provider defaults survive migration and serialization without a model field', () => {
+  for (const alias of ['gpt-live-1', 'gptlive1', 'openai-live']) {
+    const settings = realtimeSettingsFromEnvironment({
+      QWEN_AUDIO_REALTIME_PROVIDER: alias, OPENAI_API_KEY: 'openai-key',
+    })
+    assert.equal(settings.realtimeProvider, 'openai')
+    assert.equal(settings.realtimeModel, 'gpt-live-1')
+    assert.equal(settings.realtimeUrl, 'wss://api.openai.com/v1/live/sessions')
+    const serialized = realtimeRuntimeEnvironment(settings)
+    assert.equal(serialized.QWEN_AUDIO_REALTIME_PROVIDER, 'openai')
+    assert.equal(resolveRealtimeFrontendConfiguration(serialized).active.adapter, 'openai-live')
+    const blank = resolveRealtimeFrontendConfiguration({
+      QWEN_AUDIO_REALTIME_PROVIDER: alias, QWEN_AUDIO_REALTIME_MODEL: '',
+      OPENAI_REALTIME_URL: 'wss://legacy.example/realtime', OPENAI_REALTIME_VOICE: 'marin',
+    })
+    assert.equal(blank.active.adapter, 'openai-live')
+    assert.equal(blank.active.endpoint, 'wss://api.openai.com/v1/live/sessions')
+    assert.equal(blank.active.voice, '')
+  }
+})
+
+test('model switches retain service credentials and reset only protocol-specific settings', () => {
+  const current = {
+    realtimeProvider: 'openai', realtimeApiKey: 'openai-key',
+    realtimeModel: 'gpt-realtime-2.1', realtimeUrl: 'wss://proxy.example/realtime', realtimeVoice: 'marin',
+  }
+  const live = mergeRealtimeSettings(current, { realtimeModel: 'gpt-live-1' })
+  assert.equal(live.realtimeProvider, 'openai')
+  assert.equal(live.realtimeApiKey, 'openai-key')
+  assert.equal(live.realtimeUrl, 'wss://api.openai.com/v1/live/sessions')
+  assert.equal(live.realtimeVoice, '')
+  const realtime = mergeRealtimeSettings(live, { realtimeModel: 'gpt-realtime-2.1' })
+  assert.equal(realtime.realtimeApiKey, 'openai-key')
+  assert.equal(realtime.realtimeUrl, 'wss://api.openai.com/v1/realtime')
+  assert.deepEqual(mergeRealtimeSettings(current, { realtimeModel: current.realtimeModel }), current)
+  const custom = mergeRealtimeSettings(current, {
+    realtimeModel: 'gpt-live-1', realtimeUrl: 'wss://proxy.example/live', realtimeVoice: 'live-voice',
+  })
+  assert.equal(custom.realtimeUrl, 'wss://proxy.example/live')
+  assert.equal(custom.realtimeVoice, 'live-voice')
+  const differentService = mergeRealtimeSettings(current, { realtimeProvider: 'stepfun' })
+  assert.equal(differentService.realtimeApiKey, '')
+})
+
+test('layered environment switches adapters without reusing the prior endpoint', () => {
+  const base = {
+    QWEN_AUDIO_REALTIME_PROVIDER: 'openai', QWEN_AUDIO_REALTIME_API_KEY: 'openai-key',
+    QWEN_AUDIO_REALTIME_MODEL: 'gpt-realtime-2.1',
+    QWEN_AUDIO_REALTIME_URL: 'wss://proxy.example/realtime', QWEN_AUDIO_REALTIME_VOICE: 'marin',
+    GPT_LIVE_REALTIME_URL: 'wss://legacy.example/realtime', GPT_LIVE_REALTIME_VOICE: 'old-voice',
+  }
+  const liveEnv = mergeRealtimeEnvironment(base, { QWEN_AUDIO_REALTIME_MODEL: 'gpt-live-1' })
+  const live = resolveRealtimeFrontendConfiguration(liveEnv)
+  assert.equal(live.credential, 'openai-key')
+  assert.equal(live.active.adapter, 'openai-live')
+  assert.equal(live.active.endpoint, 'wss://api.openai.com/v1/live/sessions')
+  assert.equal(live.active.voice, '')
+  assert.deepEqual(resolveRealtimeFrontendConfiguration(mergeRealtimeEnvironment(liveEnv, {})), live)
+  const custom = resolveRealtimeFrontendConfiguration(mergeRealtimeEnvironment(base, {
+    QWEN_AUDIO_REALTIME_MODEL: 'gpt-live-1', QWEN_AUDIO_REALTIME_URL: 'wss://proxy.example/live',
+    QWEN_AUDIO_REALTIME_VOICE: 'live-voice',
+  }))
+  assert.equal(custom.active.endpoint, 'wss://proxy.example/live')
+  assert.equal(custom.active.voice, 'live-voice')
+  const back = resolveRealtimeFrontendConfiguration(mergeRealtimeEnvironment(liveEnv, {
+    QWEN_AUDIO_REALTIME_MODEL: 'gpt-realtime-2.1',
+  }))
+  assert.equal(back.active.endpoint, 'wss://api.openai.com/v1/realtime')
+  assert.equal(back.credential, 'openai-key')
+})
+
+test('unknown model protocols do not trigger implicit endpoint changes', () => {
+  for (const { provider, modelValue } of profiles) {
+    const current = {
+      realtimeProvider: provider, realtimeModel: 'old-unsupported-model',
+      realtimeUrl: 'wss://router.example/custom/voice', realtimeApiKey: 'router-key',
+    }
+    const repaired = mergeRealtimeSettings(current, { realtimeModel: modelValue })
+    assert.equal(repaired.realtimeUrl, current.realtimeUrl)
+    assert.equal(repaired.realtimeApiKey, current.realtimeApiKey)
+    const unknown = mergeRealtimeSettings(repaired, { realtimeModel: 'another-unknown-model' })
+    assert.equal(unknown.realtimeUrl, current.realtimeUrl)
+    const explicit = mergeRealtimeSettings(current, {
+      realtimeModel: modelValue, realtimeUrl: 'wss://new.example/voice',
+    })
+    assert.equal(explicit.realtimeUrl, 'wss://new.example/voice')
+  }
+})
+
+test('layered model repairs retain connection overrides unless explicitly replaced', () => {
+  for (const { provider, alias, modelValue } of profiles) {
+    const base = {
+      QWEN_AUDIO_REALTIME_PROVIDER: alias, QWEN_AUDIO_REALTIME_MODEL: 'old-unsupported-model',
+      QWEN_AUDIO_REALTIME_URL: 'wss://router.example/custom/voice',
+      QWEN_AUDIO_REALTIME_API_KEY: 'router-key', QWEN_AUDIO_REALTIME_VOICE: 'saved-voice',
+    }
+    const repairedEnv = mergeRealtimeEnvironment(base, { QWEN_AUDIO_REALTIME_MODEL: modelValue })
+    const repaired = resolveRealtimeFrontendConfiguration(repairedEnv)
+    assert.equal(repaired.active.provider, provider)
+    assert.equal(repaired.active.model, modelValue)
+    assert.equal(repaired.active.endpoint, base.QWEN_AUDIO_REALTIME_URL)
+    assert.equal(repaired.active.voice, 'saved-voice')
+    assert.equal(repaired.credential, 'router-key')
+    assert.deepEqual(resolveRealtimeFrontendConfiguration(mergeRealtimeEnvironment(repairedEnv, {})), repaired)
+    const explicit = resolveRealtimeFrontendConfiguration(mergeRealtimeEnvironment(base, {
+      QWEN_AUDIO_REALTIME_MODEL: modelValue, QWEN_AUDIO_REALTIME_URL: 'wss://new.example/voice',
+      QWEN_AUDIO_REALTIME_VOICE: '',
+    }))
+    assert.equal(explicit.active.endpoint, 'wss://new.example/voice')
+    assert.equal(explicit.active.voice, '')
+    assert.equal(explicit.credential, 'router-key')
+    const unknown = resolveRealtimeFrontendConfiguration(mergeRealtimeEnvironment(repairedEnv, {
+      QWEN_AUDIO_REALTIME_MODEL: 'another-unknown-model',
+    }))
+    assert.equal(unknown.active.endpoint, base.QWEN_AUDIO_REALTIME_URL)
+    assert.equal(unknown.active.voice, 'saved-voice')
+  }
+})
+
+test('legacy model variables select Live before resolving model-specific connection fallbacks', () => {
+  for (const modelKey of ['OPENAI_REALTIME_MODEL', 'GPT_LIVE_REALTIME_MODEL']) {
+    const overrides = {
+      [modelKey]: 'gpt-live-1', OPENAI_API_KEY: 'openai-key',
+      GPT_LIVE_API_KEY: 'realtime-only', OPENAI_REALTIME_URL: 'wss://legacy.example/realtime',
+      GPT_LIVE_REALTIME_VOICE: 'marin',
+    }
+    for (const env of [
+      { QWEN_AUDIO_REALTIME_PROVIDER: 'openai', ...overrides },
+      mergeRealtimeEnvironment({ QWEN_AUDIO_REALTIME_PROVIDER: 'openai' }, overrides),
+    ]) {
+      const result = resolveRealtimeFrontendConfiguration(env)
+      assert.equal(result.active.adapter, 'openai-live')
+      assert.equal(result.active.endpoint, 'wss://api.openai.com/v1/live/sessions')
+      assert.equal(result.active.voice, '')
+      assert.equal(result.credential, 'openai-key')
+    }
+  }
+})
+
+test('blank model overrides retain the historical default of a legacy provider', () => {
+  const base = {
+    QWEN_AUDIO_REALTIME_PROVIDER: 'openai-live', QWEN_AUDIO_REALTIME_MODEL: 'gpt-realtime-2.1',
+    QWEN_AUDIO_REALTIME_API_KEY: 'key', QWEN_AUDIO_REALTIME_URL: 'wss://proxy.example/realtime',
+  }
+  const cleared = resolveRealtimeFrontendConfiguration(mergeRealtimeEnvironment(base, { QWEN_AUDIO_REALTIME_MODEL: '' }))
+  assert.equal(cleared.active.model, 'gpt-live-1')
+  assert.equal(cleared.active.endpoint, 'wss://api.openai.com/v1/live/sessions')
+  assert.equal(cleared.credential, 'key')
+})
+
 for(const entry of profiles) {
   test(`${entry.provider} preserves aliases, clearing, isolation and environment round trips`, () => {
     const env = {
@@ -65,7 +250,7 @@ test('server exposes one active frontend connection without changing backend cre
       provider: config.audioProvider, active: config.realtimeModel,
       credential: config.realtimeCredential, backendCredential: config.backends.llm.apiKey,
       providers: listRealtimeProviders().map(provider => provider.key),
-      inactive: ['dashscope', 'gpt-live', 'gpt-live-1', 'google-live'].map(key => providerRuntimeConfiguration(key).credential),
+      inactive: ['dashscope', 'openai-realtime', 'openai-live', 'google-live'].map(key => providerRuntimeConfiguration(key).credential),
     }));
   `
   const env = { ...process.env,

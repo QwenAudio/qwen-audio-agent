@@ -24,7 +24,7 @@ function modelProfile() {
 
 export const stepfunProvider = {
   key: 'stepfun',
-  label: 'StepFun Realtime',
+  label: 'StepFun',
   inputSampleRate: 24000,
   outputSampleRate: 24000,
   createProtocol: createStepFunProtocol,

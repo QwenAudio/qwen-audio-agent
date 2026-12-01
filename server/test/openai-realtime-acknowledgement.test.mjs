@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { RealtimeFrontend } from '../src/voice/realtime-provider.mjs'
-import { gptLiveProvider } from '../src/voice/providers/gpt-live.mjs'
+import { openaiRealtimeProvider } from '../src/voice/providers/openai-realtime.mjs'
 
 const flush = () => new Promise(resolve => setImmediate(resolve))
 
 function harness(t) {
   const sent = [], events = [], settled = []
   const frontend = new RealtimeFrontend({
-    provider: gptLiveProvider,
+    provider: openaiRealtimeProvider,
     onEvent: event => events.push(event),
     onResponseSettled: event => settled.push(event),
   })
@@ -18,9 +18,9 @@ function harness(t) {
   return { frontend, sent, events, settled }
 }
 
-test('GPT-Live correlates concurrent identical context writes by their own item IDs', async t => {
+test('OpenAI Realtime correlates concurrent identical context writes by their own item IDs', async t => {
   const { frontend, sent } = harness(t)
-  const item = gptLiveProvider.protocol.userTextItem('same context')
+  const item = openaiRealtimeProvider.protocol.userTextItem('same context')
   const first = frontend.createConversationItem(item)
   const second = frontend.createConversationItem(item)
   first.catch(() => {})
@@ -47,7 +47,7 @@ test('GPT-Live correlates concurrent identical context writes by their own item 
   assert.ok(sent.every(event => event.type === 'conversation.item.create'))
 })
 
-test('GPT-Live waits for the matching tool receipt without treating it as response completion', async t => {
+test('OpenAI Realtime waits for the matching tool receipt without treating it as response completion', async t => {
   const { frontend, sent, events, settled } = harness(t)
   const outcome = frontend.sendFunctionOutput('call_result', { result: 'done' })
   await flush()

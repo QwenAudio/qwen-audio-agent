@@ -44,7 +44,7 @@ async function service(t, key) {
         this.active = { id, metadata }
         if (key === 'google-live') {
           this.send({ serverContent: { modelTurn: { parts: [{ text: 'reply' }] } } })
-        } else if (key === 'gpt-live-1') {
+        } else if (key === 'openai-live') {
           // Resumes the delegation a tool call left waiting, or opens a new one.
           this.delegation ||= `item_${id}`
           this.send(this.delegated({ type: 'response.created', response: this.active }))
@@ -58,7 +58,7 @@ async function service(t, key) {
           this.send({ type: 'response.text.delta', response_id: id, delta: 'reply' })
           if (key === 'dashscope') {
             this.send({ type: 'response.audio.delta', response_id: id, delta: PCM_REPLY })
-          } else if (key === 'gpt-live') {
+          } else if (key === 'openai-realtime') {
             this.send({ type: 'response.output_audio.delta', response_id: id, delta: PCM_REPLY })
           }
         }
@@ -70,7 +70,7 @@ async function service(t, key) {
         this.active = null
         if (key === 'google-live') {
           this.send({ serverContent: { turnComplete: true, interrupted: status === 'cancelled' } })
-        } else if (key === 'gpt-live-1') {
+        } else if (key === 'openai-live') {
           // Nothing on the Live wire cancels a delegated response.
           this.send(this.delegated({ type: 'response.completed', response }))
           this.delegation = null
@@ -86,7 +86,7 @@ async function service(t, key) {
         const call = { call_id: 'call_contract', name: 'lookup', arguments: '{"q":"test"}' }
         if (key === 'google-live') {
           this.send({ toolCall: { functionCalls: [{ id: call.call_id, name: call.name, args: { q: 'test' } }] } })
-        } else if (key === 'gpt-live-1') {
+        } else if (key === 'openai-live') {
           // The model delegates on its own; only the output item names the call (the
           // arguments-done twin has none). It then waits for the output and a response.create.
           const id = `response_${++this.replies}`
@@ -125,7 +125,7 @@ async function service(t, key) {
         if (key === 'doubao-seeduplex') {
           if (message.items?.some(item => item.role === 'tool')) peer.start()
         } else {
-          if (key === 'gpt-live' && message.item.id.length > 32) {
+          if (key === 'openai-realtime' && message.item.id.length > 32) {
             peer.send({ type: 'error', error: {
               event_id: message.event_id,
               code: 'string_above_max_length',
@@ -134,7 +134,7 @@ async function service(t, key) {
             return
           }
           const item = key === 'stepfun' ? { ...message.item, id: 'server_item' } : message.item
-          peer.send({ type: key === 'gpt-live' ? 'conversation.item.added' : 'conversation.item.created', item })
+          peer.send({ type: key === 'openai-realtime' ? 'conversation.item.added' : 'conversation.item.created', item })
         }
       } else if (message.type === 'response.create') peer.start(message.response?.metadata)
       else if (message.type === 'speech_text_buffer.commit' || message.realtimeInput?.text || message.toolResponse) peer.start()
@@ -147,7 +147,7 @@ async function service(t, key) {
       }
     })
     if (key === 'minicpm-o') peer.send({ type: 'session.queue_done' })
-    else if (!['google-live', 'doubao-seeduplex', 'gpt-live-1'].includes(key)) peer.send({ type: 'session.created', session: {} })
+    else if (!['google-live', 'doubao-seeduplex', 'openai-live'].includes(key)) peer.send({ type: 'session.created', session: {} })
   })
   const base = defaultRealtimeProviderRegistry.resolve(key)
   const provider = {
@@ -187,16 +187,16 @@ async function connect(t, key) {
   return { ...fixture, frontend, events, errors, flush, peer: fixture.connections[0] }
 }
 
-const cases = defaultRealtimeProviderRegistry.list().flatMap(({ key }) => key === 'dashscope'
+const cases = defaultRealtimeProviderRegistry.list().flatMap(({ key, model: defaultModel, provider }) => key === 'dashscope'
   ? [DASHSCOPE_AUDIO_30_REALTIME_MODEL, DASHSCOPE_AUDIO_31_REALTIME_MODEL,
     DASHSCOPE_AUDIO_31_FLASH_REALTIME_MODEL, DASHSCOPE_AUDIO_FLASH_REALTIME_MODEL].map(model => ({ key, model }))
-  : [{ key }])
+  : [{ key, model: defaultModel(), provider }])
 
-for (const { key, model } of cases) {
+for (const { key, model, provider } of cases) {
   test(`${key}${model ? ` / ${model}` : ''}: shared runtime behavior contract`, async t => {
     // Keep every selected profile independent from the developer's config.env.
     const previous = { audioProvider: config.audioProvider, realtimeModel: config.realtimeModel, realtimeVoice: config.realtimeVoice }
-    Object.assign(config, { audioProvider: key, realtimeModel: model || realtimeModelCatalog(key)?.defaultModel || null, realtimeVoice: '' })
+    Object.assign(config, { audioProvider: provider || key, realtimeModel: model || realtimeModelCatalog(key)?.defaultModel || null, realtimeVoice: '' })
     t.after(() => Object.assign(config, previous))
 
     if (key === 'dashscope') {
@@ -261,7 +261,7 @@ for (const { key, model } of cases) {
       assert.equal(peer.replies, before + 1)
       assert.ok(peer.messages.some(message => JSON.stringify(message).includes('call_contract') && JSON.stringify(message).includes('42')))
       assert.equal(frontend.pendingResponses.length, 0)
-      if (key === 'gpt-live') {
+      if (key === 'openai-realtime') {
         assert.ok(events.some(event => event.type === 'response.output_audio.delta' && event.delta === PCM_REPLY))
         const outputIndex = peer.messages.findIndex(message => message.item?.type === 'function_call_output')
         const continuationIndex = peer.messages.findIndex(message => message.type === 'response.create')

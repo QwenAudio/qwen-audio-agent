@@ -87,11 +87,11 @@ function openSocket(frontend, sent = []) {
 }
 
 test('GPT-Live 1 registers with function calling and rejects unsupported model names before connecting', async t => {
-  withConfig(t, { audioProvider: 'gpt-live-1', realtimeModel: 'gpt-live-1', realtimeModelCatalogs: BUILTIN_REALTIME_MODEL_CATALOGS })
-  // The Realtime provider keeps its own aliases; none may resolve here.
-  assert.notEqual(defaultRealtimeProviderRegistry.resolve('gpt-realtime').key, 'gpt-live-1')
+  withConfig(t, { audioProvider: 'openai', realtimeModel: 'gpt-live-1', realtimeModelCatalogs: BUILTIN_REALTIME_MODEL_CATALOGS })
+  // OpenAI selects the protocol adapter from model metadata, not its public ID.
+  assert.equal(defaultRealtimeProviderRegistry.resolve('openai').key, 'openai-live')
   for (const name of ['gpt-live-1', 'gptlive1', 'openai-live', 'GPT-Live-1']) {
-    assert.equal(defaultRealtimeProviderRegistry.resolve(name).key, 'gpt-live-1')
+    assert.equal(defaultRealtimeProviderRegistry.resolve(name).key, 'openai-live')
   }
   const active = describeActiveRealtime('gpt-live-1')
   const { functionCalling, audioInput, audioOutput } = active.modelCapabilities
@@ -100,15 +100,16 @@ test('GPT-Live 1 registers with function calling and rejects unsupported model n
   // Runtime switches: delegation updates, no history item, instructions as items, a per-session voice, interruptions played out, paced speech.
   const flags = { mutableSession: true, restoreConversationContext: false, perResponseInstructions: false, sessionOutputVoice: true, interruptionPlaysOut: true, pacedOutputAudio: true }
   for (const [flag, value] of Object.entries(flags)) assert.equal(gptLive1Provider.capabilities[flag], value, flag)
-  assert.deepEqual(active.modelCatalog.map(profile => profile.id), ['gpt-live-1'])
-  const profile = resolveRealtimeModelProfile('gpt-live-1', 'gpt-live-1')
+  assert.equal(active.provider, 'openai')
+  assert.deepEqual(active.modelCatalog.map(profile => profile.id), ['gpt-realtime-2.1', 'gpt-live-1'])
+  const profile = resolveRealtimeModelProfile('gpt-live-1', 'openai')
   assert.equal(active.modelProfile, profile)
   assert.equal(profile.sessionDefaults.turnDetection, null)
   // Supported models come from provider code, not a user registration file.
-  assert.throws(() => assertRealtimeFrontendModel({ provider: 'gpt-live-1', model: 'live-deployment-a' }), /不属于 gpt-live-1/)
+  assert.throws(() => assertRealtimeFrontendModel({ provider: 'openai', model: 'live-deployment-a' }), /不属于 openai/)
   config.realtimeModel = 'live-deployment-a'
   assert.equal(gptLive1Provider.modelProfile().family, 'unknown')
-  assert.deepEqual(gptLive1Provider.modelCatalog().map(entry => entry.id), ['gpt-live-1'])
+  assert.deepEqual(gptLive1Provider.modelCatalog().map(entry => entry.id), ['gpt-realtime-2.1', 'gpt-live-1'])
   const frontend = new RealtimeFrontend({ provider: gptLive1Provider })
   t.after(() => frontend.close())
   assert.equal(frontend.capabilities.requiresResponseCreated, false)
@@ -130,10 +131,11 @@ test('GPT-Live 1 sends the configured key to the configured Live API endpoint, a
   assert.equal(gptLive1Provider.url(), other)
   assert.deepEqual(gptLive1Provider.headers(), { Authorization: 'Bearer deployment-key' })
   assert.equal(gptLive1Provider.buildSession({ agentContext: {}, sessionOptions: {} }).model, 'gpt-live-1')
-  // Setup takes no OpenAI key meant for another provider.
+  // Both OpenAI APIs share the service credential; unrelated service keys do not qualify.
   const base = { QWEN_AUDIO_REALTIME_PROVIDER: 'gpt-live-1' }
   assert.equal(gatewaySetupStatus({ ...base, QWEN_AUDIO_REALTIME_API_KEY: 'service-key' }).ready, true)
-  const missing = gatewaySetupStatus({ ...base, OPENAI_API_KEY: 'sk-plain', GPT_LIVE_API_KEY: 'sk-plain' })
+  assert.equal(gatewaySetupStatus({ ...base, OPENAI_API_KEY: 'sk-plain' }).ready, true)
+  const missing = gatewaySetupStatus({ ...base, GEMINI_API_KEY: 'google-key' })
   assert.equal(missing.ready, false)
   assert.deepEqual(missing.missing.map(item => item.key), ['QWEN_AUDIO_REALTIME_API_KEY'])
 })

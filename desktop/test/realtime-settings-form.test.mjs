@@ -3,6 +3,8 @@ import test from 'node:test'
 import {
   REALTIME_PROVIDERS,
   REALTIME_SETTING_FIELDS,
+  DEFAULT_OPENAI_REALTIME_URL,
+  DEFAULT_GPT_LIVE_1_REALTIME_URL,
   realtimeSettingsFromProfileState,
   realtimeSettingsProfileState,
   realtimeSettingsValues,
@@ -55,7 +57,8 @@ function formFixture(settings = {}, catalogs = BUILTIN_REALTIME_MODEL_CATALOGS, 
     input.dispatchEvent({ type: 'input' })
     input.dispatchEvent({ type: 'change' })
   }
-  return { document, panel, form, field, slot, changes, change, selectProvider }
+  const providerOptions = () => descendants(pickerRoot).filter(node => node.dataset.value)
+  return { document, panel, form, field, slot, changes, change, selectProvider, providerOptions }
 }
 
 test('all providers share canonical bindings and lossless active drafts', () => {
@@ -196,10 +199,94 @@ test('non-DashScope defaults are shown without creating a voice override', () =>
   assert.equal(field('realtimeVoice').placeholder, 'zh_female_vv_jupiter_bigtts')
   assert.equal(field('realtimeVoice').value, '')
   assert.equal(form.values().realtimeVoice, '')
-  selectProvider('gpt-live')
-  assert.equal(field('realtimeModel').value, BUILTIN_REALTIME_MODEL_CATALOGS['gpt-live'].defaultModel)
+  selectProvider('openai')
+  assert.equal(field('realtimeModel').value, BUILTIN_REALTIME_MODEL_CATALOGS.openai.defaultModel)
   assert.ok(field('realtimeVoice').placeholder)
   assert.equal(field('realtimeVoice').value, '')
+})
+
+test('Google and Volcengine use one canonical picker entry each and retain legacy connection drafts', () => {
+  for (const [canonical, label, model, aliases] of [
+    ['google', 'Google', 'gemini-3.8-live', ['google-live', 'gemini-live', 'googlelive']],
+    ['volcengine', '火山引擎', '1.2.6.1', ['doubao-seeduplex', 'doubao', 'seeduplex']],
+  ]) {
+    for (const alias of aliases) {
+      const { form, field, providerOptions } = formFixture({
+        realtimeProvider: alias, realtimeModel: model, realtimeApiKey: 'saved-key',
+        realtimeUrl: 'wss://saved.example/realtime', realtimeVoice: 'saved-voice',
+      })
+      const options = providerOptions()
+      assert.equal(options.filter(option => option.dataset.value === canonical).length, 1)
+      assert.equal(options.find(option => option.dataset.value === canonical).children[0].textContent, label)
+      assert.equal(options.some(option => aliases.includes(option.dataset.value)), false)
+      assert.equal(form.values().realtimeProvider, canonical)
+      assert.equal(field('realtimeModel').value, model)
+      assert.equal(field('realtimeModel').validationMessage, '')
+      assert.equal(field('realtimeApiKey').value, 'saved-key')
+      assert.equal(field('realtimeUrl').value, 'wss://saved.example/realtime')
+      assert.equal(field('realtimeVoice').value, 'saved-voice')
+    }
+  }
+  const translated = formFixture({ realtimeProvider: 'volcengine' }, BUILTIN_REALTIME_MODEL_CATALOGS, desktopTranslator('en'))
+  assert.equal(translated.providerOptions().find(option => option.dataset.value === 'volcengine').children[0].textContent, 'Volcengine')
+})
+
+test('saved GPT-Live settings load as OpenAI Realtime without losing the connection', () => {
+  const { form, field } = formFixture({
+    realtimeProvider: 'gpt-live',
+    realtimeModel: 'gpt-realtime-2.1',
+    realtimeApiKey: 'saved-realtime-key',
+    realtimeUrl: 'wss://realtime.example/v1/realtime',
+    realtimeVoice: 'marin',
+  })
+  assert.equal(form.values().realtimeProvider, 'openai')
+  assert.equal(field('realtimeModel').value, 'gpt-realtime-2.1')
+  assert.equal(field('realtimeModel').validationMessage, '')
+  assert.equal(field('realtimeApiKey').value, 'saved-realtime-key')
+  assert.equal(field('realtimeUrl').value, 'wss://realtime.example/v1/realtime')
+  assert.equal(field('realtimeVoice').value, 'marin')
+})
+
+test('OpenAI exposes one provider with Realtime and Live models and resets only API-specific fields', () => {
+  const { form, field, change, selectProvider, providerOptions } = formFixture({
+    realtimeProvider: 'openai', realtimeModel: 'gpt-realtime-2.1',
+    realtimeApiKey: 'openai-key', realtimeUrl: 'wss://proxy.example/v1/realtime', realtimeVoice: 'marin',
+  })
+  const choices = providerOptions()
+  assert.equal(choices.filter(option => option.dataset.value === 'openai').length, 1)
+  assert.equal(choices.find(option => option.dataset.value === 'openai').children[0].textContent, 'OpenAI')
+  assert.equal(choices.some(option => /^(?:openai-|gpt-)/.test(option.dataset.value)), false)
+  assert.deepEqual(field('realtimeModel').options.map(option => option.value), ['gpt-realtime-2.1', 'gpt-live-1'])
+
+  change('realtimeModel', 'gpt-live-1')
+  assert.equal(form.values().realtimeProvider, 'openai')
+  assert.equal(field('realtimeApiKey').value, 'openai-key')
+  assert.equal(field('realtimeUrl').value, DEFAULT_GPT_LIVE_1_REALTIME_URL)
+  assert.equal(field('realtimeUrl').placeholder, DEFAULT_GPT_LIVE_1_REALTIME_URL)
+  assert.equal(field('realtimeVoice').value, '')
+  change('realtimeUrl', 'wss://proxy.example/v1/live/sessions')
+  change('realtimeVoice', 'live-voice')
+  selectProvider('stepfun')
+  assert.equal(field('realtimeApiKey').value, '')
+  selectProvider('openai')
+  assert.equal(field('realtimeModel').value, 'gpt-live-1')
+  assert.equal(field('realtimeUrl').value, 'wss://proxy.example/v1/live/sessions')
+  change('realtimeModel', 'gpt-realtime-2.1')
+  assert.equal(field('realtimeUrl').value, DEFAULT_OPENAI_REALTIME_URL)
+  assert.equal(field('realtimeUrl').placeholder, DEFAULT_OPENAI_REALTIME_URL)
+  assert.equal(field('realtimeApiKey').value, 'openai-key')
+  assert.equal(field('realtimeVoice').value, '')
+})
+
+test('legacy Live provider settings keep Live selected when no model was saved', () => {
+  for (const realtimeProvider of ['gpt-live-1', 'gptlive1', 'openai-live']) {
+    const { form, field } = formFixture({ realtimeProvider, realtimeApiKey: 'live-key' })
+    assert.equal(form.values().realtimeProvider, 'openai')
+    assert.equal(field('realtimeModel').value, 'gpt-live-1')
+    assert.equal(field('realtimeModel').validationMessage, '')
+    assert.equal(field('realtimeUrl').value, DEFAULT_GPT_LIVE_1_REALTIME_URL)
+    assert.equal(field('realtimeApiKey').value, 'live-key')
+  }
 })
 
 test('unsupported saved models stay selected, literal and invalid instead of changing to a default', () => {
@@ -213,6 +300,8 @@ test('unsupported saved models stay selected, literal and invalid instead of cha
   assert.match(model.validationMessage, /模型不受支持/)
   assert.doesNotMatch(model.validationMessage, /frontend-models\.json/)
   assert.equal(slot('voice').disabled, true)
+  assert.equal(slot('voice').value, '当前模型未提供音色配置')
+  assert.doesNotMatch(slot('voice').value, /服务端/)
   assert.equal(form.values().realtimeModel, unknown)
   selectProvider('stepfun')
   assert.equal(field('realtimeModel').validationMessage, '')
@@ -221,6 +310,26 @@ test('unsupported saved models stay selected, literal and invalid instead of cha
   change('realtimeModel', 'qwen3.5-omni-plus-realtime')
   assert.equal(field('realtimeModel').validationMessage, '')
   assert.equal(slot('voice').dataset.setting, 'realtimeVoice')
+})
+
+test('repairing an unsupported model preserves its custom endpoint and service credential', () => {
+  for (const [provider, model] of [
+    ['google', 'gemini-3.8-live'],
+    ['openai', 'gpt-live-1'],
+    ['dashscope', 'qwen-audio-3.1-realtime-plus'],
+  ]) {
+    const { form, field, change } = formFixture({
+      realtimeProvider: provider, realtimeModel: 'old-unsupported-model',
+      realtimeUrl: 'wss://router.example/custom/voice', realtimeApiKey: 'router-key',
+    })
+    assert.match(field('realtimeModel').validationMessage, /模型不受支持/)
+    change('realtimeModel', model)
+    assert.equal(field('realtimeModel').validationMessage, '')
+    assert.equal(field('realtimeUrl').value, 'wss://router.example/custom/voice')
+    assert.equal(form.values().realtimeApiKey, 'router-key')
+    form.render()
+    assert.equal(field('realtimeUrl').value, 'wss://router.example/custom/voice')
+  }
 })
 
 test('catalog snapshots stay isolated and language rerender preserves supported models and drafts', () => {
@@ -280,10 +389,37 @@ test('service-owned model and voice rows stay visible but have no writable bindi
     for (const field of fields.filter(field => ['model', 'voice'].includes(field.slot))) {
       assert.equal(field.disabled, true)
       assert.equal(field.key, undefined)
+      assert.equal(field.displayHint, '由服务端配置')
     }
     assert.equal(fields.find(field => field.slot === 'endpoint').disabled, false)
     assert.equal(fields.find(field => field.slot === 'credential').disabled, false)
+    assert.equal(fields.find(field => field.slot === 'credential').placeholder, '可选，用于 Bearer 认证')
+    assert.equal(fields.find(field => field.slot === 'voice').displayValue, '由服务端配置')
   }
+})
+
+test('service-owned fields explain their ownership without disguising unavailable model catalogs', () => {
+  for (const provider of ['minicpm-o', 'speech-to-speech']) {
+    const { slot, field } = formFixture({ realtimeProvider: provider })
+    assert.equal(slot('model').disabled, true)
+    assert.equal(slot('model').title, '由服务端配置')
+    assert.equal(slot('voice').value, '由服务端配置')
+    assert.equal(field('realtimeModel'), undefined)
+    assert.equal(field('realtimeVoice'), undefined)
+  }
+  const { slot, field } = formFixture({ realtimeProvider: 'google' }, {})
+  assert.match(field('realtimeModel').validationMessage, /目录不可用/)
+  assert.equal(slot('voice').value, '当前模型未提供音色配置')
+})
+
+test('an explicitly declared voice field does not require a client-selectable model catalog', () => {
+  const fields = realtimeSettingsFields({
+    key: 'service-owned-model',
+    settings: [{ slot: 'voice', key: 'realtimeVoice', label: '音色', type: 'text', default: 'service-voice' }],
+  }, {})
+  assert.equal(fields.find(field => field.slot === 'model').disabled, true)
+  assert.equal(fields.find(field => field.slot === 'voice').disabled, false)
+  assert.equal(fields.find(field => field.slot === 'voice').placeholder, 'service-voice')
 })
 
 test('a provider without a credential binding gets a disabled API Key row', () => {

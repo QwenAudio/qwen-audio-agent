@@ -267,7 +267,7 @@ export function createRealtimeSessionRuntime({
       emit({
         type: GatewayServerEvent.VOICE_READY,
         inputSampleRate: createdFrontend.provider.inputSampleRate,
-        provider: createdFrontend.provider.key,
+        provider: createdFrontend.provider.provider || createdFrontend.provider.key,
         providerLabel: createdFrontend.provider.label,
         ...(createdFrontend.capabilities?.interruptionPlaysOut ? { interruptionPlaysOut: true } : {}),
         ...(createdFrontend.capabilities?.pacedOutputAudio ? { pacedOutputAudio: true } : {}),

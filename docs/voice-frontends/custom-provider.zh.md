@@ -1,6 +1,6 @@
 # 扩展 Realtime Provider
 
-Realtime Provider 是运行时与实时模型服务之间的适配器，不是客户端，也不是编排运行时本身。业务宿主可以注入自定义 Provider，而不必修改通用会话与后台工作逻辑。下面通过 Gateway 应用入口进行装配。
+运行时扩展 API 中的 Realtime Provider 是协议适配器，不是客户端，也不是编排运行时本身。用户配置中的 Provider 则标识服务，如 `openai`；同一服务的不同模型可以绑定不同的内部 Adapter。业务宿主可以注入自定义 Provider，而不必修改通用会话与后台工作逻辑。下面通过 Gateway 应用入口进行装配。
 
 为已有供应商新增模型支持时，在 `shared/realtime-models/` 下对应的供应商数据文件中维护并补充测试。模型定义与适配参数属于框架代码，不是用户配置；用户只需[选择受支持模型](../configuration/frontend.zh.md#选择受支持模型)。
 
@@ -62,8 +62,14 @@ Provider 和 Protocol 会在注册与建连时校验；缺少方法或返回无�
 
 ## 桌面设置
 
-仓库内置前台的设置统一定义在 `shared/realtime-provider-definitions.mjs`，它不依赖 Node.js，也不包含密钥值或连接实现。在这里声明供应商名称、可配置字段和默认值。各供应商共用当前连接的 `QWEN_AUDIO_REALTIME_*` 环境变量，不需再新增一套 Key、模型、地址和音色变量。供应商专属模型和 API 数据分别位于 `shared/realtime-models/dashscope.mjs`、`stepfun.mjs`、`gpt-live.mjs`、`gpt-live-1.mjs`、`google-live.mjs`、`doubao-seeduplex.mjs`，`shared/realtime-model-catalog.mjs` 是公共入口。这些代码数据定义模型 ID、API 绑定、能力、会话默认参数和接入约束，聚合与解析层不包含供应商具体配置。桌面模型下拉框使用生成的静态支持列表，不接受用户自定义模型记录，也不通过自由输入的模型名称推断支持情况。
+仓库内置前台的设置统一定义在 `shared/realtime-provider-definitions.mjs`，它不依赖 Node.js，也不包含密钥值或连接实现。各服务显式声明名称、可编辑槽位 `fields`、必填槽位 `required` 和默认值，不再通过是否存在模型目录推断是否必填密钥或允许修改模型、音色。各供应商共用当前连接的 `QWEN_AUDIO_REALTIME_*` 环境变量，不需再新增一套 Key、模型、地址和音色变量。
 
-界面显示“服务地址、API Key、模型、音色”四行，分别对应 `endpoint`、`credential`、`model`、`voice` 配置槽位。Provider 只暴露可配置槽位；由上游管理的模型、音色保持禁用。Bearer 令牌使用 API Key 字段。切换供应商时应清空或替换旧连接值，不能将旧凭据发送给另一家服务。旧变量别名只在配置读取边界处理，不进入 Adapter。连接远端 Gateway 时，仍由远端管理前台配置。
+供应商专属模型和 API 数据分别位于 `shared/realtime-models/dashscope.mjs`、`stepfun.mjs`、`openai.mjs`、`google.mjs`、`volcengine.mjs`，`shared/realtime-model-catalog.mjs` 是公共入口。这些代码数据定义模型 ID、Adapter/API 绑定、默认地址、能力、会话默认参数和接入约束，聚合与解析层不包含供应商具体配置。服务开放模型选择时，桌面下拉框使用其静态支持列表，不接受用户自定义模型记录，也不通过自由输入的模型名称推断支持情况。
+
+例如，公开 Provider `openai` 支持 `gpt-realtime-2.1` 和 `gpt-live-1`，模型记录分别绑定 `openai-realtime`、`openai-live`。内置注册表依据绑定选择实现，用户仍只选择供应商和模型，不能配置 Adapter 字段。上面的自定义注册表注入契约保持不变。
+
+同样，`google` 的模型绑定 `google-live`，`volcengine` 的模型绑定 `doubao-seeduplex`。`speech-to-speech` 和 `minicpm-o` 则标识由上游管理模型的服务，不在 Gateway 开放模型选择，也不会因此要求云厂商凭据。
+
+界面显示“服务地址、API Key、模型、音色”四行，分别对应 `endpoint`、`credential`、`model`、`voice` 配置槽位。Provider 只暴露可配置槽位；由上游管理的模型、音色保持禁用。Bearer 令牌使用 API Key 字段。切换供应商时应清空或替换旧连接值，不能将旧凭据发送给另一家服务。同一供应商下换模型保留 Key；跨协议 Adapter 时清空地址和音色覆盖。旧变量别名只在配置读取边界处理，不进入 Adapter。连接远端 Gateway 时，仍由远端管理前台配置。
 
 这份设置定义与运行时适配器分离；宿主注入的自定义 Provider 不会自动注册到桌面设置页。

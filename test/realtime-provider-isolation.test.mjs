@@ -93,3 +93,48 @@ test('CLI model display does not retain the previous provider model across sourc
   'stepaudio-3-realtime-preview')
   assert.equal(resolveConfigModel({ QWEN_AUDIO_REALTIME_PROVIDER: 'minicpm-o' }), '')
 })
+
+test('CLI normalizes legacy OpenAI provider aliases while preserving unrelated configuration', t => {
+  const options = fixture(t)
+  const path = join(options.configDir, 'config.env')
+  writeFileSync(path, encode({
+    QWEN_AUDIO_REALTIME_PROVIDER: 'gpt-live',
+    OPENAI_REALTIME_MODEL: 'gpt-realtime-2.1',
+    OPENAI_REALTIME_URL: 'wss://legacy.example/realtime',
+    OPENAI_REALTIME_VOICE: 'marin',
+    OPENAI_API_KEY: 'service-key',
+    DASHSCOPE_API_KEY: 'backend-key',
+  }))
+  updateRealtimeModelConfig(path, 'gpt-live-1')
+  const after = parseEnv(readFileSync(path, 'utf8'))
+  assert.equal(after.QWEN_AUDIO_REALTIME_PROVIDER, 'openai')
+  assert.equal(after.QWEN_AUDIO_REALTIME_MODEL, 'gpt-live-1')
+  assert.equal(after.OPENAI_REALTIME_URL, 'wss://legacy.example/realtime')
+  assert.equal(after.OPENAI_API_KEY, 'service-key')
+  assert.equal(after.DASHSCOPE_API_KEY, 'backend-key')
+  const reread = resolveRealtimeFrontendConfiguration(after)
+  assert.equal(reread.active.adapter, 'openai-live')
+  assert.equal(reread.active.endpoint, 'wss://api.openai.com/v1/live/sessions')
+  assert.equal(reread.active.voice, '')
+  assert.equal(reread.credential, 'service-key')
+})
+
+test('CLI migrates only a saved Realtime key alias across adapters and respects an explicit blank canonical key', t => {
+  const options = fixture(t)
+  const path = join(options.configDir, 'config.env')
+  for (const canonical of [undefined, '']) {
+    writeFileSync(path, encode({
+      QWEN_AUDIO_REALTIME_PROVIDER: 'gpt-live',
+      GPT_LIVE_API_KEY: '"saved # legacy key" # retained source comment',
+      ...(canonical === undefined ? {} : { QWEN_AUDIO_REALTIME_API_KEY: canonical }),
+    }))
+    updateRealtimeModelConfig(path, 'gpt-live-1', { env: { QWEN_AUDIO_REALTIME_API_KEY: 'process-only-key' } })
+    const content = readFileSync(path, 'utf8')
+    const after = parseEnv(content)
+    assert.doesNotMatch(content, /process-only-key/)
+    assert.equal(after.QWEN_AUDIO_REALTIME_API_KEY, canonical === undefined ? 'saved # legacy key' : '')
+    assert.equal(after.GPT_LIVE_API_KEY, 'saved # legacy key')
+    assert.equal(resolveRealtimeFrontendConfiguration(after).credential, canonical === undefined ? 'saved # legacy key' : '')
+    if (canonical === undefined) assert.match(content, /QWEN_AUDIO_REALTIME_API_KEY="saved # legacy key" # retained source comment/)
+  }
+})

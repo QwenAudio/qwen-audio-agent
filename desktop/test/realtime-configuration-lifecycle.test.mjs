@@ -74,6 +74,24 @@ test('provider-only switches reset connection data rather than reuse a different
   assert.equal(store.ready(), true)
 })
 
+test('switching OpenAI APIs survives desktop restart and selects the same CLI adapter', t => {
+  const { root, env, options, store } = fixture(t)
+  store.save({
+    realtimeProvider: 'openai', realtimeModel: 'gpt-realtime-2.1',
+    realtimeApiKey: 'shared-openai-key', realtimeUrl: 'wss://proxy.example/v1/realtime', realtimeVoice: 'marin',
+  })
+  store.save({ realtimeModel: 'gpt-live-1' })
+  const restarted = createSettingsStore({ ...options, env: {} })
+  assert.equal(restarted.load().realtimeProvider, 'openai')
+  assert.equal(restarted.load().realtimeModel, 'gpt-live-1')
+  assert.equal(restarted.load().realtimeApiKey, 'shared-openai-key')
+  assert.equal(restarted.load().realtimeUrl, 'wss://api.openai.com/v1/live/sessions')
+  assert.equal(restarted.load().realtimeVoice, '')
+  const cli = cliConfiguration(root, options.configDir)
+  assert.equal(cli.active.adapter, 'openai-live')
+  assert.equal(cli.active.signature, resolveRealtimeFrontendConfiguration(env).active.signature)
+})
+
 test('client preferences do not rewrite or reset the active connection', t => {
   const { store, env } = fixture(t)
   store.save({ realtimeProvider: 'stepfun', realtimeApiKey: 'test-key' })

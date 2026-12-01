@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { parseEnv } from 'node:util'
 import test from 'node:test'
 import {
   BUILTIN_REALTIME_MODEL_CATALOGS,
@@ -87,6 +88,92 @@ test('desktop saves built-in Flash and resolves the same fixed profile as the ru
   const before = readFileSync(store.path, 'utf8')
   assert.throws(() => store.save({ realtimeModel: 'unsupported-model', realtimeModelCatalogs: { dashscope: {} } }), /模型/)
   assert.equal(readFileSync(store.path, 'utf8'), before)
+})
+
+test('CLI switches OpenAI APIs on disk without retaining the previous endpoint or voice', t => {
+  const { directory } = fixture(t)
+  const configPath = join(directory, 'config.env')
+  writeFileSync(configPath, [
+    'QWEN_AUDIO_REALTIME_PROVIDER=openai',
+    'QWEN_AUDIO_REALTIME_MODEL=gpt-realtime-2.1',
+    'QWEN_AUDIO_REALTIME_URL=wss://realtime.example/v1/realtime',
+    'QWEN_AUDIO_REALTIME_VOICE=marin',
+    'QWEN_AUDIO_REALTIME_API_KEY=service-key',
+    'BACKEND_CUSTOM_SETTING=keep-me',
+    '',
+  ].join('\n'))
+  for (const [model, adapter, endpoint] of [
+    ['gpt-live-1', 'openai-live', 'wss://api.openai.com/v1/live/sessions'],
+    ['gpt-realtime-2.1', 'openai-realtime', 'wss://api.openai.com/v1/realtime'],
+  ]) {
+    updateRealtimeModelConfig(configPath, model)
+    const saved = parseEnv(readFileSync(configPath, 'utf8'))
+    const reread = resolveRealtimeFrontendConfiguration(saved)
+    assert.equal(reread.active.provider, 'openai')
+    assert.equal(reread.active.model, model)
+    assert.equal(reread.active.adapter, adapter)
+    assert.equal(reread.active.endpoint, endpoint)
+    assert.equal(reread.active.voice, '')
+    assert.equal(reread.credential, 'service-key')
+    assert.equal(saved.BACKEND_CUSTOM_SETTING, 'keep-me')
+  }
+})
+
+test('CLI resets persisted protocol settings even if its environment already selects the target model', t => {
+  const { directory } = fixture(t)
+  const configPath = join(directory, 'config.env')
+  writeFileSync(configPath, [
+    'QWEN_AUDIO_REALTIME_PROVIDER=openai',
+    'QWEN_AUDIO_REALTIME_MODEL=gpt-realtime-2.1',
+    'QWEN_AUDIO_REALTIME_URL=wss://realtime.example/v1/realtime',
+    'QWEN_AUDIO_REALTIME_VOICE=marin',
+    'QWEN_AUDIO_REALTIME_API_KEY=saved-key',
+    '',
+  ].join('\n'))
+  updateRealtimeModelConfig(configPath, 'gpt-live-1', { env: {
+    QWEN_AUDIO_REALTIME_MODEL: 'gpt-live-1', QWEN_AUDIO_REALTIME_API_KEY: 'environment-key',
+  } })
+  const reread = resolveRealtimeFrontendConfiguration(parseEnv(readFileSync(configPath, 'utf8')))
+  assert.equal(reread.active.adapter, 'openai-live')
+  assert.equal(reread.active.endpoint, 'wss://api.openai.com/v1/live/sessions')
+  assert.equal(reread.active.voice, '')
+  assert.equal(reread.credential, 'saved-key', 'model edits do not persist an environment credential')
+})
+
+test('CLI keeps explicit connection settings when changing models on the same adapter', t => {
+  const { directory } = fixture(t)
+  const configPath = join(directory, 'config.env')
+  writeFileSync(configPath, [
+    'QWEN_AUDIO_REALTIME_MODEL=qwen-audio-3.0-realtime-plus',
+    'QWEN_AUDIO_REALTIME_URL=wss://custom.example/realtime',
+    'QWEN_AUDIO_REALTIME_VOICE=custom-voice',
+    'QWEN_AUDIO_REALTIME_API_KEY=service-key',
+    '',
+  ].join('\n'))
+  updateRealtimeModelConfig(configPath, DASHSCOPE_AUDIO_31_FLASH_REALTIME_MODEL)
+  const reread = resolveRealtimeFrontendConfiguration(parseEnv(readFileSync(configPath, 'utf8')))
+  assert.equal(reread.active.model, DASHSCOPE_AUDIO_31_FLASH_REALTIME_MODEL)
+  assert.equal(reread.active.endpoint, 'wss://custom.example/realtime')
+  assert.equal(reread.active.voice, 'custom-voice')
+  assert.equal(reread.credential, 'service-key')
+})
+
+test('CLI repairs an unknown model without guessing its old protocol or rewriting other settings', t => {
+  const { directory } = fixture(t)
+  const configPath = join(directory, 'config.env')
+  writeFileSync(configPath, [
+    'QWEN_AUDIO_REALTIME_PROVIDER=google-live',
+    'QWEN_AUDIO_REALTIME_MODEL=old-unsupported-model',
+    'QWEN_AUDIO_REALTIME_URL=wss://custom.example/live',
+    'QWEN_AUDIO_REALTIME_VOICE=custom-voice',
+    '',
+  ].join('\n'))
+  updateRealtimeModelConfig(configPath, 'gemini-3.8-live')
+  const saved = parseEnv(readFileSync(configPath, 'utf8'))
+  assert.equal(saved.QWEN_AUDIO_REALTIME_PROVIDER, 'google')
+  assert.equal(saved.QWEN_AUDIO_REALTIME_URL, 'wss://custom.example/live')
+  assert.equal(saved.QWEN_AUDIO_REALTIME_VOICE, 'custom-voice')
+  assert.equal(resolveRealtimeFrontendConfiguration(saved).active.adapter, 'google-live')
 })
 
 test('legacy JSON and its path override cannot add models, change Plus defaults or block settings', t => {

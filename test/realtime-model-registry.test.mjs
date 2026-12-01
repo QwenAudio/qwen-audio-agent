@@ -15,7 +15,7 @@ import {
   DEFAULT_DOUBAO_SEEDUPLEX_REALTIME_MODEL,
   DEFAULT_DOUBAO_SEEDUPLEX_REALTIME_VOICE,
   DEFAULT_GOOGLE_LIVE_REALTIME_MODEL,
-  DEFAULT_GPT_LIVE_REALTIME_MODEL,
+  DEFAULT_OPENAI_REALTIME_MODEL,
   DEFAULT_GPT_LIVE_1_REALTIME_MODEL,
   DEFAULT_STEPFUN_REALTIME_MODEL,
   REALTIME_MODEL_BUILTINS,
@@ -53,16 +53,14 @@ test('preserves every built-in ID, label, family, voice, capability and order', 
     ['stepfun', 'QWEN_AUDIO_REALTIME_MODEL', DEFAULT_STEPFUN_REALTIME_MODEL, [
       [DEFAULT_STEPFUN_REALTIME_MODEL, 'StepAudio 3 Realtime Preview', 'stepfun', 'stepaudio', null, 'server_vad', false],
     ]],
-    ['gpt-live', 'QWEN_AUDIO_REALTIME_MODEL', DEFAULT_GPT_LIVE_REALTIME_MODEL, [
-      [DEFAULT_GPT_LIVE_REALTIME_MODEL, 'GPT Realtime 2.1', 'gpt-live', 'gpt-live', null, 'server_vad', false],
+    ['openai', 'QWEN_AUDIO_REALTIME_MODEL', DEFAULT_OPENAI_REALTIME_MODEL, [
+      [DEFAULT_OPENAI_REALTIME_MODEL, 'GPT Realtime 2.1', 'realtime', 'openai-realtime', null, 'server_vad', false],
+      [DEFAULT_GPT_LIVE_1_REALTIME_MODEL, 'GPT-Live 1', 'live', 'openai-live', null, null, false],
     ]],
-    ['gpt-live-1', 'QWEN_AUDIO_REALTIME_MODEL', DEFAULT_GPT_LIVE_1_REALTIME_MODEL, [
-      [DEFAULT_GPT_LIVE_1_REALTIME_MODEL, 'GPT-Live 1', 'gpt-live-1', 'gpt-live-1', null, null, false],
-    ]],
-    ['google-live', 'QWEN_AUDIO_REALTIME_MODEL', DEFAULT_GOOGLE_LIVE_REALTIME_MODEL, [
+    ['google', 'QWEN_AUDIO_REALTIME_MODEL', DEFAULT_GOOGLE_LIVE_REALTIME_MODEL, [
       [DEFAULT_GOOGLE_LIVE_REALTIME_MODEL, 'Gemini 3.8 Live', 'google-live', 'google-live', null, 'server_vad', true],
     ]],
-    ['doubao-seeduplex', 'QWEN_AUDIO_REALTIME_MODEL', DEFAULT_DOUBAO_SEEDUPLEX_REALTIME_MODEL, [
+    ['volcengine', 'QWEN_AUDIO_REALTIME_MODEL', DEFAULT_DOUBAO_SEEDUPLEX_REALTIME_MODEL, [
       [DEFAULT_DOUBAO_SEEDUPLEX_REALTIME_MODEL, 'Doubao Seeduplex 3.0 Realtime', 'doubao-seeduplex', 'doubao-seeduplex', DEFAULT_DOUBAO_SEEDUPLEX_REALTIME_VOICE, 'server_vad', false],
     ]],
   ]
@@ -78,6 +76,9 @@ test('preserves every built-in ID, label, family, voice, capability and order', 
       const profile = resolveRealtimeModelProfile(id, provider)
       assert.deepEqual(profile, {
         id, label, api, family,
+        adapter: ['openai', 'google', 'volcengine'].includes(provider) ? family : provider,
+        endpoint: provider === 'openai' ? (api === 'live'
+          ? 'wss://api.openai.com/v1/live/sessions' : 'wss://api.openai.com/v1/realtime') : null,
         sessionDefaults: { voice, turnDetection: vad ? { type: vad } : null },
         modelCapabilities: visual ? visualCapabilities : audioCapabilities,
         transportCapabilities: visual ? visualTransport : audioTransport,
@@ -141,11 +142,13 @@ test('provider declarations and catalogs are immutable and consistent', () => {
 })
 
 test('unknown models remain display-only without name-based API inference', () => {
-  for (const provider of ['dashscope', 'stepfun', 'gpt-live', 'gpt-live-1', 'google-live', 'doubao-seeduplex', 'no-provider']) {
+  for (const provider of ['dashscope', 'stepfun', 'openai', 'google', 'volcengine', 'no-provider']) {
     const profile = resolveRealtimeModelProfile('qwen3.8-omni-future', provider)
     assert.equal(profile.id, 'qwen3.8-omni-future')
     assert.equal(profile.label, profile.id)
     assert.equal(profile.api, null)
+    assert.equal(profile.adapter, null)
+    assert.equal(profile.endpoint, null)
     assert.equal(profile.family, 'unknown')
     assert.equal(profile.sessionDefaults.voice, null)
     assert.equal(profile.sessionDefaults.turnDetection, null)
@@ -163,10 +166,9 @@ test('shared catalog only aggregates provider-owned model declarations', async (
   const modules = [
     ['dashscope', 'dashscopeModels'],
     ['stepfun', 'stepfunModels'],
-    ['gpt-live', 'gptLiveModels'],
-    ['gpt-live-1', 'gptLive1Models'],
-    ['google-live', 'googleLiveModels'],
-    ['doubao-seeduplex', 'doubaoSeeduplexModels'],
+    ['openai', 'openaiModels'],
+    ['google', 'googleLiveModels'],
+    ['volcengine', 'doubaoSeeduplexModels'],
   ]
   for (const [provider, exportName] of modules) {
     const owned = await import('../shared/realtime-models/' + provider + '.mjs')
@@ -177,14 +179,17 @@ test('shared catalog only aggregates provider-owned model declarations', async (
 })
 
 test('Live and Realtime models retain separate APIs and turn-detection semantics', () => {
-  const live = resolveRealtimeModelProfile(undefined, 'gpt-live-1')
-  const realtime = resolveRealtimeModelProfile(undefined, 'gpt-live')
+  const live = resolveRealtimeModelProfile('gpt-live-1', 'openai')
+  const realtime = resolveRealtimeModelProfile(undefined, 'openai')
   assert.equal(live.id, DEFAULT_GPT_LIVE_1_REALTIME_MODEL)
-  assert.equal(live.family, 'gpt-live-1')
+  assert.equal(live.family, 'openai-live')
+  assert.equal(live.adapter, 'openai-live')
+  assert.equal(live.endpoint, 'wss://api.openai.com/v1/live/sessions')
   assert.equal(live.sessionDefaults.turnDetection, null)
-  assert.equal(realtime.id, DEFAULT_GPT_LIVE_REALTIME_MODEL)
-  assert.equal(realtime.family, 'gpt-live')
+  assert.equal(realtime.id, DEFAULT_OPENAI_REALTIME_MODEL)
+  assert.equal(realtime.family, 'openai-realtime')
+  assert.equal(realtime.adapter, 'openai-realtime')
+  assert.equal(realtime.endpoint, 'wss://api.openai.com/v1/realtime')
   assert.deepEqual(realtime.sessionDefaults.turnDetection, { type: 'server_vad' })
-  assert.equal(resolveRealtimeModelProfile(live.id, 'gpt-live').family, 'unknown')
-  assert.equal(resolveRealtimeModelProfile(realtime.id, 'gpt-live-1').family, 'unknown')
+  assert.equal(resolveRealtimeModelProfile('gpt-live-future', 'openai').adapter, null)
 })

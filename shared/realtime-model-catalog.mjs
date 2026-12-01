@@ -2,25 +2,22 @@
 // own model declarations; this module assembles and queries the immutable data.
 import { DEFAULT_DASHSCOPE_REALTIME_MODEL, dashscopeModels } from './realtime-models/dashscope.mjs'
 import { stepfunModels } from './realtime-models/stepfun.mjs'
-import { gptLiveModels } from './realtime-models/gpt-live.mjs'
-import { gptLive1Models } from './realtime-models/gpt-live-1.mjs'
-import { googleLiveModels } from './realtime-models/google-live.mjs'
-import { doubaoSeeduplexModels } from './realtime-models/doubao-seeduplex.mjs'
+import { openaiModels } from './realtime-models/openai.mjs'
+import { googleLiveModels } from './realtime-models/google.mjs'
+import { doubaoSeeduplexModels } from './realtime-models/volcengine.mjs'
 
 export * from './realtime-models/dashscope.mjs'
 export * from './realtime-models/stepfun.mjs'
-export * from './realtime-models/gpt-live.mjs'
-export * from './realtime-models/gpt-live-1.mjs'
-export * from './realtime-models/google-live.mjs'
-export * from './realtime-models/doubao-seeduplex.mjs'
+export * from './realtime-models/openai.mjs'
+export * from './realtime-models/google.mjs'
+export * from './realtime-models/volcengine.mjs'
 
 export const REALTIME_MODEL_BUILTINS = Object.freeze({
   dashscope: dashscopeModels,
   stepfun: stepfunModels,
-  'gpt-live': gptLiveModels,
-  'gpt-live-1': gptLive1Models,
-  'google-live': googleLiveModels,
-  'doubao-seeduplex': doubaoSeeduplexModels,
+  openai: openaiModels,
+  google: googleLiveModels,
+  volcengine: doubaoSeeduplexModels,
 })
 
 // Model parameters come only from provider code, never from user configuration.
@@ -35,6 +32,8 @@ export const BUILTIN_REALTIME_MODEL_CATALOGS = Object.freeze(Object.fromEntries(
         id,
         label: model.label,
         api: model.api,
+        adapter: preset.adapter || provider,
+        endpoint: preset.endpoint || null,
         family: preset.family,
         sessionDefaults: Object.freeze({
           voice: model.voice,
@@ -67,7 +66,7 @@ const UNKNOWN_SESSION_CONSTRAINTS = Object.freeze({})
 
 function unknownModelProfile(id) {
   return Object.freeze({
-    id, label: id, api: null, family: 'unknown',
+    id, label: id, api: null, adapter: null, endpoint: null, family: 'unknown',
     sessionDefaults: UNKNOWN_SESSION_DEFAULTS,
     modelCapabilities: UNKNOWN_MODEL_CAPABILITIES,
     transportCapabilities: UNKNOWN_TRANSPORT_CAPABILITIES,

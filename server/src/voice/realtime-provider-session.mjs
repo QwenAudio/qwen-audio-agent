@@ -34,7 +34,11 @@ export class RealtimeProviderSession {
     reconnectBackoff = new ReconnectBackoff(),
   }) {
     this.providerRegistry = providerRegistry
-    this.providerKey = providerRegistry.resolve(defaultProvider).key
+    const initialProvider = providerRegistry.resolve(defaultProvider)
+    // Registry keys identify adapters; public supplier IDs need not be aliases
+    // in an SDK registry, and can be shared by several different adapters.
+    this.adapterKey = initialProvider.key
+    this.providerKey = initialProvider.provider || initialProvider.key
     this.getAgentContext = getAgentContext
     this.getSessionOptions = getSessionOptions
     this.shouldReconnect = shouldReconnect
@@ -88,7 +92,7 @@ export class RealtimeProviderSession {
 
   provider() {
     return this.frontend?.provider
-      ?? this.providerRegistry.resolve(this.providerKey)
+      ?? this.providerRegistry.resolve(this.adapterKey)
   }
 
   classifyError(message) {
@@ -97,8 +101,9 @@ export class RealtimeProviderSession {
 
   switchProvider(providerName) {
     const requested = this.providerRegistry.resolve(providerName)
-    if (requested.key === this.providerKey) return false
-    this.providerKey = requested.key
+    if (requested.key === this.adapterKey) return false
+    this.adapterKey = requested.key
+    this.providerKey = requested.provider || requested.key
     this.blockedError = ''
     this.detach({ clearAudio: false })
     return true
@@ -182,15 +187,19 @@ export class RealtimeProviderSession {
     if (this.blockedError) return Promise.reject(new Error(this.blockedError))
     if (this.ready) return Promise.resolve()
     if (this.connectPromise) return this.connectPromise
+    // Built-in registries may resolve a different adapter after a model change.
+    const selected = this.providerRegistry.resolve(this.adapterKey)
+    this.adapterKey = selected.key
+    this.providerKey = selected.provider || selected.key
     this.onConnectionState({
       state: 'connecting',
       provider: this.providerKey,
     })
     const connectStartedAt = Date.now()
-    this.logger.info('realtime.connecting', { provider: this.providerKey })
+    this.logger.info('realtime.connecting', { provider: this.providerKey, adapter: this.adapterKey })
     let createdFrontend
     createdFrontend = this.createFrontend({
-      providerName: this.providerKey,
+      providerName: this.adapterKey,
       providerRegistry: this.providerRegistry,
       agentContext: this.getAgentContext(),
       sessionOptions: this.getSessionOptions(),
@@ -212,12 +221,13 @@ export class RealtimeProviderSession {
         this.blockedError = ''
         this.connectedAt = Date.now()
         this.logger.info('realtime.connected', {
-          provider: createdFrontend.provider.key,
+          provider: createdFrontend.provider.provider || createdFrontend.provider.key,
+          adapter: createdFrontend.provider.key,
           durationMs: this.connectedAt - connectStartedAt,
         })
         this.onConnectionState({
           state: 'connected',
-          provider: createdFrontend.provider.key,
+          provider: createdFrontend.provider.provider || createdFrontend.provider.key,
         })
         this.onConnected(createdFrontend)
         this.pendingAudio.forEach(audio => createdFrontend.appendAudio(audio))
@@ -230,7 +240,8 @@ export class RealtimeProviderSession {
       .catch(error => {
         if (this.frontend !== createdFrontend) return
         this.logger.error('realtime.connect_failed', {
-          provider: createdFrontend.provider.key,
+          provider: createdFrontend.provider.provider || createdFrontend.provider.key,
+          adapter: createdFrontend.provider.key,
           durationMs: Date.now() - connectStartedAt,
           error,
         })
@@ -245,7 +256,7 @@ export class RealtimeProviderSession {
         if (classification !== 'capacity_busy') {
           this.onConnectionState({
             state: 'unavailable',
-            provider: createdFrontend.provider.key,
+            provider: createdFrontend.provider.provider || createdFrontend.provider.key,
             message: error.message,
           })
         }
@@ -275,7 +286,8 @@ export class RealtimeProviderSession {
     }
     if (classification !== 'inactivity') {
       this.logger.warn('realtime.provider_error', {
-        provider: createdFrontend.provider.key,
+        provider: createdFrontend.provider.provider || createdFrontend.provider.key,
+        adapter: createdFrontend.provider.key,
         classification,
         error,
       })
@@ -295,7 +307,8 @@ export class RealtimeProviderSession {
     if (this.frontend !== createdFrontend) return
     const connectedMs = this.connectedAt ? Date.now() - this.connectedAt : 0
     this.logger.warn('realtime.closed', {
-      provider: createdFrontend.provider.key,
+      provider: createdFrontend.provider.provider || createdFrontend.provider.key,
+      adapter: createdFrontend.provider.key,
       connectedMs,
       blocked: Boolean(this.blockedError),
     })

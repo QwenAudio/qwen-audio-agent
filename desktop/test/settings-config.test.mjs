@@ -3,12 +3,14 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
   applySettingsEnvironment,
+  mergeSettingsPatch,
   normalizeSettings,
   parseSettings,
   realtimeSettingsConfigured,
   realtimeSettingsConfiguration,
   updateSettingsContent,
 } from '../src/settings-config.mjs'
+import { DEFAULT_OPENAI_REALTIME_URL, DEFAULT_GPT_LIVE_1_REALTIME_URL } from '../../shared/realtime-provider-definitions.mjs'
 
 const REALTIME_DEFAULTS = {
   wakeShortcut: 'CommandOrControl+Shift+Space',
@@ -26,6 +28,103 @@ const BACKEND_CONNECTION_DEFAULTS = {
 }
 
 const DESKTOP_LANGUAGE_DEFAULT = { language: 'auto' }
+
+test('Google and Volcengine legacy aliases preserve the full connection when saved canonically', () => {
+  for (const [canonical, model, aliases] of [
+    ['google', 'gemini-3.8-live', ['google-live', 'gemini-live', 'googlelive']],
+    ['volcengine', '1.2.6.1', ['doubao-seeduplex', 'doubao', 'seeduplex']],
+  ]) {
+    for (const alias of aliases) {
+      const expected = {
+        realtimeProvider: canonical, realtimeModel: model,
+        realtimeApiKey: `${canonical}-key`, realtimeUrl: `wss://${canonical}.example/realtime`,
+        realtimeVoice: `${canonical}-voice`,
+      }
+      const content = [
+        `QWEN_AUDIO_REALTIME_PROVIDER=${alias}`, `QWEN_AUDIO_REALTIME_MODEL=${model}`,
+        `QWEN_AUDIO_REALTIME_API_KEY=${expected.realtimeApiKey}`, `QWEN_AUDIO_REALTIME_URL=${expected.realtimeUrl}`,
+        `QWEN_AUDIO_REALTIME_VOICE=${expected.realtimeVoice}`, '',
+      ].join('\n')
+      const loaded = parseSettings(content)
+      const saved = updateSettingsContent(content, { realtimeProvider: canonical })
+      for (const settings of [loaded, parseSettings(saved), normalizeSettings({ ...expected, realtimeProvider: alias })]) {
+        for (const [key, value] of Object.entries(expected)) assert.equal(settings[key], value, `${alias}: ${key}`)
+      }
+      assert.match(saved, new RegExp(`^QWEN_AUDIO_REALTIME_PROVIDER=${canonical}$`, 'm'))
+      assert.equal(realtimeSettingsConfigured(loaded), true)
+    }
+  }
+})
+
+test('OpenAI legacy provider names preserve their model and connection across loading and saving', () => {
+  for (const [alias, model, endpoint] of [
+    ['gpt-live', 'gpt-realtime-2.1', DEFAULT_OPENAI_REALTIME_URL],
+    ['openai-realtime', 'gpt-realtime-2.1', DEFAULT_OPENAI_REALTIME_URL],
+    ['gpt-live-1', 'gpt-live-1', DEFAULT_GPT_LIVE_1_REALTIME_URL],
+    ['openai-live', 'gpt-live-1', DEFAULT_GPT_LIVE_1_REALTIME_URL],
+  ]) {
+    const content = `QWEN_AUDIO_REALTIME_PROVIDER=${alias}\nQWEN_AUDIO_REALTIME_API_KEY=saved-key\n`
+    const parsed = parseSettings(content)
+    const fromEnvironment = parseSettings('', {
+      QWEN_AUDIO_REALTIME_PROVIDER: alias, QWEN_AUDIO_REALTIME_API_KEY: 'saved-key',
+    })
+    const normalized = normalizeSettings({ realtimeProvider: alias, realtimeApiKey: 'saved-key' })
+    const saved = updateSettingsContent(content, { realtimeVoice: 'selected-voice' })
+    for (const settings of [parsed, fromEnvironment, normalized, parseSettings(saved)]) {
+      assert.equal(settings.realtimeProvider, 'openai', alias)
+      assert.equal(settings.realtimeModel, model, alias)
+      assert.equal(settings.realtimeUrl, endpoint, alias)
+      assert.equal(settings.realtimeApiKey, 'saved-key', alias)
+    }
+    assert.match(saved, /^QWEN_AUDIO_REALTIME_PROVIDER=openai$/m)
+  }
+})
+
+test('OpenAI model edits keep the service key but reset endpoint and voice when the API changes', () => {
+  const initial = normalizeSettings({
+    realtimeProvider: 'openai', realtimeModel: 'gpt-realtime-2.1',
+    realtimeApiKey: 'openai-key', realtimeUrl: 'wss://proxy.example/v1/realtime', realtimeVoice: 'marin',
+  })
+  const live = mergeSettingsPatch(initial, { realtimeModel: 'gpt-live-1' })
+  assert.equal(live.realtimeProvider, 'openai')
+  assert.equal(live.realtimeApiKey, 'openai-key')
+  assert.equal(live.realtimeUrl, DEFAULT_GPT_LIVE_1_REALTIME_URL)
+  assert.equal(live.realtimeVoice, '')
+  const back = mergeSettingsPatch(live, { realtimeModel: 'gpt-realtime-2.1' })
+  assert.equal(back.realtimeApiKey, 'openai-key')
+  assert.equal(back.realtimeUrl, DEFAULT_OPENAI_REALTIME_URL)
+
+  const explicit = mergeSettingsPatch(initial, {
+    realtimeModel: 'gpt-live-1', realtimeUrl: 'wss://proxy.example/v1/live/sessions', realtimeVoice: 'live-voice',
+  })
+  assert.equal(explicit.realtimeUrl, 'wss://proxy.example/v1/live/sessions')
+  assert.equal(explicit.realtimeVoice, 'live-voice')
+  assert.equal(explicit.realtimeApiKey, 'openai-key')
+
+  const content = updateSettingsContent('', initial)
+  const saved = parseSettings(updateSettingsContent(content, { realtimeModel: 'gpt-live-1' }))
+  assert.equal(saved.realtimeApiKey, 'openai-key')
+  assert.equal(saved.realtimeUrl, DEFAULT_GPT_LIVE_1_REALTIME_URL)
+  assert.equal(saved.realtimeVoice, '')
+  const env = applySettingsEnvironment(initial, {})
+  applySettingsEnvironment({ realtimeModel: 'gpt-live-1' }, env)
+  assert.equal(env.QWEN_AUDIO_REALTIME_API_KEY, 'openai-key')
+  assert.equal(env.QWEN_AUDIO_REALTIME_URL, DEFAULT_GPT_LIVE_1_REALTIME_URL)
+  assert.equal(env.QWEN_AUDIO_REALTIME_VOICE, '')
+})
+
+test('model overrides from the config file reset another OpenAI API inherited from the environment', () => {
+  const parsed = parseSettings('QWEN_AUDIO_REALTIME_MODEL=gpt-live-1\n', {
+    QWEN_AUDIO_REALTIME_PROVIDER: 'openai', QWEN_AUDIO_REALTIME_MODEL: 'gpt-realtime-2.1',
+    QWEN_AUDIO_REALTIME_API_KEY: 'environment-key', QWEN_AUDIO_REALTIME_URL: DEFAULT_OPENAI_REALTIME_URL,
+    QWEN_AUDIO_REALTIME_VOICE: 'marin',
+  })
+  assert.equal(parsed.realtimeProvider, 'openai')
+  assert.equal(parsed.realtimeModel, 'gpt-live-1')
+  assert.equal(parsed.realtimeApiKey, 'environment-key')
+  assert.equal(parsed.realtimeUrl, DEFAULT_GPT_LIVE_1_REALTIME_URL)
+  assert.equal(parsed.realtimeVoice, '')
+})
 
 test('round-trips StepFun settings and detects only active provider changes', () => {
   const content = updateSettingsContent('QWEN_AUDIO_REALTIME_API_KEY=keep\n', {
@@ -373,7 +472,7 @@ test('reads and updates the Doubao Seeduplex desktop configuration', () => {
     '',
   ].join('\n'))
 
-  assert.equal(settings.realtimeProvider, 'doubao-seeduplex')
+  assert.equal(settings.realtimeProvider, 'volcengine')
   assert.equal(settings.realtimeApiKey, 'doubao-key')
   assert.equal(settings.realtimeUrl, 'wss://doubao.example/realtime')
   assert.equal(settings.realtimeModel, '1.2.6.1')
@@ -381,7 +480,7 @@ test('reads and updates the Doubao Seeduplex desktop configuration', () => {
   assert.equal(realtimeSettingsConfigured(settings), true)
 
   const content = updateSettingsContent('', settings)
-  assert.match(content, /QWEN_AUDIO_REALTIME_PROVIDER=doubao-seeduplex/)
+  assert.match(content, /QWEN_AUDIO_REALTIME_PROVIDER=volcengine/)
   assert.match(content, /QWEN_AUDIO_REALTIME_API_KEY=doubao-key/)
   assert.match(content, /QWEN_AUDIO_REALTIME_URL=wss:\/\/doubao\.example\/realtime/)
   assert.match(content, /QWEN_AUDIO_REALTIME_VOICE=doubao-voice/)

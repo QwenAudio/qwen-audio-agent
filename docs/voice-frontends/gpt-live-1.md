@@ -2,7 +2,7 @@
 
 qwen-audio-agent can use OpenAI's GPT-Live 1 as a cloud voice frontend. It is a
 full-duplex voice model on the Live API, a different protocol from the Realtime
-API behind `gpt-live`: it listens while it speaks and delegates reasoning and
+API used by GPT Realtime: it listens while it speaks and delegates reasoning and
 tools to a Responses model. Gateway still owns frontend tools, memory,
 reminders, task delegation, and backend-Agent orchestration.
 
@@ -11,7 +11,7 @@ reminders, task delegation, and backend-Agent orchestration.
 Edit the user configuration file shown by `qwenaudio config`:
 
 ```dotenv
-QWEN_AUDIO_REALTIME_PROVIDER=gpt-live-1
+QWEN_AUDIO_REALTIME_PROVIDER=openai
 QWEN_AUDIO_REALTIME_API_KEY=your-openai-key
 QWEN_AUDIO_REALTIME_MODEL=gpt-live-1
 QWEN_AUDIO_REALTIME_URL=
@@ -21,9 +21,14 @@ QWEN_AUDIO_REALTIME_VOICE=
 | Optional setting | Default | Description |
 | --- | --- | --- |
 | `QWEN_AUDIO_REALTIME_URL` | `wss://api.openai.com/v1/live/sessions` | Live API WebSocket endpoint |
-| `QWEN_AUDIO_REALTIME_MODEL` | `gpt-live-1` | Voice model; choose from the [framework-supported models](../configuration/frontend.md#select-a-supported-model) |
 | `QWEN_AUDIO_REALTIME_VOICE` | Empty | Service default (`marin`), or a voice supported by the model |
 | `GPT_LIVE_1_DELEGATION_MODEL` | `gpt-6-luna` | Responses model that reasons and calls Gateway tools |
+
+Set `QWEN_AUDIO_REALTIME_MODEL=gpt-live-1` explicitly: the `openai` provider defaults
+to `gpt-realtime-2.1`. The model definition selects the internal `openai-live`
+adapter and Live endpoint; no adapter setting is needed. This integration uses
+Responses delegation, not Client delegation. When switching from Realtime in a
+configuration file, keep the API key but clear or replace the URL and voice.
 
 The Live API marks no turn or response boundaries, so the adapter places them
 by the timing below. The defaults are provisional, taken from live sessions; set
@@ -38,7 +43,7 @@ value that is not a number is ignored.
 | `GPT_LIVE_1_INPUT_IDLE_MS` | `2000` | Quiet that completes a user utterance |
 
 Desktop exposes the endpoint, key, model, and voice fields under
-**Voice frontend → GPT-Live 1**. Restart a terminal Gateway after editing the
+**Voice frontend → OpenAI**, with **GPT-Live 1** selected as the model. Restart a terminal Gateway after editing the
 file; for an installed service, run `qwenaudio gateway restart`.
 
 ## Integration boundary
@@ -145,6 +150,6 @@ availability are governed by OpenAI's current Live API documentation.
 
 ## Read next
 
-- [GPT-Live / OpenAI Realtime](gpt-live.md)
+- [OpenAI Realtime](openai-realtime.md)
 - [Frontend configuration reference](../configuration/frontend.md)
 - [Custom Provider](custom-provider.md)

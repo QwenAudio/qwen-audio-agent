@@ -2,6 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { RealtimeProviderSession } from '../src/voice/realtime-provider-session.mjs'
 import { RealtimeConfigurationError } from '../src/voice/realtime-errors.mjs'
+import { createRealtimeProviderRegistry, defaultRealtimeProviderRegistry } from '../src/voice/providers/registry.mjs'
+import { openaiLiveProvider } from '../src/voice/providers/openai-live.mjs'
+import { openaiRealtimeProvider } from '../src/voice/providers/openai-realtime.mjs'
+import { config } from '../src/core/config.mjs'
 
 function deferred() {
   let resolve
@@ -18,6 +22,8 @@ function harness({
   shouldReconnect = false,
   maxPendingAudioChunks = 2,
   sessionOptions = {},
+  registry,
+  defaultProvider = 'dashscope',
 } = {}) {
   const calls = []
   const frontends = []
@@ -39,7 +45,7 @@ function harness({
       classifyError: () => 'other',
     },
   }
-  const providerRegistry = {
+  const providerRegistry = registry || {
     resolve(name) {
       const profile = profiles[name]
       if (!profile) throw new Error(`unknown provider: ${name}`)
@@ -50,7 +56,7 @@ function harness({
     const connection = deferred()
     const frontend = {
       options,
-      provider: profiles[options.providerName],
+      provider: providerRegistry.resolve(options.providerName),
       ready: false,
       connect: () => {
         calls.push(['connect', options.providerName])
@@ -81,7 +87,7 @@ function harness({
   }
   const runtime = new RealtimeProviderSession({
     providerRegistry,
-    defaultProvider: 'dashscope',
+    defaultProvider,
     getAgentContext: () => ({ client: { locale: 'zh-CN' } }),
     getSessionOptions: () => (
       typeof sessionOptions === 'function' ? sessionOptions() : sessionOptions
@@ -111,6 +117,85 @@ function harness({
   })
   return { runtime, calls, frontends }
 }
+
+test('SDK sessions retain an adapter lookup key without requiring its public provider alias', async () => {
+  const registry = createRealtimeProviderRegistry({ providers: [openaiLiveProvider], defaultProvider: 'openai-live' })
+  assert.throws(() => registry.resolve('openai'), /不支持/)
+  const { runtime, frontends, calls } = harness({
+    registry, defaultProvider: 'openai-live', connectMode: 'resolve',
+  })
+  assert.equal(runtime.adapterKey, 'openai-live')
+  assert.equal(runtime.providerKey, 'openai')
+  assert.equal(runtime.provider(), openaiLiveProvider)
+  assert.equal(runtime.status().provider, 'openai')
+  await runtime.ensure()
+  assert.equal(frontends[0].options.providerName, 'openai-live')
+  assert.equal(frontends[0].provider, openaiLiveProvider)
+  assert.deepEqual(calls.filter(([name]) => name === 'state'), [
+    ['state', { state: 'connecting', provider: 'openai' }],
+    ['state', { state: 'connected', provider: 'openai' }],
+  ])
+  frontends[0].triggerError(new Error('temporary provider error'))
+  frontends[0].triggerClose()
+  for (const [, , details] of calls.filter(([name]) => name.startsWith('log.'))) {
+    assert.equal(details.provider, 'openai')
+    assert.equal(details.adapter, 'openai-live')
+  }
+  runtime.close()
+})
+
+test('switching SDK adapters within one provider rebuilds the connection', async () => {
+  const registry = createRealtimeProviderRegistry({ providers: [openaiRealtimeProvider, openaiLiveProvider] })
+  const { runtime, frontends, calls } = harness({
+    registry, defaultProvider: 'openai-live', connectMode: 'resolve',
+  })
+  await runtime.ensure()
+  assert.equal(runtime.switchProvider('openai-realtime'), true)
+  assert.equal(runtime.providerKey, 'openai')
+  assert.equal(runtime.adapterKey, 'openai-realtime')
+  assert.equal(runtime.ready, false)
+  assert.equal(runtime.provider(), openaiRealtimeProvider)
+  assert.ok(calls.some(([name, key]) => name === 'close' && key === 'openai-live'))
+  await runtime.ensure()
+  assert.equal(frontends[1].provider, openaiRealtimeProvider)
+  assert.equal(runtime.switchProvider('openai-realtime'), false)
+  runtime.close()
+})
+
+test('failed SDK connections report public provider identity and log the adapter separately', async () => {
+  const registry = createRealtimeProviderRegistry({ providers: [openaiLiveProvider] })
+  const { runtime, calls } = harness({
+    registry, defaultProvider: 'openai-live', connectMode: 'reject',
+  })
+  await assert.rejects(runtime.ensure(), /connect failed/)
+  const [, , details] = calls.find(([, event]) => event === 'realtime.connect_failed')
+  assert.equal(details.provider, 'openai')
+  assert.equal(details.adapter, 'openai-live')
+  assert.deepEqual(calls.find(([name, state]) => name === 'state' && state.state === 'unavailable'), [
+    'state', { state: 'unavailable', provider: 'openai', message: 'connect failed' },
+  ])
+  runtime.close()
+})
+
+test('reconnecting a built-in session resolves the current model adapter', async t => {
+  const previous = { audioProvider: config.audioProvider, realtimeModel: config.realtimeModel }
+  t.after(() => Object.assign(config, previous))
+  Object.assign(config, { audioProvider: 'openai', realtimeModel: 'gpt-realtime-2.1' })
+  const { runtime, frontends } = harness({
+    registry: defaultRealtimeProviderRegistry, defaultProvider: 'openai', connectMode: 'resolve',
+  })
+  t.after(() => runtime.close())
+  await runtime.ensure()
+  assert.equal(frontends[0].provider, openaiRealtimeProvider)
+  runtime.detach()
+  config.realtimeModel = 'gpt-live-1'
+  await runtime.ensure()
+  assert.equal(frontends[1].provider, openaiLiveProvider)
+  assert.equal(runtime.adapterKey, 'openai-live')
+  assert.equal(runtime.providerKey, 'openai')
+  assert.equal(runtime.status().provider, 'openai')
+  assert.equal(runtime.switchProvider('openai'), false)
+})
 
 test('passes session options into every provider connection attempt', async () => {
   const { runtime, frontends } = harness({

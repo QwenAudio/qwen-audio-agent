@@ -658,8 +658,3 @@ export const config = {
     { min: 0, max: 86_400 },
   ) * 1000,
 }
-
-export function realtimeUrl(baseUrl, model) {
-  const separator = baseUrl.includes('?') ? '&' : '?'
-  return `${baseUrl}${separator}model=${encodeURIComponent(model)}`
-}

@@ -11,30 +11,37 @@ export function gatewayStatusLabel(value) {
   }
 }
 
+function realtimeProviderDefinition(provider) {
+  const key = String(provider || DEFAULT_REALTIME_PROVIDER).trim().toLowerCase()
+  return REALTIME_PROVIDERS.find(item => item.key === key || item.aliases.includes(key))
+}
+
 export function realtimeStatusLabel(provider) {
-  const definition = REALTIME_PROVIDERS.find(item => item.key === (provider || DEFAULT_REALTIME_PROVIDER))
+  const definition = realtimeProviderDefinition(provider)
   return definition?.displayLabel || definition?.label || provider
 }
 
 export function realtimeModelStatusLabel(model, provider = 'dashscope', runtimeProfile) {
   const value = String(model || '').trim()
   if (!value) return ''
+  const definition = realtimeProviderDefinition(provider)
   const profile = runtimeProfile?.id === value && typeof runtimeProfile.label === 'string' && runtimeProfile.label.trim()
-    ? runtimeProfile : resolveRealtimeModelProfile(value, provider)
-  return profile.family === 'unknown'
+    ? runtimeProfile : resolveRealtimeModelProfile(value, definition?.key || provider)
+  return profile.family === 'unknown' || definition?.key === 'openai'
     ? profile.label
     : profile.label.replace(/\s+Realtime\b/i, '')
 }
 
 export function realtimeRuntimeLabel(provider, model, runtimeProfile) {
-  const definition = REALTIME_PROVIDERS.find(item => item.key === provider)
+  const definition = realtimeProviderDefinition(provider)
   if (definition?.modelLabel) return definition.modelLabel
-  if (!realtimeModelCatalog(provider)) return realtimeStatusLabel(provider)
+  if (!realtimeModelCatalog(definition?.key || provider)) return realtimeStatusLabel(provider)
   return realtimeModelStatusLabel(model, provider, runtimeProfile) || realtimeStatusLabel(provider)
 }
 
 export function realtimeModelRuntimeStatus(health, expectedModel = '') {
-  if (health?.realtimeProvider && !realtimeModelCatalog(health.realtimeProvider)) {
+  const provider = realtimeProviderDefinition(health?.realtimeProvider)?.key || health?.realtimeProvider
+  if (health?.realtimeProvider && !realtimeModelCatalog(provider)) {
     return { label: '', mismatch: false }
   }
   const actualModel = String(

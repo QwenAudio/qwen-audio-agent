@@ -10,12 +10,11 @@
 | --- | --- | --- | --- |
 | Qwen Audio / Omni 3.5 / Omni 3.8 | `dashscope`（默认） | DashScope API Key；Omni 3.8 还需业务空间专属地址 | [Audio 语音](../voice-frontends/qwen-audio-realtime.zh.md) / [Omni 视觉](../voice-frontends/qwen-omni-realtime.zh.md) |
 | StepAudio 3 | `stepfun` | StepFun API Key | [StepFun](../voice-frontends/stepfun.zh.md) |
-| OpenAI Realtime | `gpt-live` | OpenAI API Key | [GPT-Live](../voice-frontends/gpt-live.zh.md) |
-| OpenAI Live API | `gpt-live-1` | OpenAI API Key | [GPT-Live 1](../voice-frontends/gpt-live-1.zh.md) |
-| Gemini Live | `google-live` | Google API Key | [Google Live](../voice-frontends/google-live.zh.md) |
-| 豆包 Seeduplex | `doubao-seeduplex` | 豆包 API Key | 模型、音色与服务地址配置见下表 |
-| Hugging Face speech-to-speech | `speech-to-speech` | 先启动服务；默认 `ws://127.0.0.1:8765/v1/realtime` | [本地模型链路](../voice-frontends/speech-to-speech.zh.md) |
-| MiniCPM-o 4.5 | `minicpm-o` | 先启动服务；默认 `ws://127.0.0.1:8006/v1/realtime?mode=audio` | [音频 / 视频模式及限制](../voice-frontends/minicpm-o.zh.md) |
+| OpenAI | `openai` | OpenAI API Key | [GPT Realtime](../voice-frontends/openai-realtime.zh.md) / [GPT Live](../voice-frontends/gpt-live-1.zh.md) |
+| Google | `google` | Google API Key | [Gemini Live](../voice-frontends/google-live.zh.md) |
+| 火山引擎 | `volcengine` | 火山引擎语音 API Key | 豆包 Seeduplex 的模型、音色与服务地址见下表 |
+| speech-to-speech 服务 | `speech-to-speech` | 先启动服务；默认 `ws://127.0.0.1:8765/v1/realtime` | [自行部署模型链路](../voice-frontends/speech-to-speech.zh.md) |
+| 面壁智能 / MiniCPM-o 服务 | `minicpm-o` | 先启动服务或取得兼容地址；本机默认 `ws://127.0.0.1:8006/v1/realtime?mode=audio` | [音频 / 视频模式及限制](../voice-frontends/minicpm-o.zh.md) |
 
 例如，使用默认前台：
 
@@ -39,6 +38,8 @@ QWEN_AUDIO_REALTIME_VOICE=
 
 所有前台使用相同的五个字段，只描述当前连接，不分别保存每家供应商的配置。切换供应商时，同时替换 Key 和模型，清空或替换地址、音色。前台凭据与后台、搜索、记忆服务的凭据独立。
 
+**Provider 标识供应商或服务，能否选择模型由该服务的能力决定。** 例如，先选择 `openai`，再选择 `gpt-realtime-2.1` 或 `gpt-live-1`。框架根据模型定义选择对应协议适配器；Adapter 是内部实现，不是第三个用户配置项，也不会根据模型名称猜测协议。speech-to-speech 和 MiniCPM-o 的模型由上游服务管理，Gateway 不提供模型选择。
+
 ## 连接配置
 
 | 字段 | 含义 |
@@ -46,7 +47,7 @@ QWEN_AUDIO_REALTIME_VOICE=
 | `QWEN_AUDIO_REALTIME_PROVIDER` | 供应商，默认 `dashscope` |
 | `QWEN_AUDIO_REALTIME_MODEL` | 模型 ID；留空使用供应商默认模型 |
 | `QWEN_AUDIO_REALTIME_API_KEY` | 当前服务的凭据 |
-| `QWEN_AUDIO_REALTIME_URL` | WebSocket 服务地址；留空使用供应商默认值 |
+| `QWEN_AUDIO_REALTIME_URL` | WebSocket 服务地址；留空使用所选模型或供应商的默认值 |
 | `QWEN_AUDIO_REALTIME_VOICE` | 指定音色；留空使用模型或服务默认值 |
 
 各供应商的默认值：
@@ -55,12 +56,13 @@ QWEN_AUDIO_REALTIME_VOICE=
 | --- | --- | --- |
 | `dashscope` | `qwen-audio-3.1-realtime-plus` | `wss://dashscope.aliyuncs.com/api-ws/v1/realtime` |
 | `stepfun` | `stepaudio-3-realtime-preview` | `wss://api.stepfun.com/v1/realtime` |
-| `gpt-live` | `gpt-realtime-2.1` | `wss://api.openai.com/v1/realtime` |
-| `gpt-live-1` | `gpt-live-1` | `wss://api.openai.com/v1/live/sessions` |
-| `google-live` | `gemini-3.8-live` | `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` |
-| `doubao-seeduplex` | `1.2.6.1` | `wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue` |
+| `openai` | `gpt-realtime-2.1` | `wss://api.openai.com/v1/realtime` |
+| `google` | `gemini-3.8-live` | `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` |
+| `volcengine` | `1.2.6.1` | `wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue` |
 | `speech-to-speech` | 上游配置 | `ws://127.0.0.1:8765/v1/realtime` |
 | `minicpm-o` | 上游配置 | `ws://127.0.0.1:8006/v1/realtime?mode=audio` |
+
+`openai` 选择 `gpt-live-1` 时，默认地址改为 `wss://api.openai.com/v1/live/sessions`。桌面版在同一供应商下换模型会保留 API Key；若协议适配器改变，会清空地址和音色覆盖，改用新模型默认值；`qwenaudio config set --realtime-model` 也遵循这一跨协议重置规则。直接编辑配置文件时，需自行清空或替换这两项。
 
 speech-to-speech 与 MiniCPM-o 的模型、音色由上游服务管理，应留空；服务启用 Bearer 认证时才需填写 API Key。Qwen3.8 Omni 必须填写[业务空间专属地址](../voice-frontends/qwen-omni-realtime.zh.md#配置)，不能使用 DashScope 公共默认地址。统一配置不改变各服务的协议和能力限制，这些差异仍由 Provider adapter 处理。GPT-Live 1 另读取 `GPT_LIVE_1_DELEGATION_MODEL`，即它委托的 Responses 模型（默认 `gpt-6-luna`），以及[其指南](../voice-frontends/gpt-live-1.zh.md#配置)中的四个时间参数。
 
@@ -116,6 +118,10 @@ qwenaudio config set --realtime-model qwen-audio-3.1-realtime-flash
 前台扩展工具另行配置：[搜索](../guides/web-search.zh.md)、[MCP](../reference/frontend-mcp.zh.md)、[OpenAPI](../reference/frontend-openapi.zh.md)。
 
 ## 旧配置排查
+
+OpenAI 的旧 Provider 值仍可读取：`gpt-live`、`openai-realtime`、`gptlive`、`gpt-realtime` 保持 Realtime 默认模型；`gpt-live-1`、`openai-live`、`gptlive1` 保持 Live 默认模型。通过配置设置保存后，统一为 `openai` 和对应模型。旧值 `gpt-live` 不会因此切换到 Live API。
+
+旧 Provider 值 `google-live`、`doubao-seeduplex` 也保持可读，保存后分别统一为 `google`、`volcengine`。模型 ID、凭据和 API 行为不变；`google-live`、`doubao-seeduplex` 仅作为内部协议 Adapter 标识保留。
 
 供应商专属的旧前台变量仅兼容读取，上述五个统一字段优先，包括显式留空。旧文件若同时含有统一的模型/音色字段和其他供应商的模型/音色字段，需将当前所选供应商需要的值写入统一字段。Omni 原有的 `QWEN_OMNI_REALTIME_VOICE` 应移至 `QWEN_AUDIO_REALTIME_VOICE`。
 

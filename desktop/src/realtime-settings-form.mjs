@@ -1,4 +1,4 @@
-import { REALTIME_PROVIDERS, REALTIME_SETTING_SLOTS, realtimeSettingsProfileState, realtimeSettingsFromProfileState, realtimeProfileFieldKey } from '../../shared/realtime-provider-definitions.mjs'
+import { REALTIME_PROVIDERS, REALTIME_SETTING_SLOTS, realtimeSettingsProfileState, realtimeSettingsFromProfileState, realtimeProfileFieldKey, mergeRealtimeSettings } from '../../shared/realtime-provider-definitions.mjs'
 import { realtimeModelCatalog, resolveRealtimeModelProfile } from '../../shared/realtime-model-catalog.mjs'
 import { createSettingsPicker } from './settings-picker.mjs'
 
@@ -7,19 +7,23 @@ export function realtimeSettingsFields(provider, values, catalogs) {
   const profile = model ? resolveRealtimeModelProfile(values[model.key], provider.key, catalogs) : null
   return REALTIME_SETTING_SLOTS.map(slot => {
     const field = provider.settings.find(field => field.slot === slot.slot
-      && (slot.slot !== 'voice' || profile?.api))
+      && (slot.slot !== 'voice' || !model || profile?.api))
     if (!field) {
+      const serviceManaged = !model && ['model', 'voice'].includes(slot.slot)
       return {
         ...slot, key: undefined, disabled: true,
         displayValue: slot.slot === 'model' ? provider.modelLabel || '由服务端配置'
-          : slot.slot === 'voice' && model ? '当前模型未提供音色配置' : '当前前台不支持配置',
+          : serviceManaged ? '由服务端配置'
+            : slot.slot === 'voice' && model ? '当前模型未提供音色配置' : '当前前台不支持配置',
+        displayHint: serviceManaged ? '由服务端配置' : '当前前台不支持配置',
       }
     }
     return {
       ...field, disabled: false,
       placeholder: field.slot === 'voice'
         ? profile?.sessionDefaults.voice || field.placeholder || field.default || '模型默认音色'
-        : field.placeholder || field.default,
+        : field.slot === 'endpoint' ? profile?.endpoint || field.placeholder || field.default
+          : field.placeholder || field.default,
     }
   })
 }
@@ -58,7 +62,7 @@ export function createRealtimeSettingsForm({ pickerRoot, panel, onChange, openEx
 
   function renderPicker() {
     picker.render({
-      title: translate('选择实时语音引擎'), value: state.activeProvider,
+      title: translate('供应商'), value: state.activeProvider,
       options: REALTIME_PROVIDERS.map(provider => ({
         value: provider.key, label: translate(provider.displayLabel || provider.label),
         keywords: `${provider.label} ${translate(provider.description)} ${provider.aliases.join(' ')}`,
@@ -81,7 +85,7 @@ export function createRealtimeSettingsForm({ pickerRoot, panel, onChange, openEx
       input.disabled = true
       input.dataset.settingUnavailable = ''
       input.value = translate(field.displayValue)
-      input.title = translate('当前前台不支持配置')
+      input.title = translate(field.displayHint)
       row.append(label, input)
       return row
     }
@@ -119,17 +123,22 @@ export function createRealtimeSettingsForm({ pickerRoot, panel, onChange, openEx
       input.setCustomValidity(supported ? '' : translate('模型不受支持，请选择列表中的模型'))
     }
     validateModel()
+    const updateValue = () => {
+      if (field.type === 'model') {
+        const next = realtimeSettingsProfileState(mergeRealtimeSettings(values(), { [field.key]: input.value }))
+        state.profiles[provider.key] = { ...next.profiles[provider.key] }
+      } else state.profiles[provider.key][realtimeProfileFieldKey(field)] = input.value
+    }
     input.addEventListener('input', () => {
-      state.profiles[provider.key][realtimeProfileFieldKey(field)] = input.value
+      updateValue()
       validateModel()
       renderPicker()
       onChange()
     })
     input.addEventListener('change', () => {
-      state.profiles[provider.key][realtimeProfileFieldKey(field)] = input.value
+      updateValue()
       validateModel()
       if (field.type === 'model') {
-        state.profiles[provider.key].voice = ''
         render()
         panel.querySelector(`[data-setting="${field.key}"]`)?.focus()
       }

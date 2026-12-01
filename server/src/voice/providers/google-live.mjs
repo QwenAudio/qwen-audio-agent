@@ -14,10 +14,10 @@ import {
 } from '../../frontend/frontend-tools.mjs'
 import { createGoogleLiveProtocol } from './google-live-protocol.mjs'
 
-const connection = providerRuntimeConfiguration('google-live')
+const connection = providerRuntimeConfiguration('google-live', { provider: 'google' })
 
 function modelProfile() {
-  return resolveRealtimeModelProfile(connection.model, 'google-live', config.realtimeModelCatalogs)
+  return resolveRealtimeModelProfile(connection.model, 'google', config.realtimeModelCatalogs)
 }
 
 function googleLiveUrl() {
@@ -59,7 +59,8 @@ function userTextItem(text) {
 
 export const googleLiveProvider = {
   key: 'google-live',
-  label: 'Google Live',
+  provider: 'google',
+  label: 'Google',
   aliases: ['google', 'gemini-live', 'googlelive'],
   inputSampleRate: 16000,
   outputSampleRate: 24000,
@@ -76,10 +77,10 @@ export const googleLiveProvider = {
 
   model: () => connection.model,
   modelProfile,
-  modelCatalog: () => realtimeModelCatalog('google-live', config.realtimeModelCatalogs).profiles,
+  modelCatalog: () => realtimeModelCatalog('google', config.realtimeModelCatalogs).profiles,
   voice: () => String(connection.voice || '').trim() || modelProfile().sessionDefaults.voice,
   isConfigured: () => connection.configured,
-  missingConfigurationMessage: '请先选择 google-live 并配置 QWEN_AUDIO_REALTIME_API_KEY',
+  missingConfigurationMessage: '请先选择 google 并配置 QWEN_AUDIO_REALTIME_API_KEY',
   connectTimeoutMessage: '连接 Google Live 超时',
   url: googleLiveUrl,
   headers: () => ({}),

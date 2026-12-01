@@ -1,7 +1,7 @@
 # GPT-Live 1（OpenAI Live API）
 
 qwen-audio-agent 可以把 OpenAI 的 GPT-Live 1 作为云端语音前台。它是走 Live API 的全双工语音模型，
-与 `gpt-live` 使用的 Realtime API 是两套协议：边听边说，把推理和工具调用委托给一个 Responses 模型。
+与 GPT Realtime 使用的 Realtime API 是两套协议：边听边说，把推理和工具调用委托给一个 Responses 模型。
 Gateway 仍负责前台工具、记忆、提醒、任务委派和后台 Agent 编排。
 
 ## 配置
@@ -9,7 +9,7 @@ Gateway 仍负责前台工具、记忆、提醒、任务委派和后台 Agent �
 编辑 `qwenaudio config` 显示的用户配置文件：
 
 ```dotenv
-QWEN_AUDIO_REALTIME_PROVIDER=gpt-live-1
+QWEN_AUDIO_REALTIME_PROVIDER=openai
 QWEN_AUDIO_REALTIME_API_KEY=your-openai-key
 QWEN_AUDIO_REALTIME_MODEL=gpt-live-1
 QWEN_AUDIO_REALTIME_URL=
@@ -19,9 +19,13 @@ QWEN_AUDIO_REALTIME_VOICE=
 | 可选配置 | 默认值 | 说明 |
 | --- | --- | --- |
 | `QWEN_AUDIO_REALTIME_URL` | `wss://api.openai.com/v1/live/sessions` | Live API WebSocket 端点 |
-| `QWEN_AUDIO_REALTIME_MODEL` | `gpt-live-1` | 语音模型；从框架[受支持模型](../configuration/frontend.zh.md#选择受支持模型)中选择 |
 | `QWEN_AUDIO_REALTIME_VOICE` | 空 | 使用服务默认音色（`marin`），或填写模型支持的音色 |
 | `GPT_LIVE_1_DELEGATION_MODEL` | `gpt-6-luna` | 负责推理并调用 Gateway 工具的 Responses 模型 |
+
+必须显式设置 `QWEN_AUDIO_REALTIME_MODEL=gpt-live-1`，因为 `openai` 的默认模型是
+`gpt-realtime-2.1`。模型定义会选用内部 `openai-live` Adapter 和 Live 默认地址，
+无需配置 Adapter。当前接入使用 Responses 委派，不是 Client 委派。手动编辑配置从
+Realtime 切换过来时，保留 API Key，清空或替换地址和音色。
 
 Live API 不标出轮次和 response 边界，Adapter 按下列时间参数划分。默认值是依据真实会话定的暂定值，
 可按部署调整。单位为毫秒，取值限制在 100–10,000；非数字的值会被忽略。
@@ -33,7 +37,7 @@ Live API 不标出轮次和 response 边界，Adapter 按下列时间参数划�
 | `GPT_LIVE_1_INPUT_SEGMENT_GAP_MS` | `1200` | 用户语音间隔超过它，后面的话算新的一句 |
 | `GPT_LIVE_1_INPUT_IDLE_MS` | `2000` | 安静多久算用户这句话说完 |
 
-桌面端在 **语音前台 → GPT-Live 1** 下暴露服务地址、API Key、模型、音色四个字段。
+桌面端选择 **语音前台 → OpenAI**，再选择 **GPT-Live 1** 模型，即可配置服务地址、API Key 和音色。
 终端 Gateway 修改文件后需重启；若是已安装的后台服务，执行 `qwenaudio gateway restart`。
 
 ## 集成边界
@@ -98,6 +102,6 @@ GPT-Live 1 倾向于说指令所用的语言；OpenAI 的 Live 提示词指南�
 
 ## 继续阅读
 
-- [GPT-Live / OpenAI Realtime](gpt-live.zh.md)
+- [OpenAI Realtime](openai-realtime.zh.md)
 - [前台配置参考](../configuration/frontend.zh.md)
 - [自定义 Provider](custom-provider.zh.md)

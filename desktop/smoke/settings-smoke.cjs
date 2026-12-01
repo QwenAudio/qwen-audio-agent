@@ -14,7 +14,7 @@ module.exports = async function settingsSmoke({ BrowserWindow, ipcMain }) {
   } = await import('../../shared/realtime-model-catalog.mjs')
   let catalogSnapshot = realtimeModelCatalogs
   let realtimeConfigurationPending = false
-  let settings = { ...parseSettings('', {}), agentProtocol: 'qwen' }
+  let settings = { ...parseSettings('', {}), agentProtocol: 'qwen', language: 'zh-CN' }
   let saves = 0
   let runtimeRequests = 0
   let liveModelProfile = null
@@ -108,12 +108,50 @@ module.exports = async function settingsSmoke({ BrowserWindow, ipcMain }) {
     await evaluate(`(() => {
       setRealtimeField('realtimeApiKey', 'test-step-key')
       setRealtimeField('realtimeVoice', 'step-voice')
-      selectFrontend('gpt-live-1')
+      selectFrontend('openai')
     })()`)
-    // GPT-Live 1 shows its own defaults and takes no other provider's key.
+    // One OpenAI selection owns the service credential, while each model uses
+    // its API-specific endpoint and voice rather than the previous API's draft.
+    assert.equal(await evaluate(`document.querySelector('[data-setting=realtimeModel]').value`), 'gpt-realtime-2.1')
+    assert.equal(await evaluate(`document.querySelector('[data-setting=realtimeApiKey]').value`), '')
+    assert.equal(await evaluate(`document.querySelectorAll('#realtime-provider [data-value=openai]').length`), 1)
+    assert.equal(await evaluate(`document.querySelector('#realtime-provider [data-value=openai-realtime], #realtime-provider [data-value=gpt-live-1]') === null`), true)
+    await evaluate(`(() => {
+      setRealtimeField('realtimeApiKey', 'test-openai-key')
+      setRealtimeField('realtimeUrl', 'wss://realtime.example/v1/realtime')
+      setRealtimeField('realtimeVoice', 'marin')
+      setRealtimeField('realtimeModel', 'gpt-live-1')
+    })()`)
     assert.equal(await evaluate(`document.querySelector('[data-setting=realtimeModel]').value`), 'gpt-live-1')
     assert.equal(await evaluate(`document.querySelector('[data-setting=realtimeUrl]').value`), 'wss://api.openai.com/v1/live/sessions')
+    assert.equal(await evaluate(`document.querySelector('[data-setting=realtimeApiKey]').value`), 'test-openai-key')
+    assert.equal(await evaluate(`document.querySelector('[data-setting=realtimeVoice]').value`), '')
+    await evaluate(`(() => {
+      setRealtimeField('realtimeUrl', 'wss://live.example/v1/live/sessions')
+      setRealtimeField('realtimeVoice', 'live-voice')
+      setRealtimeField('realtimeModel', 'gpt-realtime-2.1')
+    })()`)
+    assert.equal(await evaluate(`document.querySelector('[data-setting=realtimeUrl]').value`), 'wss://api.openai.com/v1/realtime')
+    assert.equal(await evaluate(`document.querySelector('[data-setting=realtimeApiKey]').value`), 'test-openai-key')
+    assert.equal(await evaluate(`document.querySelector('[data-setting=realtimeVoice]').value`), '')
+    await evaluate(`selectFrontend('google')`)
+    assert.equal(await evaluate(`document.querySelector('[data-setting=realtimeModel]').value`), 'gemini-3.8-live')
     assert.equal(await evaluate(`document.querySelector('[data-setting=realtimeApiKey]').value`), '')
+    assert.equal(await evaluate(`document.querySelector('#realtime-provider [data-value=google-live]') === null`), true)
+    await evaluate(`(() => {
+      setRealtimeField('realtimeApiKey', 'test-google-key')
+      setRealtimeField('realtimeUrl', 'wss://google.example/live')
+      setRealtimeField('realtimeVoice', 'google-voice')
+      selectFrontend('volcengine')
+    })()`)
+    assert.equal(await evaluate(`document.querySelector('[data-setting=realtimeModel]').value`), '1.2.6.1')
+    assert.equal(await evaluate(`document.querySelector('[data-setting=realtimeApiKey]').value`), '')
+    assert.equal(await evaluate(`document.querySelector('#realtime-provider [data-value=doubao-seeduplex]') === null`), true)
+    assert.equal(await evaluate(`document.querySelector('#realtime-provider [data-value=volcengine] .settings-picker-name').textContent`), '火山引擎')
+    await evaluate(`selectFrontend('google')`)
+    assert.equal(await evaluate(`document.querySelector('[data-setting=realtimeApiKey]').value`), 'test-google-key')
+    assert.equal(await evaluate(`document.querySelector('[data-setting=realtimeUrl]').value`), 'wss://google.example/live')
+    assert.equal(await evaluate(`document.querySelector('[data-setting=realtimeVoice]').value`), 'google-voice')
     await evaluate(`selectFrontend('dashscope')`)
     assert.equal(await evaluate(`document.querySelector('[data-setting=realtimeVoice]').value`), 'audio-draft')
     await evaluate(`setRealtimeField('realtimeModel', ${JSON.stringify(flashModel)})`)
@@ -131,6 +169,9 @@ module.exports = async function settingsSmoke({ BrowserWindow, ipcMain }) {
     assert.deepEqual(await evaluate(`[...document.querySelectorAll('#realtime-settings-panel [data-realtime-slot]')].map(input => [input.dataset.realtimeSlot, input.disabled])`), [
       ['model', true], ['credential', false], ['endpoint', false], ['voice', true],
     ])
+    assert.equal(await evaluate(`document.querySelector('[data-realtime-slot=model]').value`), '由服务端配置')
+    assert.equal(await evaluate(`document.querySelector('[data-realtime-slot=voice]').value`), '由服务端配置')
+    assert.equal(await evaluate(`document.querySelector('[data-setting=realtimeApiKey]').placeholder`), '可选，用于 Bearer 认证')
     // Local/remote ownership must never re-enable a provider's unsupported slots.
     for (const url of ['https://gateway.example', 'http://127.0.0.1:3101']) {
       await evaluate(`(() => {

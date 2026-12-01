@@ -15,19 +15,19 @@ import {
 import { isRecoverableRealtimeInactivityError } from '../realtime-errors.mjs'
 import { gaRealtimeProtocol } from './ga-protocol.mjs'
 
-const connection = providerRuntimeConfiguration('gpt-live')
+const connection = providerRuntimeConfiguration('openai-realtime', { provider: 'openai' })
 
 function modelProfile() {
-  return resolveRealtimeModelProfile(connection.model, 'gpt-live', config.realtimeModelCatalogs)
+  return resolveRealtimeModelProfile(connection.model, 'openai', config.realtimeModelCatalogs)
 }
 
-function gptLiveUrl() {
+function openaiRealtimeUrl() {
   const url = new URL(connection.endpoint)
   url.searchParams.set('model', connection.model)
   return url.toString()
 }
 
-function gptLiveTools(agentContext) {
+function openaiRealtimeTools(agentContext) {
   return frontendTools(agentContext).map(tool => ({
     type: 'function',
     name: tool.function.name,
@@ -36,10 +36,11 @@ function gptLiveTools(agentContext) {
   }))
 }
 
-export const gptLiveProvider = {
-  key: 'gpt-live',
-  label: 'GPT-Live',
-  aliases: ['openai', 'gptlive', 'gpt-realtime'],
+export const openaiRealtimeProvider = {
+  key: 'openai-realtime',
+  provider: 'openai',
+  label: 'OpenAI',
+  aliases: ['gpt-live', 'openai', 'gptlive', 'gpt-realtime'],
   inputSampleRate: 24000,
   outputSampleRate: 24000,
   protocol: gaRealtimeProtocol,
@@ -51,12 +52,12 @@ export const gptLiveProvider = {
 
   model: () => connection.model,
   modelProfile,
-  modelCatalog: () => realtimeModelCatalog('gpt-live', config.realtimeModelCatalogs).profiles,
+  modelCatalog: () => realtimeModelCatalog('openai', config.realtimeModelCatalogs).profiles,
   voice: () => String(connection.voice || '').trim() || modelProfile().sessionDefaults.voice,
   isConfigured: () => connection.configured,
-  missingConfigurationMessage: '请先选择 gpt-live 并配置 QWEN_AUDIO_REALTIME_API_KEY',
-  connectTimeoutMessage: '连接 GPT-Live Realtime 超时',
-  url: gptLiveUrl,
+  missingConfigurationMessage: '请先选择 OpenAI 的 Realtime 模型并配置 QWEN_AUDIO_REALTIME_API_KEY',
+  connectTimeoutMessage: '连接 OpenAI Realtime 超时',
+  url: openaiRealtimeUrl,
   headers: () => ({ Authorization: `Bearer ${connection.credential}` }),
   classifyError: message => {
     if (isRecoverableRealtimeInactivityError(message)) return 'inactivity'
@@ -68,11 +69,11 @@ export const gptLiveProvider = {
   },
 
   buildSession: ({ agentContext, sessionOptions }) => {
-    const voice = String(sessionOptions?.voice || '').trim() || gptLiveProvider.voice()
+    const voice = String(sessionOptions?.voice || '').trim() || openaiRealtimeProvider.voice()
     return {
       type: 'realtime',
       instructions: buildFrontendInstructions(agentContext),
-      tools: gptLiveTools(agentContext),
+      tools: openaiRealtimeTools(agentContext),
       output_modalities: ['audio'],
       audio: {
         input: {

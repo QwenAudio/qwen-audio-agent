@@ -81,7 +81,9 @@ test('PORT=0 binds a random port and reports the origin to the parent host', asy
     )
     for (const profile of health.realtimeModelCatalog) {
       assert.deepEqual(Object.keys(profile).sort(), [
+        'adapter',
         'api',
+        'endpoint',
         'family',
         'id',
         'label',
@@ -90,6 +92,9 @@ test('PORT=0 binds a random port and reports the origin to the parent host', asy
         'sessionDefaults',
         'transportCapabilities',
       ])
+      assert.equal(profile.adapter, 'dashscope')
+      // Profiles expose static API metadata, never the configured connection URL.
+      assert.equal(profile.endpoint, null)
     }
     const serialized = JSON.stringify(health)
     assert.doesNotMatch(serialized, /health-secret-api-key/)

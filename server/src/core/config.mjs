@@ -267,8 +267,6 @@ export const config = {
   realtimeEndpoint: realtimeFrontend.active.endpoint,
   realtimeModel: realtimeFrontend.active.model,
   realtimeVoice: realtimeFrontend.active.voice,
-  // The Responses model GPT-Live 1 delegates reasoning and tool calls to.
-  gptLive1DelegationModel: String(process.env.GPT_LIVE_1_DELEGATION_MODEL || '').trim(),
   gptLive1Timing: resolveGptLive1Timing(),
   webSearchProvider: webSearch.provider,
   webSearchMcpUrl: webSearch.mcpUrl,

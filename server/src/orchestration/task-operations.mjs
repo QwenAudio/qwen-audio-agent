@@ -57,15 +57,17 @@ export class TaskOperations {
     return this.taskManager.list({ sessionId, active, ...filters, ownerId: owner(context) })
   }
 
-  submit({ objective, inputParts = [], submissionKey }, context) {
+  submit({ objective, instruction, inputParts = [], submissionKey, notificationPolicy }, context) {
     const ownerId = owner(context)
     const { sessionId = 'main', turnId } = context
     const conversation = this.conversationSnapshot?.(context)
     return this.taskManager.create({
-      objective, ownerId, sessionId, turnId, submissionKey,
+      objective, ownerId, sessionId, turnId, submissionKey, notificationPolicy,
       runner: (_objective, execution) => this.run(inputWithUpdates(
         this.taskManager.tasks.get(execution.taskId), {
-          objective, inputParts, ...(conversation ? { conversation } : {}),
+          objective, inputParts,
+          ...(instruction === undefined ? {} : { instruction }),
+          ...(conversation ? { conversation } : {}),
         },
       ), {
         ...execution, ownerId, sessionId, turnId,

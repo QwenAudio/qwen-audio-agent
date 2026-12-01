@@ -64,7 +64,7 @@ QWEN_AUDIO_REALTIME_VOICE=
 
 `openai` 选择 `gpt-live-1` 时，默认地址改为 `wss://api.openai.com/v1/live/sessions`。桌面版在同一供应商下换模型会保留 API Key；若协议适配器改变，会清空地址和音色覆盖，改用新模型默认值；`qwenaudio config set --realtime-model` 也遵循这一跨协议重置规则。直接编辑配置文件时，需自行清空或替换这两项。
 
-speech-to-speech 与 MiniCPM-o 的模型、音色由上游服务管理，应留空；服务启用 Bearer 认证时才需填写 API Key。Qwen3.8 Omni 必须填写[业务空间专属地址](../voice-frontends/qwen-omni-realtime.zh.md#配置)，不能使用 DashScope 公共默认地址。统一配置不改变各服务的协议和能力限制，这些差异仍由 Provider adapter 处理。GPT-Live 1 另读取 `GPT_LIVE_1_DELEGATION_MODEL`，即它委托的 Responses 模型（默认 `gpt-6-luna`），以及[其指南](../voice-frontends/gpt-live-1.zh.md#配置)中的四个时间参数。
+speech-to-speech 与 MiniCPM-o 的模型、音色由上游服务管理，应留空；服务启用 Bearer 认证时才需填写 API Key。Qwen3.8 Omni 必须填写[业务空间专属地址](../voice-frontends/qwen-omni-realtime.zh.md#配置)，不能使用 DashScope 公共默认地址。统一配置不改变各服务的协议和能力限制，这些差异仍由 Provider adapter 处理。GPT-Live 1 使用 Client 模式委派给配置的后台 Agent，不注册前台函数工具，也不支持口头授权。[其指南](../voice-frontends/gpt-live-1.zh.md#配置)说明了后台配置、卡片授权和可选的时间参数。
 
 DashScope 当前内置以下模型档案：
 

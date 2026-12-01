@@ -1,16 +1,87 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
+import { config } from '../src/core/config.mjs'
 import {
   buildFrontendContext,
   buildRecentConversationContext,
   currentTimeSnapshot,
   loadFrontendPrompt,
+  loadLiveFrontendPrompt,
   loadAssistantProfile,
   normalizeClientContext,
 } from '../src/conversation/frontend-agent-context.mjs'
 import { buildMemoryContext } from '../src/memory/context.mjs'
 import { renderObservedSection, PROMOTER_MARKERS } from '../src/memory/learning/preference-promoter.mjs'
-import { buildFrontendInstructions } from '../src/frontend/frontend-tools.mjs'
+import { buildFrontendInstructions, buildLiveFrontendInstructions } from '../src/frontend/frontend-tools.mjs'
+
+test('Live loads a file-based policy and shares persona, memory and runtime context without frontend tool rules', () => {
+  const context = {
+    assistantProfile: '默认使用简洁的表达方式',
+    memories: [
+      { scope: 'user', content: '先给结论' },
+      { scope: 'memory', content: '常用项目为语音助手' },
+    ],
+    client: { timeZone: 'Asia/Shanghai', locale: 'zh-CN', workingDirectory: '/tmp/current-project' },
+    frontend: { capabilities: ['memory'] },
+  }
+  const live = buildLiveFrontendInstructions(context)
+  const realtime = buildFrontendInstructions(context)
+  assert.ok(live.startsWith(loadLiveFrontendPrompt()))
+  for (const text of [
+    '<assistant_profile authority="persona_only">', '默认使用简洁的表达方式',
+    '<user_preferences>', '先给结论', '<user_memory>', '常用项目为语音助手',
+    '<runtime_context>', 'time_zone="Asia/Shanghai"', 'locale="zh-CN"',
+    'client_working_directory="/tmp/current-project"',
+  ]) {
+    assert.ok(live.includes(text), text)
+    assert.ok(realtime.includes(text), text)
+  }
+  assert.match(live, /口头同意不等于授权/)
+  assert.match(live, /不要编造客户端的界面或操作入口/)
+  assert.doesNotMatch(live, /spawn_thinking|respond_permission|update_agent_task|get_current_time|任务卡|# Personalization and memory/)
+  assert.match(realtime, /spawn_thinking|# Personalization and memory/)
+  assert.ok(loadLiveFrontendPrompt().length < loadFrontendPrompt().length)
+})
+
+test('Live honors a custom policy file and only falls back when that file is absent', t => {
+  const promptDir = mkdtempSync(join(tmpdir(), 'qwaudio-live-prompt-'))
+  const originalDir = config.frontendPromptDir
+  const builtIn = loadLiveFrontendPrompt()
+  t.after(() => {
+    config.frontendPromptDir = originalDir
+    rmSync(promptDir, { recursive: true, force: true })
+  })
+  config.frontendPromptDir = promptDir
+  writeFileSync(join(promptDir, 'PROMPT.md'), 'Realtime-only custom tools')
+  assert.equal(loadLiveFrontendPrompt(), builtIn, 'missing Live policy uses packaged Live rules, not Realtime rules')
+  assert.equal(loadFrontendPrompt(), 'Realtime-only custom tools')
+  const livePath = join(promptDir, 'LIVE_PROMPT.md')
+  writeFileSync(livePath, '  Custom Live rules  ')
+  assert.equal(loadLiveFrontendPrompt(), 'Custom Live rules')
+  writeFileSync(livePath, '   ')
+  assert.throws(() => loadLiveFrontendPrompt(), /LIVE_PROMPT\.md must not be empty/)
+  rmSync(livePath)
+  mkdirSync(livePath)
+  assert.throws(() => loadLiveFrontendPrompt(), { code: 'EISDIR' }, 'invalid explicit policy is not silently ignored')
+})
+
+test('Live fallback resolves packaged Desktop resources through the runtime root', t => {
+  const runtimeRoot = mkdtempSync(join(tmpdir(), 'qwaudio-live-packaged-prompt-'))
+  const original = { root: config.root, frontendPromptDir: config.frontendPromptDir }
+  t.after(() => {
+    Object.assign(config, original)
+    rmSync(runtimeRoot, { recursive: true, force: true })
+  })
+  const packagedPrompts = join(runtimeRoot, 'config/frontend-agent')
+  mkdirSync(packagedPrompts, { recursive: true })
+  writeFileSync(join(packagedPrompts, 'LIVE_PROMPT.md'), 'Packaged Live policy')
+  config.root = runtimeRoot
+  config.frontendPromptDir = join(runtimeRoot, 'custom-prompts')
+  assert.equal(loadLiveFrontendPrompt(), 'Packaged Live policy')
+})
 
 test('uses a valid client timezone and returns an exact local clock snapshot', () => {
   const snapshot = currentTimeSnapshot({

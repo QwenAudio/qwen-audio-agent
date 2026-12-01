@@ -5,9 +5,11 @@ import { setRuntimeLanguage } from '../src/i18n.js'
 setRuntimeLanguage('zh-CN')
 import {
   phaseForTask,
+  removeAutoDismissedTask,
   removeDeliveredTask,
   removeTaskInPhase,
   taskDeliverySettled,
+  taskCanAutoDismiss,
   taskDetail,
   taskIsActive,
   taskNeedsPresentation,
@@ -76,6 +78,24 @@ test('presents every active coordinator request as one frontend processing phase
   assert.equal(taskIsActive({ workState: 'working' }), true)
   assert.equal(taskIsActive({ workState: 'auth_required' }), true)
   assert.equal(taskIsActive({ workState: 'completed' }), false)
+})
+
+test('pending questions survive snapshots and partial updates without appearing to execute', () => {
+  const request = { id: 'input-1', status: 'pending', mode: 'form', prompt: 'Answer Questions',
+    schema: { type: 'object', properties: { q0: { title: '查看范围' } } } }
+  const waiting = { id: 'task-1', status: 'running', workState: 'input_required', inputRequest: request }
+  const view = taskView(waiting)
+  assert.equal(taskIsActive(waiting), true)
+  assert.equal(taskNeedsPresentation(waiting), true)
+  assert.equal(taskLabel(view), '等待你的回答')
+  assert.equal(taskDetail(view), '查看范围')
+  const updated = taskView({ id: waiting.id, status: 'running', message: '一个处理步骤已完成' }, view)
+  assert.deepEqual(updated.inputRequest, request)
+  assert.equal(taskLabel(updated), '等待你的回答')
+  assert.equal(taskLabel({ ...updated, phase: 'cancelling' }), '正在取消')
+  const resumed = taskView({ id: waiting.id, status: 'running', workState: 'working', inputRequest: null }, updated)
+  assert.equal(taskLabel(resumed), '进行中')
+  assert.equal(resumed.inputRequest, null)
 })
 
 test('separates backend completion from realtime result delivery', () => {
@@ -210,6 +230,63 @@ test('removes a transient task only while it remains in the expected phase', () 
   assert.deepEqual(removeTaskInPhase(tasks, 'reused', 'cancelled'), tasks)
 })
 
+test('completed cards without local notifications settle independently of delivery receipts', () => {
+  const completed = { id: 'native', status: 'completed', notificationStatus: 'none',
+    revision: 1, completedAt: 1000 }
+  const card = taskView(completed)
+  assert.equal(taskCanAutoDismiss(completed), true)
+  assert.equal(taskCanAutoDismiss(card), true)
+  assert.equal(taskDeliverySettled(completed), false, 'presentation does not imply speech delivery')
+  assert.equal(taskNeedsPresentation(completed), false, 'do not restore a transient completed card')
+  assert.deepEqual(removeAutoDismissedTask([card], completed), [])
+  assert.equal(completed.notificationStatus, 'none')
+  assert.equal(card.notificationStatus, 'none')
+  for (const status of ['running', 'queued', 'failed', 'cancelled', 'finalizing', 'cancelling']) {
+    assert.equal(taskCanAutoDismiss({ ...completed, status }), false, status)
+  }
+  for (const notificationStatus of ['pending', 'delivering', 'delivered', undefined]) {
+    assert.equal(taskCanAutoDismiss({ ...completed, notificationStatus }), false, String(notificationStatus))
+  }
+})
+
+test('auto dismissal retains artifacts, resumed work, newer results and unrelated cards', () => {
+  const completed = { id: 'native', status: 'completed', notificationStatus: 'none',
+    revision: 1, completedAt: 1000 }
+  const card = taskView(completed)
+  const artifact = { artifactId: 'image', parts: [{ raw: 'aGVsbG8=', mediaType: 'image/png' }] }
+  for (const task of [
+    taskView({ ...completed, artifacts: [artifact] }),
+    taskView({ ...completed, status: 'running', completedAt: null }),
+    taskView({ ...completed, revision: 2 }),
+    taskView({ ...completed, completedAt: 2000 }),
+    taskView({ ...completed, notificationStatus: 'pending' }),
+    taskView({ ...completed, notificationStatus: 'delivering' }),
+    taskView({ ...completed, status: 'failed' }),
+    taskView({ ...completed, id: 'another' }),
+  ]) {
+    assert.deepEqual(removeAutoDismissedTask([task], completed), [task])
+  }
+  const withArtifact = { ...completed, artifacts: [artifact] }
+  assert.equal(taskCanAutoDismiss(withArtifact), false)
+  assert.equal(taskNeedsPresentation(withArtifact), true, 'artifact cards survive reconnection')
+  assert.deepEqual(removeAutoDismissedTask([{ ...card, artifacts: [artifact] }], completed), [{ ...card, artifacts: [artifact] }])
+  assert.deepEqual(removeAutoDismissedTask([], completed), [], 'late timers cannot recreate removed cards')
+})
+
+test('task views preserve completion identity on partial events and replace it on resume', () => {
+  const completed = taskView({ id: 'native', status: 'completed', notificationStatus: 'none',
+    revision: 1, completedAt: 1000 })
+  const partial = taskView({ id: 'native', status: 'completed', message: 'result detail' }, completed)
+  assert.equal(partial.revision, 1)
+  assert.equal(partial.completedAt, 1000)
+  assert.equal(partial.notificationStatus, 'none')
+  const resumed = taskView({ id: 'native', status: 'running', revision: 2,
+    completedAt: null, notificationStatus: 'none' }, partial)
+  assert.equal(resumed.revision, 2)
+  assert.equal(resumed.completedAt, null)
+  assert.equal(taskCanAutoDismiss(resumed), false)
+})
+
 test('shows stable user-facing progress instead of raw backend commands', () => {
   assert.equal(taskDetail({
     phase: 'running',
@@ -322,6 +399,7 @@ test('reconciles a disconnected card with its real terminal state', () => {
     objective: '查天气',
     elapsedMs: 1200,
     phase: 'completed',
+    notificationStatus: 'delivered',
     turnId: 'voice-100-1',
     result: '晴天',
     error: null,

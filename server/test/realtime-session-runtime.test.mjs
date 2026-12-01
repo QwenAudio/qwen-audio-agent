@@ -15,6 +15,7 @@ import { GatewayClientEvent as Input } from '../../shared/protocol/realtime-even
 import { GatewayClientCapability } from '../../shared/protocol/gateway-client-protocol.mjs'
 import { GatewayEventRouter } from '../src/client/client-event-router.mjs'
 import { desktopClientTools } from '../../web/src/desktop/client-tools.js'
+import { GatewayClientCommandRuntime } from '../src/client/client-command-runtime.mjs'
 import { createPcmPlaybackQueue, decodePcm } from '../../web/src/realtime/audio.js'
 
 const tick = () => new Promise(resolve => setImmediate(resolve))
@@ -80,7 +81,7 @@ function harness(t, {
     realtimeFrontendFactory: options => {
       const f = {
         provider, capabilities: provider.capabilities,
-        ready: false, inputs: [], audio: [], images: [], outputs: [], deliveries: [], updates: [], cancels: 0,
+        ready: false, inputs: [], audio: [], images: [], outputs: [], deliveries: [], updates: [], nativeUpdates: [], cancels: 0,
         initialContext: options.agentContext, sessionOptions: options.sessionOptions,
         async connect() { this.ready = true },
         close() { this.ready = false },
@@ -89,6 +90,7 @@ function harness(t, {
         appendImage(value) { this.images.push(value) },
         updateAgentContext(context, settings) { this.updates.push({ context, settings }) },
         async sendUserInput(parts, context) { this.inputs.push({ parts, context }); return {} },
+        async sendDelegationUpdate(update) { this.nativeUpdates.push(update); return { accepted: true } },
         async sendFunctionOutput(callId, result, context, settings) { this.outputs.push({ callId, result, context, settings }) },
         async injectDelivery(text, origin, context, settings) {
           if (settings.shouldRespond && !settings.shouldRespond()) return { completed: false }
@@ -124,6 +126,90 @@ function harness(t, {
   return { runtime, send, connect, request, manager, operations, events, frontends, runs, tasks, observations,
     done, logs, memoryListeners, provider, conversationSync, ownerId, sessionId }
 }
+
+test('native delegation uses shared Tasks and manual permission commands without frontend tools', async t => {
+  const approvals = []
+  const h = harness(t, { respondAuthorization: async (...args) => { approvals.push(args); return { ok: true } } })
+  Object.assign(h.provider.capabilities, { nativeDelegation: true, clientResponses: false, concurrentVoicePlayback: true })
+  const f = await h.connect()
+  const updates = []
+  assert.equal(f.nativeUpdates.length, 1)
+  assert.equal(f.nativeUpdates[0].delegationId, null)
+  assert.equal(f.nativeUpdates[0].kind, 'progress')
+  assert.match(f.nativeUpdates[0].content, /pending_permissions: 0\npending_inputs: 0/u)
+  f.connectionId = 'native-connection'
+  f.sendDelegationUpdate = async update => { updates.push(update); return { accepted: true } }
+  const delegate = (id, objective) => f.emit({ type: 'delegation.created', eventId: `event-${id}`,
+    delegationId: id, providerSessionId: 'cloud-session', input: { objective, instruction: objective } })
+  delegate('first', '查看磁盘')
+  await until(() => h.runs.size === 1)
+  const [taskId, run] = [...h.runs][0]
+  assert.equal(h.manager.get(taskId).notificationPolicy, 'silent')
+  delegate('first', '查看磁盘')
+  assert.equal(h.runs.size, 1)
+  run.onEvent({ type: 'backend.permission.requested', permission: {
+    id: 'native-permission', status: 'pending', summary: 'read disk capacity',
+  } })
+  await until(() => updates.some(update => update.kind === 'input'))
+  assert.equal(h.tasks.some(event => event.type === 'task.permission.requested'), true)
+  assert.equal(f.deliveries.length, 0, 'no duplicate Realtime announcement')
+  delegate('spoken-agreement', '我同意')
+  await tick()
+  assert.equal(approvals.length, 0, 'voice delegation is not permission consent')
+  assert.equal(h.runs.size, 1, 'do not queue an approval behind its blocked task')
+  assert.equal(h.manager.get(taskId).authorization.status, 'pending')
+  const client = new GatewayClientCommandRuntime({ taskManager: h.manager, taskOperations: h.operations, conversationHistory: {} })
+  await client.respondPermission({ permission_id: 'native-permission', decision: 'task' }, { ownerId: h.ownerId })
+  assert.equal(approvals.length, 1)
+  assert.equal(approvals[0][0], taskId)
+  assert.equal(approvals[0][1], 'native-permission')
+  run.resolve({ content: '磁盘总容量 1 TB' })
+  await until(() => updates.some(update => update.kind === 'result' && update.content.includes('1 TB')))
+  assert.equal(h.manager.get(taskId).status, 'completed')
+  assert.equal(h.manager.get(taskId).notificationStatus, 'none', 'acceptance is not playback delivery')
+  assert.equal(f.outputs.length, 0)
+  assert.equal(f.deliveries.length, 0)
+})
+
+test('delayed native delegation keeps its original input turn after the next user input', async t => {
+  const h = harness(t)
+  Object.assign(h.provider.capabilities, { nativeDelegation: true, clientResponses: false })
+  const f = await h.connect()
+  f.sendDelegationUpdate = async () => ({ accepted: true })
+  for (const [item_id, transcript] of [['original-input', '查磁盘容量'], ['new-input', '你还在吗']]) {
+    f.emit({ type: 'input_audio_buffer.speech_started', item_id })
+    f.emit({ type: 'input_audio_buffer.speech_stopped', item_id })
+    f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id, transcript })
+  }
+  const originalTurn = h.events.find(event => event.type === 'transcript.final' && event.content === '查磁盘容量').turnId
+  f.emit({ type: 'delegation.created', eventId: 'late-work', delegationId: 'late-work',
+    inputItemId: 'original-input', input: { objective: '查磁盘容量', instruction: '查磁盘容量' } })
+  await until(() => h.runs.size === 1)
+  assert.equal(h.manager.list({ ownerId: h.ownerId })[0].turnId, originalTurn)
+})
+
+test('native typed input mirrors metadata but executes attachments through the backend once', async t => {
+  const h = harness(t)
+  Object.assign(h.provider.capabilities, { nativeDelegation: true, clientResponses: false })
+  const f = await h.connect()
+  const mirrors = [], updates = []
+  f.connectionId = 'typed-native'
+  f.appendUserInputContext = async parts => mirrors.push(parts)
+  f.sendDelegationUpdate = async update => { updates.push(update); return { accepted: true } }
+  h.send({ type: Input.TEXT_MESSAGE, parts: [
+    { type: 'text', text: '描述附件' },
+    { type: 'file', mime: 'image/png', filename: 'test.png', url: 'data:image/png;base64,aGVsbG8=' },
+  ] })
+  await until(() => h.runs.size === 1)
+  assert.equal(mirrors.length, 1)
+  assert.equal(f.inputs.length, 0, 'never use cloud Responses input')
+  assert.equal(h.conversationSync.frontendContext({ ownerId: h.ownerId, sessionId: h.sessionId }).length > 0, true)
+  assert.equal(updates[0].delegationId, null)
+  const [taskId, run] = [...h.runs][0]
+  run.resolve({ content: '一张图片' })
+  await until(() => updates.some(update => update.kind === 'result'))
+  assert.equal(h.manager.get(taskId).notificationStatus, 'none')
+})
 
 test('external input collection blocks raw audio and manual text, cancels stale work, and submits one ordinary user turn', async t => {
   const h = harness(t)

@@ -104,6 +104,17 @@ test('voice and client submission share an explicit two-work limit, deduplicatio
   assert.equal(h.runs.size, count, 'status reads do not run the backend')
 })
 
+test('submission keeps native execution context separate from the card title and preserves notification policy', async t => {
+  const h = harness(t)
+  const task = h.operations.submit({ objective: 'Check disk capacity', instruction: 'The user means the external disk. Do not modify files.',
+    notificationPolicy: 'silent', submissionKey: 'native-delegation' }, context)
+  await tick()
+  assert.equal(h.operations.get(task.id, context).objective, 'Check disk capacity')
+  assert.equal(h.operations.get(task.id, context).notificationPolicy, 'silent')
+  assert.equal(h.runs.get(task.id).input.instruction, 'The user means the external disk. Do not modify files.')
+  assert.deepEqual(h.runs.get(task.id).input.inputParts, [])
+})
+
 test('cancellation preserves finalizing semantics and does not become a completion delivery', async t => {
   const h = harness(t)
   const task = h.create()

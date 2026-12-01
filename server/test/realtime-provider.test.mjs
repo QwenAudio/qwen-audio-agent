@@ -2700,6 +2700,7 @@ test('the Qwen provider exposes its supported realtime capabilities', () => {
     conversationItems: true,
     automaticToolResponses: false,
     clientResponses: true,
+    nativeDelegation: false,
     mutableSession: true,
     imageRequiresAudioStart: true,
     concurrentVoicePlayback: false,

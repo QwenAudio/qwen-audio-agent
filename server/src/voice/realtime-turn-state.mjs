@@ -88,8 +88,8 @@ export class RealtimeTurnState {
     return { context, supersededVoiceTurn }
   }
 
-  resolveInput(itemId) {
-    return this.correlation.resolve(itemId, this.current())
+  resolveInput(itemId, { fallbackToCurrent = true } = {}) {
+    return this.correlation.resolve(itemId, fallbackToCurrent ? this.current() : null)
   }
 
   completeInput(itemId) {

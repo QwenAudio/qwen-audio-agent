@@ -12,6 +12,7 @@ export const openaiModels = defineProviderModels(DEFAULT_OPENAI_REALTIME_MODEL, 
   }),
   live: apiProfile('openai-live', null, {
     adapter: 'openai-live', endpoint: DEFAULT_GPT_LIVE_1_REALTIME_URL,
+    functionCalling: false,
   }),
 }, {
   [DEFAULT_OPENAI_REALTIME_MODEL]: {

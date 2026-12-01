@@ -19,6 +19,7 @@ import VideoCallPanel from './composer/VideoCallPanel.jsx'
 import { desktopClientTools } from './desktop/client-tools.js'
 import TaskArtifacts from './TaskArtifacts.jsx'
 import PermissionActions from './PermissionActions.jsx'
+import TaskInputRequest from './TaskInputRequest.jsx'
 import DesktopFluidOrb from './desktop/DesktopFluidOrb.jsx'
 import DesktopSpriteOrb from './desktop/DesktopSpriteOrb.jsx'
 import KnowledgeLibraryPanel from './KnowledgeLibraryPanel.jsx'
@@ -33,8 +34,10 @@ import { supportsComposerInput } from '../../shared/client-input-capabilities.mj
 import { resultLabel } from './presentation.js'
 import { setRuntimeLanguage, syncDocumentLanguage, t } from './i18n.js'
 import {
+  removeAutoDismissedTask,
   removeDeliveredTask,
   removeTaskInPhase,
+  taskCanAutoDismiss,
   taskDeliverySettled,
   taskDetail,
   taskNeedsPresentation,
@@ -269,6 +272,7 @@ export default function App() {
   const agentTurnIds = useRef(new Set())
   const taskDismissTimers = useRef(new Map())
   const messagesRef = useRef(null)
+  const taskToFocus = useRef(null)
   const stickToBottom = useRef(true)
   const orbDrag = useRef(null)
   const spriteAnimationCueId = useRef(0)
@@ -280,6 +284,7 @@ export default function App() {
   const lastWakeAtRef = useRef(0)
   const previousDesktopLifecycle = useRef('active')
   const gatewayCommandsRef = useRef(null)
+  const pendingTaskCommands = useRef(new Set())
   const sessionIdRef = useRef(sessionId)
   sessionIdRef.current = sessionId
   const spriteAnimationCue = spriteAnimationCues[0] || null
@@ -323,6 +328,11 @@ export default function App() {
     }
   }, [noteInteraction])
 
+  const openTaskPanel = useCallback(taskId => {
+    taskToFocus.current = taskId
+    void changeDesktopSurface('panel')
+  }, [changeDesktopSurface])
+
   const triggerSpriteAnimation = useCallback((eventName, { priority = false } = {}) => {
     if (!desktopOrbMode || isBuiltinOrbSkin(orbSkinId)) return
     const name = spriteAnimationForEvent(eventName)
@@ -341,7 +351,9 @@ export default function App() {
   }, [])
 
   const respondToPermission = useCallback(async (taskId, permission, decision) => {
-    if (!permission?.id || permission.submitting) return
+    const commandKey = `permission:${permission?.id}`
+    if (!permission?.id || permission.submitting || pendingTaskCommands.current.has(commandKey)) return
+    pendingTaskCommands.current.add(commandKey)
     setAgentTasks(items => upsertTask(
       items,
       taskId,
@@ -355,20 +367,21 @@ export default function App() {
       }),
     ))
     try {
-      await gatewayCommandsRef.current?.respondPermission(permission.id, decision)
+      await gatewayCommandsRef.current.respondPermission(permission.id, decision)
     } catch (error) {
       if (['permission_not_found', 'task_not_found'].includes(error.code)) {
         setAgentTasks(items => upsertTask(
           items,
           taskId,
-          task => ({ ...task, authorization: null }),
+          task => task.authorization?.id === permission.id
+            ? { ...task, authorization: null } : task,
         ))
         return
       }
       setAgentTasks(items => upsertTask(
         items,
         taskId,
-        task => ({
+        task => task.authorization?.id !== permission.id ? task : ({
           ...task,
           authorization: task.authorization
             ? {
@@ -379,17 +392,45 @@ export default function App() {
             : null,
         }),
       ))
+    } finally {
+      pendingTaskCommands.current.delete(commandKey)
     }
   }, [])
 
-  const cancelDesktopTask = useCallback(async task => {
-    if (task?.phase !== 'scheduled' || !task.id) return
+  const respondToTaskInput = useCallback(async (taskId, request, response) => {
+    const commandKey = `input:${request?.id}`
+    if (!request?.id || request.submitting || pendingTaskCommands.current.has(commandKey)) return
+    pendingTaskCommands.current.add(commandKey)
+    const updateRequest = patch => setAgentTasks(items => upsertTask(items, taskId,
+      task => task.inputRequest?.id === request.id
+        ? { ...task, inputRequest: { ...task.inputRequest, ...patch } } : task))
+    updateRequest({ submitting: true, error: null })
+    try {
+      await gatewayCommandsRef.current.respondToInput(taskId, request.id, response)
+    } catch (error) {
+      if (['input_not_found', 'task_not_found'].includes(error.code)) {
+        setAgentTasks(items => upsertTask(items, taskId, task => (
+          task.inputRequest?.id === request.id ? { ...task, inputRequest: null } : task
+        )))
+      } else {
+        updateRequest({ submitting: false, error: t('没有提交成功：{message}', { message: error.message }) })
+      }
+    } finally {
+      pendingTaskCommands.current.delete(commandKey)
+    }
+  }, [])
+
+  const cancelAgentTask = useCallback(async task => {
+    const commandKey = `cancel:${task?.id}`
+    if (!task?.id || !['scheduled', 'queued', 'running', 'delegated', 'finalizing'].includes(task.phase)
+      || pendingTaskCommands.current.has(commandKey)) return
     const cancelTask = gatewayCommandsRef.current?.cancelTask
     if (typeof cancelTask !== 'function') return
+    pendingTaskCommands.current.add(commandKey)
     setAgentTasks(items => upsertTask(
       items,
       task.id,
-      current => ({ ...current, phase: 'cancelling' }),
+      current => ({ ...current, phase: 'cancelling', cancelError: null }),
     ))
     try {
       const cancelled = await cancelTask(task.id)
@@ -400,14 +441,16 @@ export default function App() {
         current => taskView(cancelled, current),
         taskView(cancelled),
       ))
-    } catch {
+    } catch (error) {
       setAgentTasks(items => upsertTask(
         items,
         task.id,
         current => current.phase === 'cancelling'
-          ? { ...current, phase: 'scheduled' }
+          ? { ...current, phase: task.phase, cancelError: t('取消失败：{message}', { message: error.message }) }
           : current,
       ))
+    } finally {
+      pendingTaskCommands.current.delete(commandKey)
     }
   }, [])
 
@@ -419,6 +462,16 @@ export default function App() {
 
   useLayoutEffect(() => {
     const container = messagesRef.current
+    if (desktopSurfaceMode === 'panel' && taskToFocus.current && container) {
+      const target = container.querySelector(`[data-task-id="${CSS.escape(taskToFocus.current)}"]`)
+      taskToFocus.current = null
+      if (target) {
+        stickToBottom.current = false
+        target.scrollIntoView({ block: 'center' })
+        target.focus({ preventScroll: true })
+        return
+      }
+    }
     if (container && stickToBottom.current) {
       container.scrollTop = container.scrollHeight
     }
@@ -559,7 +612,7 @@ export default function App() {
         const known = new Set(items.map(task => task.id))
         const reconciled = items.flatMap(task => {
           const current = byId.get(task.id)
-          if (current && taskDeliverySettled(current)) return []
+          if (current && (taskDeliverySettled(current) || taskCanAutoDismiss(current))) return []
           if (current) return [taskView(current, task)]
           if (task.phase !== 'disconnected') return [task]
           return [{
@@ -747,10 +800,14 @@ export default function App() {
     if (
       event.type === 'task.permission.requested'
       || event.type === 'task.permission.resolved'
+      || event.type === 'task.input.requested'
+      || event.type === 'task.input.resolved'
     ) {
       const task = event.task
       if (event.type === 'task.permission.requested') {
         setActivity(t('等待你的确认'))
+      } else if (event.type === 'task.input.requested') {
+        setActivity(t('等待你的回答'))
       } else {
         setActivity(t('正在继续处理'))
       }
@@ -765,7 +822,7 @@ export default function App() {
       const completed = event.task
       if (completed.turnId) agentTurnIds.current.delete(completed.turnId)
       if (!completed.turnId || completed.turnId === currentTurnId.current) {
-        setActivity(t('正在准备回复'))
+        setActivity(completed.notificationStatus === 'none' ? t('处理完成') : t('正在准备回复'))
       }
       setAgentTasks(items => upsertTask(
         items,
@@ -773,6 +830,17 @@ export default function App() {
         task => taskView(completed, task),
         taskView(completed),
       ))
+      clearTimeout(taskDismissTimers.current.get(completed.id))
+      taskDismissTimers.current.delete(completed.id)
+      if (taskCanAutoDismiss(completed)) {
+        taskDismissTimers.current.set(completed.id, setTimeout(() => {
+          // A resumed task, a newer completion or a late artifact must survive
+          // an older status card's timer. Never acknowledge playback here.
+          setAgentTasks(items => removeAutoDismissedTask(items, completed))
+          setActivity(current => current === t('处理完成') ? t('待命') : current)
+          taskDismissTimers.current.delete(completed.id)
+        }, 3000))
+      }
     }
     if (event.type === 'task.notification.delivered') {
       const delivered = event.task
@@ -1321,8 +1389,9 @@ export default function App() {
         {desktopCards.map(task => {
           const detail = taskDetail(task)
           const title = task.delegation?.title || task.objective || taskLabel(task)
-          const scheduled = task.phase === 'scheduled'
-          const progress = ['completed', 'failed', 'cancelled'].includes(task.phase)
+          const awaitingPermission = task.authorization?.status === 'pending' && task.phase !== 'cancelling'
+          const awaitingInput = task.inputRequest?.status === 'pending' && task.phase !== 'cancelling'
+          const progress = awaitingPermission || awaitingInput || ['completed', 'failed', 'cancelled', 'cancelling'].includes(task.phase)
             ? taskLabel(task)
             : detail && detail !== title ? detail : taskLabel(task)
           const plan = task.activity?.findLast(item => item.kind === 'plan')
@@ -1331,24 +1400,26 @@ export default function App() {
             : plan?.total > 0 ? plan.completed / plan.total : null
           return <article
             key={task.id}
-            className={`desktop-task-card ${task.phase}`}
+            data-task-id={task.id}
+            className={`desktop-task-card ${task.phase}${
+              awaitingPermission || awaitingInput ? ' awaiting-input' : ''
+            }`}
             title={detail}
           >
-            <strong>{title}</strong>
+            <strong>{awaitingPermission || awaitingInput ? detail : title}</strong>
             <span className="desktop-task-state">
               <i aria-hidden="true" />
               <small>{progress}</small>
             </span>
-            {scheduled && <button
-              className="desktop-task-cancel"
+            {awaitingPermission && <PermissionActions
+              authorization={task.authorization}
+              onRespond={decision => respondToPermission(task.id, task.authorization, decision)}
+            />}
+            {!awaitingPermission && awaitingInput && <button
+              className="desktop-task-answer"
               type="button"
-              aria-label={t(task.kind === 'reminder' ? '取消提醒' : '取消计划')}
-              title={t(task.kind === 'reminder' ? '取消提醒' : '取消计划')}
-              onClick={event => {
-                event.stopPropagation()
-                void cancelDesktopTask(task)
-              }}
-            >×</button>}
+              onClick={() => openTaskPanel(task.id)}
+            >{t('回答问题')}</button>}
             <span
               className={`desktop-task-progress${progressRatio == null ? '' : ' determinate'}`}
               style={progressRatio == null ? undefined : {
@@ -1364,9 +1435,12 @@ export default function App() {
 
   const renderTask = agentTask => <aside
     key={`task:${agentTask.id}`}
+    data-task-id={agentTask.id}
+    tabIndex={-1}
     className={`agent-task ${agentTask.phase}${
       taskHasArtifacts(agentTask) ? ' has-artifacts' : ''
-    }${agentTask.authorization?.status === 'pending' ? ' awaiting-permission' : ''}`}
+    }${agentTask.authorization?.status === 'pending' ? ' awaiting-permission' : ''}${
+      agentTask.inputRequest?.status === 'pending' ? ' awaiting-input' : ''}`}
   >
     <span className="task-spinner" aria-hidden="true" />
     <div>
@@ -1375,14 +1449,26 @@ export default function App() {
       <TaskArtifacts artifacts={agentTask.artifacts} />
     </div>
     {!['failed', 'disconnected'].includes(agentTask.phase) && <div className="task-controls">
-      {agentTask.authorization?.status === 'pending' && <PermissionActions
+      {agentTask.authorization?.status === 'pending' && agentTask.phase !== 'cancelling' && <PermissionActions
         authorization={agentTask.authorization}
         onRespond={decision => respondToPermission(
           agentTask.id, agentTask.authorization, decision,
         )}
       />}
+      {['scheduled', 'queued', 'running', 'delegated', 'finalizing'].includes(agentTask.phase) && <button
+        className="task-cancel"
+        type="button"
+        onClick={() => void cancelAgentTask(agentTask)}
+      >{t(agentTask.phase === 'scheduled'
+          ? agentTask.kind === 'reminder' ? '取消提醒' : '取消计划'
+          : '取消任务')}</button>}
       <time>{desktopTaskElapsedSeconds(agentTask, taskClock)}s</time>
     </div>}
+    {agentTask.inputRequest?.status === 'pending' && agentTask.phase !== 'cancelling' && <TaskInputRequest
+      key={agentTask.inputRequest.id}
+      request={agentTask.inputRequest}
+      onRespond={response => respondToTaskInput(agentTask.id, agentTask.inputRequest, response)}
+    />}
   </aside>
 
   const renderMessage = message => <article

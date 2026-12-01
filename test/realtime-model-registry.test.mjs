@@ -80,7 +80,9 @@ test('preserves every built-in ID, label, family, voice, capability and order', 
         endpoint: provider === 'openai' ? (api === 'live'
           ? 'wss://api.openai.com/v1/live/sessions' : 'wss://api.openai.com/v1/realtime') : null,
         sessionDefaults: { voice, turnDetection: vad ? { type: vad } : null },
-        modelCapabilities: visual ? visualCapabilities : audioCapabilities,
+        modelCapabilities: id === DEFAULT_GPT_LIVE_1_REALTIME_MODEL
+          ? { ...audioCapabilities, functionCalling: false }
+          : visual ? visualCapabilities : audioCapabilities,
         transportCapabilities: visual ? visualTransport : audioTransport,
         sessionConstraints: api === 'omni' ? { unsupportedVoices: ['Cherry'] }
           : api === 'omni-v2' ? { workspaceEndpoint: true } : {},
@@ -186,10 +188,13 @@ test('Live and Realtime models retain separate APIs and turn-detection semantics
   assert.equal(live.adapter, 'openai-live')
   assert.equal(live.endpoint, 'wss://api.openai.com/v1/live/sessions')
   assert.equal(live.sessionDefaults.turnDetection, null)
+  assert.equal(live.modelCapabilities.functionCalling, false)
   assert.equal(realtime.id, DEFAULT_OPENAI_REALTIME_MODEL)
   assert.equal(realtime.family, 'openai-realtime')
   assert.equal(realtime.adapter, 'openai-realtime')
   assert.equal(realtime.endpoint, 'wss://api.openai.com/v1/realtime')
   assert.deepEqual(realtime.sessionDefaults.turnDetection, { type: 'server_vad' })
+  assert.equal(realtime.modelCapabilities.functionCalling, true)
+  assert.equal(resolveRealtimeModelProfile(DEFAULT_GOOGLE_LIVE_REALTIME_MODEL, 'google').modelCapabilities.functionCalling, true)
   assert.equal(resolveRealtimeModelProfile('gpt-live-future', 'openai').adapter, null)
 })

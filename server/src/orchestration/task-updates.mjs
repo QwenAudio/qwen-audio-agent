@@ -68,7 +68,8 @@ export function inputWithUpdates(task, input) {
   const queued = (task.updates || []).filter(entry => entry.status === 'queued')
   if (!queued.length) return input
   const instruction = [
-    input.resumeContext ? `继续此前工作：${task.objective}` : task.objective,
+    // Native delegation context can differ from the concise card title.
+    input.instruction || (input.resumeContext ? `继续此前工作：${task.objective}` : task.objective),
     '以下是用户按时间顺序补充的要求；存在冲突时以较新的要求为准：',
     ...queued.map(entry => entry.instruction),
   ].join('\n\n')

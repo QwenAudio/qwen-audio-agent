@@ -92,6 +92,13 @@ test('distinguishes active tasks from tasks waiting for authorization', () => {
   assert.equal(desktopTasksWorking([done]), false)
 })
 
+test('pending backend questions stay visible without the working animation', () => {
+  const task = { phase: 'running', workState: 'input_required', inputRequest: { status: 'pending' } }
+  assert.equal(desktopTasksActive([task]), true)
+  assert.equal(desktopTasksWorking([task]), false)
+  assert.equal(desktopWorkSettled({ tasks: [task], voiceState: 'idle' }), false)
+})
+
 test('ignores stale sleeping broadcasts right after an explicit wake', async () => {
   const bridge = { enterHide: async () => ({ state: 'hidden' }) }
   const event = { type: 'client.state', state: 'sleeping' }

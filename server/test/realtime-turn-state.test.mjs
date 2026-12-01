@@ -27,6 +27,17 @@ test('correlates repeated provider events with one voice turn', () => {
   })
 })
 
+test('delayed work resolves only its known input without falling back to a newer turn', () => {
+  const turns = state()
+  const first = turns.beginVoice('old').context
+  turns.endSpeech()
+  turns.completeInput('old')
+  turns.beginVoice('new')
+  assert.deepEqual(turns.resolveInput('old', { fallbackToCurrent: false }), first)
+  assert.equal(turns.resolveInput('unknown', { fallbackToCurrent: false }), null)
+  assert.deepEqual(turns.resolveInput('unknown'), turns.current())
+})
+
 test('starts a new turn when a provider reuses a completed input item id', () => {
   const turns = state()
 

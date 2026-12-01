@@ -25,6 +25,7 @@ const MOCK_BROWSER_APIS = String.raw`
   const realAudio = photoCapture || location.search.includes('browser-smoke=real-audio') || videoCall
   const state = {
     inputMessages: [],
+    taskCommands: [],
     mediaRequests: 0,
     cameraRequests: 0,
     cameraStops: 0,
@@ -119,6 +120,9 @@ const MOCK_BROWSER_APIS = String.raw`
           throw new Error('controlled input send failure')
         }
         state.inputMessages.push(message)
+      }
+      if (['permission.respond', 'task.input.respond', 'task.cancel'].includes(message.type)) {
+        state.taskCommands.push(message)
       }
       if (message.type === 'session.hello') {
         if (message.protocol?.min !== protocolVersion || message.protocol?.max !== protocolVersion) {
@@ -376,6 +380,8 @@ const MOCK_BROWSER_APIS = String.raw`
   }
   window.browserSmoke = {
     inputMessages: () => [...state.inputMessages],
+    taskCommands: () => [...state.taskCommands],
+    serverEvent(event) { serverEvent(state.activeSocket, event) },
     sleepTool() {
       document.documentElement.dataset.actionResult = ''
       serverEvent(state.activeSocket, { type: 'client.action.request',
@@ -523,6 +529,343 @@ async function testBrowserLanguage(context, diagnostics) {
   await page.getByRole('button', { name: '开启麦克风', exact: true }).waitFor()
   assert.equal(await page.locator('html').getAttribute('lang'), 'zh-CN')
   await page.evaluate(() => localStorage.removeItem('qwen-audio-lang'))
+  await finishPage(page, diagnostics)
+}
+
+async function testLivePlaybackPolicy(context, diagnostics) {
+  for (const desktop of [false, true]) {
+    const page = await preparePage(context, desktop
+      ? '?desktop=orb&surface=panel&lang=zh&autoHideSeconds=0'
+      : '?browser-smoke=live-playout', diagnostics)
+    if (!desktop) await page.getByRole('button', { name: '开启麦克风', exact: true }).click()
+    await waitForAttribute(page, 'data-playback-starts', value => Number(value) >= 1)
+    const observed = await page.evaluate(() => {
+      const send = event => window.browserSmoke.serverEvent(event)
+      const starts = () => Number(document.documentElement.dataset.playbackStarts || 0)
+      const stops = () => Number(document.documentElement.dataset.playbackStops || 0)
+      const audio = (responseId, seconds) => send({
+        type: 'audio.delta', responseId, sampleRate: 24_000,
+        audio: btoa('\0'.repeat(24_000 * 2 * seconds)),
+      })
+      send({ type: 'playback.clear', reason: 'test_reset' })
+      const initialStarts = starts()
+      const initialStops = stops()
+      send({ type: 'voice.ready', inputSampleRate: 16_000,
+        provider: 'openai', interruptionPlaysOut: true, pacedOutputAudio: true })
+      send({ type: 'turn.started', turnId: 'voice-live' })
+      audio('response-live', 0.2)
+      const bufferedStarts = starts() - initialStarts
+      send({ type: 'voice.state', state: 'listening', turnId: 'voice-live' })
+      audio('response-live', 0.2)
+      const liveStarts = starts() - initialStarts
+      send({ type: 'voice.state', state: 'listening', turnId: 'voice-live' })
+      send({ type: 'transcript.final', role: 'user', turnId: 'voice-live', content: '继续说' })
+      const liveStops = stops() - initialStops
+      audio('response-live', 0.2)
+      const continuedStarts = starts() - initialStarts
+
+      // Ordinary Realtime omits both flags; the same hook must not retain Live's policy.
+      send({ type: 'voice.ready', inputSampleRate: 16_000, provider: 'dashscope' })
+      send({ type: 'turn.started', turnId: 'voice-realtime' })
+      const beforeRealtime = starts()
+      audio('response-realtime', 0.05)
+      const realtimeStarts = starts() - beforeRealtime
+      send({ type: 'voice.state', state: 'listening', turnId: 'voice-realtime' })
+      return { bufferedStarts, liveStarts, liveStops, continuedStarts, realtimeStarts,
+        realtimeStops: stops() - initialStops }
+    })
+    assert.deepEqual(observed, {
+      bufferedStarts: 0, liveStarts: 1, liveStops: 0, continuedStarts: 2,
+      realtimeStarts: 1, realtimeStops: 3,
+    }, `${desktop ? 'Desktop' : 'Web'} must preserve Live audio and restore Realtime interruption`)
+    await finishPage(page, diagnostics)
+  }
+}
+
+async function testTaskCardPresentationLifecycle(context, diagnostics) {
+  for (const desktop of [false, true]) {
+    const page = await preparePage(context, desktop
+      ? '?desktop=orb&surface=panel&lang=zh&autoHideSeconds=0'
+      : '?browser-smoke=task-card-lifecycle', diagnostics)
+    if (!desktop) await page.getByRole('button', { name: '开启麦克风', exact: true }).click()
+    await waitForAttribute(page, 'data-audio-appends', value => Number(value) >= 1)
+    if (desktop) await page.locator('.desktop-panel-collapse').click()
+    await page.clock.install()
+    const cardSelector = desktop ? '.desktop-task-card' : '.agent-task'
+    const cards = page.locator(cardSelector)
+    const card = id => cards.filter({ hasText: `Smoke task ${id}` })
+    const now = await page.evaluate(() => Date.now())
+    const task = (id, extra = {}) => ({
+      id, kind: 'work', status: 'completed', workState: 'completed',
+      objective: `Smoke task ${id}`, result: `Smoke task ${id} finished`,
+      createdAt: now - 10_000, startedAt: now - 5_000, completedAt: now,
+      elapsedMs: 5_000, revision: 0, notificationStatus: 'none', artifacts: [],
+      ...extra,
+    })
+    const send = async (type, value) => page.evaluate(event => {
+      window.browserSmoke.serverEvent(event)
+    }, { type, task: value })
+    const artifact = task('artifact', {
+      artifacts: [{ artifactId: 'preview', parts: [{ text: 'Keep this generated preview' }] }],
+    })
+    const pending = task('pending', { notificationStatus: 'pending' })
+    const delivering = task('delivering', { notificationStatus: 'delivering' })
+    for (const value of [task('native'), artifact, pending, delivering, task('resumed'), task('recompleted'), task('late-artifact')]) {
+      await send('task.completed', value)
+    }
+    await card('native').waitFor({ state: 'visible' })
+    assert.equal(await card('native').getAttribute('class'), desktop ? 'desktop-task-card completed' : 'agent-task completed')
+    await page.clock.fastForward(2_000)
+    assert.equal(await card('native').count(), 1, 'completed native status remains briefly visible')
+
+    // A new execution must not be removed by the previous execution's timer,
+    // even if the newer completed snapshot arrives without an interim update.
+    await send('task.updated', task('resumed', {
+      status: 'running', workState: 'working', completedAt: null, revision: 1,
+    }))
+    const secondCompletion = await page.evaluate(() => Date.now())
+    await send('task.completed', task('recompleted', { revision: 1, completedAt: secondCompletion }))
+    const lateArtifact = task('late-artifact', {
+      artifacts: [{ artifactId: 'late-preview', parts: [{ text: 'A preview arrived after completion' }] }],
+    })
+    await send('task.updated', lateArtifact)
+    await page.clock.fastForward(1_100)
+    await card('native').waitFor({ state: 'detached' })
+    assert.match(await card('resumed').getAttribute('class'), /\brunning\b/)
+    assert.equal(await card('recompleted').count(), 1, 'old timer cannot remove a newer completed revision')
+    assert.equal(await card('artifact').count(), 1, 'artifact results remain accessible')
+    assert.equal(await card('late-artifact').count(), 1, 'a late artifact invalidates an already armed dismissal timer')
+    assert.equal(await page.locator(`${cardSelector}.responding`).count(), 2,
+      'pending and delivering Realtime cards must not expire with native tasks')
+    await page.clock.fastForward(2_000)
+    await card('recompleted').waitFor({ state: 'detached' })
+    await send('task.completed', task('resumed', {
+      revision: 1, completedAt: await page.evaluate(() => Date.now()),
+    }))
+    await card('resumed').waitFor({ state: 'visible' })
+    await page.clock.fastForward(3_100)
+    await card('resumed').waitFor({ state: 'detached' })
+
+    // Recovering a connection should retire an already completed silent card,
+    // not keep it indefinitely or reinterpret it as a playback receipt.
+    const recovered = task('recovered', { completedAt: await page.evaluate(() => Date.now()) })
+    await send('task.completed', recovered)
+    await card('recovered').waitFor({ state: 'visible' })
+    await page.evaluate(tasks => window.browserSmoke.serverEvent({
+      type: 'session.recovered', messages: [], tasks,
+    }), [recovered, artifact, lateArtifact, pending, delivering])
+    await card('recovered').waitFor({ state: 'detached' })
+    assert.equal(await card('artifact').count(), 1, 'recovery preserves outputs')
+    assert.equal(await card('late-artifact').count(), 1, 'recovery preserves late outputs')
+    assert.equal(await page.locator(`${cardSelector}.responding`).count(), 2,
+      'recovery preserves pending Realtime delivery')
+    await finishPage(page, diagnostics)
+  }
+}
+
+async function testTaskControls(context, diagnostics) {
+  for (const desktop of [false, true]) {
+    const page = await preparePage(context, desktop
+      ? '?desktop=orb&surface=panel&lang=zh&autoHideSeconds=0'
+      : '?browser-smoke=task-controls', diagnostics)
+    if (!desktop) await page.getByRole('button', { name: '开启麦克风', exact: true }).click()
+    await waitForAttribute(page, 'data-audio-appends', value => Number(value) >= 1)
+    if (desktop) {
+      await page.setViewportSize({ width: 360, height: 320 })
+      await page.locator('.desktop-panel-collapse').click()
+    }
+    const send = event => page.evaluate(value => window.browserSmoke.serverEvent(value), event)
+    const commands = () => page.evaluate(() => window.browserSmoke.taskCommands())
+    const now = Date.now()
+    const task = {
+      id: 'controls', kind: 'work', status: 'running', workState: 'auth_required',
+      objective: '查找工作文件', createdAt: now, startedAt: now,
+      authorization: { id: 'permission-controls', taskId: 'controls', status: 'pending',
+        category: 'read', summary: '查看工作目录中的文件列表，包括文档与子目录，确认要读取的具体文件', patterns: [], createdAt: now, resolvedAt: null },
+    }
+    const card = page.locator('[data-task-id="controls"]')
+    await send({ type: 'task.permission.requested', task })
+    await card.getByText('等待你的确认', { exact: true }).waitFor()
+    const allow = card.getByRole('button', { name: /^允许此任务：/ })
+    const deny = card.getByRole('button', { name: /^拒绝：/ })
+    const allowSession = card.getByRole('button', { name: /^允许本会话：/ })
+    assert.equal(await allowSession.isVisible(), true, 'all authorization choices are directly visible')
+    assert.equal(await card.getByRole('button', { name: '更多操作', exact: true }).count(), 0)
+    if (desktop) {
+      await card.evaluate(element => element.getAnimations().forEach(animation => animation.finish()))
+      const bounds = await card.boundingBox()
+      assert.equal(bounds.height, 54, 'compact actions retain native desktop card height')
+      const titleBounds = await card.locator('strong').boundingBox()
+      const buttonBoundsList = []
+      for (const button of [allow, deny, allowSession]) {
+        const buttonBounds = await button.boundingBox()
+        assert.ok(buttonBounds.x >= bounds.x && buttonBounds.x + buttonBounds.width <= bounds.x + bounds.width)
+        assert.ok(buttonBounds.y >= bounds.y && buttonBounds.y + buttonBounds.height <= bounds.y + bounds.height)
+        assert.ok(titleBounds.x + titleBounds.width <= buttonBounds.x
+          || titleBounds.x >= buttonBounds.x + buttonBounds.width
+          || titleBounds.y + titleBounds.height <= buttonBounds.y
+          || titleBounds.y >= buttonBounds.y + buttonBounds.height,
+        'long summaries cannot overlap any authorization button')
+        buttonBoundsList.push(buttonBounds)
+      }
+      for (let index = 1; index < buttonBoundsList.length; index++) {
+        assert.ok(buttonBoundsList[index - 1].x + buttonBoundsList[index - 1].width <= buttonBoundsList[index].x,
+          'all three permission buttons remain separate')
+      }
+      await mkdir(diagnosticsDirectory, { recursive: true })
+      await page.screenshot({ path: join(diagnosticsDirectory, 'desktop-permission-card.png') })
+    }
+    assert.equal((await commands()).length, 0, 'showing a request never authorizes it')
+    await allow.click()
+    assert.equal(await allow.isDisabled(), true)
+    assert.equal(await deny.isDisabled(), true)
+    assert.equal(await allowSession.isDisabled(), true)
+    let command = (await commands()).at(-1)
+    assert.equal(command.type, 'permission.respond')
+    assert.equal(command.permission_id, 'permission-controls')
+    assert.equal(command.decision, 'task')
+    await send({ type: 'error', request_event_id: command.event_id,
+      error: { code: 'temporary_failure', message: '请重试' } })
+    await card.getByRole('alert').waitFor()
+    assert.equal(await deny.isEnabled(), true)
+    await deny.click()
+    command = (await commands()).at(-1)
+    assert.equal(command.decision, 'reject')
+    assert.equal((await commands()).length, 2, 'pending controls cannot submit duplicates')
+    await send({ type: 'permission.respond.result', request_event_id: command.event_id, permission: { status: 'denied' } })
+    await send({ type: 'task.permission.resolved', task: { ...task, workState: 'working', authorization: null } })
+    await deny.waitFor({ state: 'detached' })
+
+    for (const surface of desktop ? ['compact', 'panel'] : ['web']) {
+      if (surface === 'panel') {
+        const countBeforeExpand = (await commands()).length
+        await page.locator('.desktop-orb-stage').hover()
+        await page.getByRole('button', { name: '打开对话', exact: true }).click()
+        await page.setViewportSize({ width: 440, height: 680 })
+        assert.equal((await commands()).length, countBeforeExpand, 'opening conversation cannot cancel or authorize')
+      }
+      for (const [button, decision] of [[allow, 'task'], [deny, 'reject'], [allowSession, 'always']]) {
+        const permissionId = `permission-${surface}-${decision}`
+        await send({ type: 'task.permission.requested', task: {
+          ...task, authorization: { ...task.authorization, id: permissionId },
+        } })
+        for (const choice of [allow, deny, allowSession]) await choice.waitFor({ state: 'visible' })
+        if (surface === 'panel' && decision === 'task') {
+          await page.evaluate(() => document.getAnimations()
+            .filter(animation => Number.isFinite(animation.effect?.getComputedTiming().endTime))
+            .forEach(animation => animation.finish()))
+          await page.screenshot({ path: join(diagnosticsDirectory, 'desktop-permission-panel.png') })
+        }
+        await button.click()
+        command = (await commands()).at(-1)
+        assert.equal(command.type, 'permission.respond')
+        assert.equal(command.permission_id, permissionId)
+        assert.equal(command.decision, decision, `${surface} must preserve the ${decision} authorization scope`)
+        await send({ type: 'permission.respond.result', request_event_id: command.event_id,
+          permission: { status: decision === 'reject' ? 'denied' : 'approved' } })
+        await send({ type: 'task.permission.resolved', task: { ...task, workState: 'working', authorization: null } })
+        await button.waitFor({ state: 'detached' })
+      }
+    }
+    if (desktop) {
+      await page.locator('.desktop-panel-collapse').click()
+      await page.setViewportSize({ width: 360, height: 320 })
+    }
+
+    const input = { id: 'input-controls', taskId: task.id, status: 'pending', kind: 'input', mode: 'form',
+      prompt: 'Answer Questions', createdAt: now, resolvedAt: null,
+      schema: { type: 'object', required: ['q0'], properties: {
+        q0: { type: 'string', title: '查看范围', oneOf: [
+          { const: '当前目录', title: '当前目录' }, { const: '工作目录', title: '工作目录' },
+        ] },
+      } },
+    }
+    const waiting = { ...task, authorization: null, workState: 'input_required', inputRequest: input }
+    await send({ type: 'task.input.requested', task: waiting })
+    await card.getByText('等待你的回答', { exact: true }).waitFor()
+    if (desktop) {
+      await card.getByText('查看范围', { exact: true }).waitFor()
+      await page.screenshot({ path: join(diagnosticsDirectory, 'desktop-input-card.png') })
+      await card.getByRole('button', { name: '回答问题', exact: true }).click()
+      await page.setViewportSize({ width: 440, height: 680 })
+    }
+    await card.locator('select[name="q0"]').waitFor()
+    assert.equal(await card.getByRole('button', { name: '取消追问', exact: true }).getAttribute('title'),
+      '取消当前追问；后台可能同时停止任务。')
+    if (desktop) {
+      await page.evaluate(() => document.getAnimations()
+        .filter(animation => Number.isFinite(animation.effect?.getComputedTiming().endTime))
+        .forEach(animation => animation.finish()))
+      await page.screenshot({ path: join(diagnosticsDirectory, 'desktop-input-form.png') })
+    }
+    assert.equal(await card.locator('select[name="q0"]').inputValue(), '', 'questions never preselect an answer')
+    await card.locator('select[name="q0"]').selectOption('1')
+    await card.getByRole('button', { name: '提交回答', exact: true }).click()
+    command = (await commands()).at(-1)
+    assert.equal(command.type, 'task.input.respond')
+    assert.equal(command.input_request_id, input.id)
+    assert.deepEqual(command.values, { q0: '工作目录' })
+    assert.equal(await card.locator('select[name="q0"]').isDisabled(), true)
+    await send({ type: 'task.input.respond.result', request_event_id: command.event_id, input: { status: 'answered' } })
+    const resumed = { ...waiting, inputRequest: null, workState: 'working' }
+    await send({ type: 'task.input.resolved', task: resumed })
+    await card.locator('.task-input-request').waitFor({ state: 'detached' })
+    assert.match(await card.getAttribute('class'), /\brunning\b/, 'answering does not complete a task')
+    if (desktop) await page.locator('.desktop-panel-collapse').click()
+    if (desktop) {
+      const countBeforeExpand = (await commands()).length
+      assert.equal(await card.getByRole('button', { name: '更多操作', exact: true }).count(), 0)
+      await page.locator('.desktop-orb-stage').hover()
+      await page.getByRole('button', { name: '打开对话', exact: true }).click()
+      assert.equal((await commands()).length, countBeforeExpand, 'opening task controls is not cancellation')
+    }
+    await card.getByRole('button', { name: '取消任务', exact: true }).click()
+    command = (await commands()).at(-1)
+    assert.equal(command.type, 'task.cancel')
+    assert.equal(command.task_id, task.id)
+    await card.getByText('正在取消', { exact: true }).waitFor()
+    const cancelled = { ...resumed, status: 'cancelled', workState: 'cancelled' }
+    await send({ type: 'task.cancel.result', request_event_id: command.event_id, task: cancelled })
+    await send({ type: 'task.cancelled', task: cancelled })
+    await card.getByText('已取消', { exact: true }).waitFor()
+    assert.equal(await card.getByRole('button').count(), 0)
+    await send({ type: 'session.recovered', messages: [], tasks: [{
+      ...waiting, id: 'recovered-input', inputRequest: { ...input, taskId: 'recovered-input' },
+    }] })
+    await page.locator('[data-task-id="recovered-input"]').getByText('等待你的回答', { exact: true }).waitFor()
+    await finishPage(page, diagnostics)
+  }
+}
+
+async function testEnglishTaskPermissionLayout(context, diagnostics) {
+  const page = await preparePage(context, '?desktop=orb&surface=panel&lang=en&autoHideSeconds=0', diagnostics)
+  await waitForAttribute(page, 'data-audio-appends', value => Number(value) >= 1)
+  await page.setViewportSize({ width: 360, height: 320 })
+  await page.locator('.desktop-panel-collapse').click()
+  await page.evaluate(() => window.browserSmoke.serverEvent({ type: 'task.permission.requested', task: {
+    id: 'english-permission', kind: 'work', status: 'running', workState: 'auth_required',
+    objective: 'Find project documents', createdAt: Date.now(), startedAt: Date.now(),
+    authorization: { id: 'permission-en', taskId: 'english-permission', status: 'pending',
+      category: 'read', summary: 'Read the files and subdirectories in the selected project workspace',
+      patterns: [], createdAt: Date.now(), resolvedAt: null },
+  } }))
+  const card = page.locator('[data-task-id="english-permission"]')
+  await card.getByText('Waiting for your confirmation', { exact: true }).waitFor()
+  await card.evaluate(element => element.getAnimations().forEach(animation => animation.finish()))
+  const bounds = await card.boundingBox()
+  assert.equal(bounds.height, 54)
+  for (const name of [/^Allow task：/, /^Deny：/, /^Allow session：/]) {
+    const button = card.getByRole('button', { name })
+    assert.equal(await button.isVisible(), true)
+    const rectangle = await button.boundingBox()
+    assert.ok(rectangle.x >= bounds.x && rectangle.x + rectangle.width <= bounds.x + bounds.width)
+    assert.ok(rectangle.y >= bounds.y && rectangle.y + rectangle.height <= bounds.y + bounds.height)
+    assert.equal(await button.evaluate(element => element.scrollWidth <= element.clientWidth), true,
+      'English authorization labels must fit without clipping')
+  }
+  await mkdir(diagnosticsDirectory, { recursive: true })
+  await page.screenshot({ path: join(diagnosticsDirectory, 'desktop-permission-card-en.png') })
+  assert.equal((await page.evaluate(() => window.browserSmoke.taskCommands())).length, 0)
   await finishPage(page, diagnostics)
 }
 
@@ -1032,6 +1375,10 @@ try {
   await testComposerSendFailure(context, diagnostics)
   await testComposerAttachments(context, diagnostics)
   await testHappyPath(context, diagnostics)
+  await testLivePlaybackPolicy(context, diagnostics)
+  await testTaskCardPresentationLifecycle(context, diagnostics)
+  await testTaskControls(context, diagnostics)
+  await testEnglishTaskPermissionLayout(context, diagnostics)
   await testBrowserLanguage(context, diagnostics)
   await testReconnectInterruptsPlayback(context, diagnostics)
   await testEndedTrackIsReacquired(context, diagnostics)
@@ -1046,7 +1393,7 @@ try {
   tracingActive = false
   await context.close()
   context = null
-  console.log('Browser WebUI smoke passed: one-shot photo capture, testComposerIme, testComposerSendFailure, composer attachment races, voice lifecycle, native AudioWorklet capture, desktop CSP, sleep/wake cycles, video-call entry, camera toggle, reconnect, responsive dock and permission recovery.')
+  console.log('Browser WebUI smoke passed: one-shot photo capture, testComposerIme, testComposerSendFailure, composer attachment races, voice lifecycle, Live/Realtime playback policy, native task-card lifecycle, desktop/Web permission and input controls, native AudioWorklet capture, desktop CSP, sleep/wake cycles, video-call entry, camera toggle, reconnect, responsive dock and permission recovery.')
 } catch (error) {
   await mkdir(diagnosticsDirectory, { recursive: true })
   const pages = context?.pages?.() || []

@@ -5,7 +5,7 @@ import { RealtimeInputRuntime } from '../src/voice/realtime-input-runtime.mjs'
 import { RealtimeTurnState } from '../src/voice/realtime-turn-state.mjs'
 import { TurnTranscripts } from '../src/frontend/tools/turn-transcripts.mjs'
 
-function harness({ responseOutcome } = {}) {
+function harness({ responseOutcome, submitUserInput } = {}) {
   const events = []
   const records = []
   const calls = []
@@ -39,6 +39,7 @@ function harness({ responseOutcome } = {}) {
     send: event => events.push(event),
     getFrontend: () => frontend,
     ensureFrontend: async () => {},
+    submitUserInput,
     clearResponseCandidate: () => calls.push(['clearResponseCandidate']),
     expectResponseFor: context => {
       permissionCandidate = context
@@ -56,6 +57,21 @@ function harness({ responseOutcome } = {}) {
   })
   return { runtime, turns, events, records, calls, speechStarts, speechStops }
 }
+
+test('a client-owned input handler receives registered input after the visible user turn', async () => {
+  const submitted = []
+  const h = harness({ submitUserInput: async (parts, context) => {
+    assert.equal(h.records.at(-1).content, '分析附件')
+    submitted.push({ parts, context })
+    return { delegated: true }
+  } })
+  h.runtime.submit({ text: '分析附件' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(submitted.length, 1)
+  assert.equal(submitted[0].context.turnId, 'text-1')
+  assert.deepEqual(submitted[0].parts, [{ type: 'text', text: '分析附件' }])
+  assert.equal(h.calls.some(([name]) => name === 'sendUserInput'), false)
+})
 
 test('handles only provider input lifecycle events', () => {
   const { runtime } = harness()

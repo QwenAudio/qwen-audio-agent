@@ -114,6 +114,8 @@ const DEFAULT_CAPABILITIES = Object.freeze({
   automaticToolResponses: false,
   // Accepts response.create and response.cancel initiated by the client.
   clientResponses: true,
+  // Native work requests and updates run independently of voice responses.
+  nativeDelegation: false,
   // Allows session instructions to be refreshed after initial setup.
   mutableSession: true,
   // Requires an audio timeline before accepting the first visual frame.
@@ -128,6 +130,9 @@ const DEFAULT_CAPABILITIES = Object.freeze({
   pacedOutputAudio: false,
 })
 const DEFAULT_RESPONSE_CANCEL_GRACE_MS = 1_000
+const DEFAULT_DELEGATION_UPDATE_TIMEOUT_MS = 5_000
+const MAX_PENDING_DELEGATION_UPDATES = 64
+const DELEGATION_UPDATE_REQUEST_PREFIX = 'delegation_update_'
 const MAX_PENDING_FINAL_RESPONSES = 100
 const FINAL_TEXT_EVENTS = new Set([
   'response.audio_transcript.done',
@@ -150,6 +155,7 @@ export class RealtimeFrontend {
     responseInactivityTimeoutMs,
     responseCompletionTimeoutMs,
     responseCancelGraceMs = DEFAULT_RESPONSE_CANCEL_GRACE_MS,
+    delegationUpdateTimeoutMs = DEFAULT_DELEGATION_UPDATE_TIMEOUT_MS,
   } = {}) {
     this.provider = validateRealtimeProvider(provider)
     this.connectionId = randomUUID()
@@ -197,6 +203,9 @@ export class RealtimeFrontend {
     this.retryingResponses = new Set()
     this.responseWaiters = new Map()
     this.conversationItemWaiters = new Map()
+    this.delegationUpdateWaiters = new Map()
+    this.delegationUpdateTimeoutMs = Number.isFinite(delegationUpdateTimeoutMs) && delegationUpdateTimeoutMs > 0
+      ? delegationUpdateTimeoutMs : DEFAULT_DELEGATION_UPDATE_TIMEOUT_MS
     this.conversationItemQueue = Promise.resolve()
     this.conversationItemGeneration = 0
     this.idleWaiters = []
@@ -304,6 +313,7 @@ export class RealtimeFrontend {
           reason: reason?.toString().slice(0, 512) || '',
         })
         this.ready = false
+        this.protocol.sessionClose?.('transport_closed')
         this.sessionConfigured = false
         this.recentContextInjected = false
         this.resetResponses()
@@ -347,6 +357,7 @@ export class RealtimeFrontend {
   handleProviderEvent(providerEvent, { onSessionReady, onSessionError } = {}) {
     const events = []
     for (const event of normalizedEvents(this.protocol.normalizeIncoming(providerEvent))) {
+      if (this.handleDelegationUpdateEvent(event)) continue
       // Some providers replay early output after their formal response start.
       // Late final text belongs to presentation, not to a new active response.
       if (
@@ -509,6 +520,57 @@ export class RealtimeFrontend {
       : null
   }
 
+  // A receipt confirms service acceptance, not speech or client playback.
+  // Never queue these updates behind a voice response or a waiting tool call.
+  async sendDelegationUpdate(update) {
+    if (!this.capabilities.nativeDelegation || typeof this.protocol.delegationUpdate !== 'function') {
+      throw new Error(`${this.provider.label} 不支持原生任务更新`)
+    }
+    if (!this.ready || this.ws?.readyState !== WebSocket.OPEN) {
+      throw new Error(`${this.provider.label} 连接未就绪，无法回传任务更新`)
+    }
+    if (this.delegationUpdateWaiters.size >= MAX_PENDING_DELEGATION_UPDATES) {
+      throw new Error('待确认的原生任务更新过多')
+    }
+    const payload = this.protocol.delegationUpdate(update)
+    if (!payload) throw new Error('Provider 未生成原生任务更新')
+    const requestId = `${DELEGATION_UPDATE_REQUEST_PREFIX}${randomUUID()}`
+    return new Promise((resolve, reject) => {
+      const settle = error => {
+        const waiter = this.delegationUpdateWaiters.get(requestId)
+        if (!waiter) return
+        clearTimeout(waiter.timer)
+        this.delegationUpdateWaiters.delete(requestId)
+        if (error) reject(error)
+        else resolve({ accepted: true })
+      }
+      const timer = setTimeout(() => settle(new Error('原生任务更新确认超时')), this.delegationUpdateTimeoutMs)
+      this.delegationUpdateWaiters.set(requestId, { timer, settle })
+      try {
+        if (!this.send({ ...payload, event_id: requestId }, { correlate: false })) {
+          settle(new Error('原生任务更新发送失败'))
+        }
+      } catch (error) {
+        settle(error)
+      }
+    })
+  }
+
+  handleDelegationUpdateEvent(event) {
+    if (!this.capabilities.nativeDelegation) return false
+    if (event.type === 'delegation.update.acknowledged') {
+      this.delegationUpdateWaiters.get(event.requestId)?.settle()
+      return true
+    }
+    const requestId = event.type === 'error' ? event.requestId : null
+    if (typeof requestId !== 'string' || !requestId.startsWith(DELEGATION_UPDATE_REQUEST_PREFIX)) return false
+    const error = new Error(realtimeEventErrorMessage(event, '原生任务更新被拒绝'))
+    error.realtimeEvent = true
+    this.delegationUpdateWaiters.get(requestId)?.settle(error)
+    // Late errors for expired updates must not fail an unrelated voice turn.
+    return true
+  }
+
   async applyUserInput(parts, options = {}) {
     const projection = this.projectUserInput(parts, options)
     if (!projection) return false
@@ -579,7 +641,8 @@ export class RealtimeFrontend {
     response,
     shouldRespond,
   } = {}) {
-    if (!this.capabilities.conversationItems) {
+    if (!this.capabilities.conversationItems
+      || (!this.capabilities.clientResponses && !this.capabilities.automaticToolResponses)) {
       return Promise.reject(new Error(
         `${this.provider.label} 不支持 Function Call 结果回注`,
       ))
@@ -1379,6 +1442,7 @@ export class RealtimeFrontend {
   }
 
   resetResponses() {
+    for (const waiter of this.delegationUpdateWaiters.values()) waiter.settle(new Error('Realtime 会话已重置'))
     this.responseQueueGeneration += 1
     this.activeResponses.clear()
     this.cancelledResponses.clear()
@@ -1407,9 +1471,8 @@ export class RealtimeFrontend {
   }
 
   close() {
-    if (this.ws?.readyState === WebSocket.OPEN && this.protocol.sessionClose) {
-      this.send(this.protocol.sessionClose('client_closed'))
-    }
+    const closeEvent = this.protocol.sessionClose?.('client_closed')
+    if (this.ws?.readyState === WebSocket.OPEN && closeEvent) this.send(closeEvent)
     this.ws?.close(1000)
     this.ws = null
     this.ready = false

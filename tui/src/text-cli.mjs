@@ -10,7 +10,7 @@ import {
 } from '../../shared/protocol/gateway-client-protocol.mjs'
 import { gatewayReferenceClientCapabilities } from '../../shared/gateway/client-profiles.mjs'
 import { inputPartsFromText } from './input-parts.mjs'
-import { isExitCommand } from './terminal-commands.mjs'
+import { executePermissionCommand, isExitCommand, nativeTaskCompletionText, permissionCommandHint } from './terminal-commands.mjs'
 
 const ESC = ''
 const DIM = `${ESC}[90m`
@@ -53,6 +53,8 @@ export function helpText() {
     '输入文字回车即发送。命令:',
     '  /tasks        查看当前会话任务',
     '  /cancel [id]  取消任务',
+    '  /approve [id] 允许待确认的当前任务；多项请求时必须填写 ID',
+    '  /reject [id]  拒绝待确认的操作；多项请求时必须填写 ID',
     '  /help         帮助',
     '  /exit         退出（/quit、/q 同义）',
   ].join('\n')
@@ -179,6 +181,10 @@ export async function runCli(options = parseArguments(process.argv.slice(2))) {
         const citations = formatCitationLines(event.citations)
         if (citations) print(`${DIM}${citations}${RST}`)
       }
+      } else if (event.type === 'task.permission.requested') {
+        print(`${YELLOW}[需要确认] ${event.task?.authorization?.summary || '后台请求执行权限'}\n${permissionCommandHint(event.task)}${RST}`)
+      } else if (nativeTaskCompletionText(event)) {
+        print(`${DIM}${nativeTaskCompletionText(event)}${RST}`)
       } else if (event.type === 'error') {
       if (streaming) {
         process.stdout.write('\n')
@@ -220,6 +226,9 @@ export async function runCli(options = parseArguments(process.argv.slice(2))) {
             task_id: target.id,
           })
           print(`${DIM}· 已取消 ${target.id}${RST}`)
+        } else if (['/approve', '/reject'].includes(command)) {
+          const result = await executePermissionCommand(text, client)
+          print(`${DIM}· ${result.permissionId} ${result.decision === 'task' ? '已允许当前任务' : '已拒绝'}${RST}`)
         } else {
           print(`${RED}未知命令 ${command}${RST}`)
         }

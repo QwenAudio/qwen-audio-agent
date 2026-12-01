@@ -1234,6 +1234,7 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
   font-size: 11px;
   font-weight: 500;
   line-height: 1.3;
+  white-space: nowrap;
   cursor: pointer;
 }
 :is(.agent-task, .desktop-task-card) .permission-actions button:focus-visible {
@@ -1269,7 +1270,6 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
   min-height: 24px;
   padding: 3px 6px;
   font-size: 10px;
-  white-space: nowrap;
 }
 .desktop-task-card .permission-controls small {
   font-size: 9px;

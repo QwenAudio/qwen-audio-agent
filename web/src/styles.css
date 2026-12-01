@@ -635,29 +635,28 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
   font-weight: 600;
   line-height: 1.3;
 }
-.desktop-task-card.scheduled strong,
-.desktop-task-card.scheduled small {
-  padding-right: 22px;
+.desktop-task-card.awaiting-input {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: 17px 17px;
+  column-gap: 8px;
 }
-.desktop-task-cancel {
-  position: absolute;
-  top: 6px;
-  right: 8px;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  color: #b7aecf;
-  background: transparent;
-  font: inherit;
-  font-size: 16px;
-  line-height: 16px;
-  cursor: pointer;
+.desktop-task-card.awaiting-input > strong,
+.desktop-task-card.awaiting-input > .desktop-task-state { grid-column: 1; }
+.desktop-task-card.awaiting-input > .permission-controls,
+.desktop-task-card.awaiting-input > .desktop-task-answer {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  align-self: center;
 }
-.desktop-task-cancel:hover {
-  color: #fff;
-  background: #ffffff18;
+.desktop-task-card.awaiting-input .desktop-task-state i {
+  background: #efb569;
+  box-shadow: none;
+}
+.desktop-task-card.awaiting-input .desktop-task-progress::after {
+  width: 100%;
+  animation: none;
+  background: #efb56966;
 }
 .desktop-task-card.scheduled .desktop-task-state i {
   background: #efb569;
@@ -1077,6 +1076,7 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
   animation: task-in .2s ease-out both;
 }
 .agent-task div { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.agent-task:focus-visible { outline: 2px solid #b7a8fa; outline-offset: 2px; }
 .agent-task b { color: #ded8ff; font-size: 12px; font-weight: 600; }
 .agent-task small {
   overflow: hidden;
@@ -1206,26 +1206,23 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
   gap: 8px;
 }
 .agent-task.awaiting-permission .task-controls {
-  display: contents;
-}
-.agent-task.awaiting-permission .permission-controls {
   grid-column: 1 / -1;
   grid-row: 2;
 }
+.agent-task.awaiting-permission .permission-controls {
+  flex: 1 1 240px;
+}
 .agent-task.awaiting-permission time {
-  grid-column: 3;
-  grid-row: 1;
-  align-self: start;
   line-height: 16px;
 }
-.agent-task .permission-controls { gap: 6px; }
-.agent-task .permission-actions {
+:is(.agent-task, .desktop-task-card) .permission-controls { gap: 6px; }
+:is(.agent-task, .desktop-task-card) .permission-actions {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
   max-width: 360px;
 }
-.agent-task .permission-actions button {
+:is(.agent-task, .desktop-task-card) .permission-actions button {
   min-width: 0;
   min-height: 32px;
   padding: 6px 4px;
@@ -1237,32 +1234,91 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
   font-size: 11px;
   font-weight: 500;
   line-height: 1.3;
+  white-space: nowrap;
   cursor: pointer;
 }
-.agent-task .permission-actions button:focus-visible {
+:is(.agent-task, .desktop-task-card) .permission-actions button:focus-visible {
   outline: 2px solid #b7a8fa;
   outline-offset: 2px;
 }
-.agent-task .permission-actions button:hover:not(:disabled) { filter: brightness(1.2); }
-.agent-task .permission-actions button:disabled {
+:is(.agent-task, .desktop-task-card) .permission-actions button:hover:not(:disabled) { filter: brightness(1.2); }
+:is(.agent-task, .desktop-task-card) .permission-actions button:disabled {
   cursor: wait;
   opacity: .65;
 }
-.agent-task .permission-controls .permission-error {
+:is(.agent-task, .desktop-task-card) .permission-controls .permission-error {
   color: #ffaaaa;
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.agent-task .permission-actions .permission-task {
+:is(.agent-task, .desktop-task-card) .permission-actions .permission-task {
   border-color: #4bc69466;
   color: #a9efd4;
   background: #142a23;
 }
-.agent-task .permission-actions .permission-reject {
+:is(.agent-task, .desktop-task-card) .permission-actions .permission-reject {
   border-color: #d76f7555;
   color: #f0b0b4;
   background: #2b181c;
 }
+.desktop-task-card .permission-controls { max-width: 204px; }
+.desktop-task-card .permission-actions {
+  grid-template-columns: repeat(3, auto);
+  gap: 4px;
+}
+.desktop-task-card .permission-actions button {
+  min-height: 24px;
+  padding: 3px 6px;
+  font-size: 10px;
+}
+.desktop-task-card .permission-controls small {
+  font-size: 9px;
+  line-height: 10px;
+  white-space: nowrap;
+}
+.desktop-task-answer,
+.agent-task .task-cancel,
+.task-input-actions button {
+  border: 1px solid #8171ca66;
+  border-radius: 7px;
+  padding: 5px 7px;
+  color: #dcd6f7;
+  background: #211d33;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.agent-task .task-cancel {
+  color: #f0b0b4;
+  border-color: #d76f7555;
+}
+.task-input-request {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-width: 0;
+  margin-top: 8px;
+  display: grid;
+  gap: 8px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.task-input-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
+.task-input-field { display: grid; gap: 5px; margin-bottom: 8px; }
+.task-input-request :is(input, select, textarea) {
+  min-width: 0;
+  width: 100%;
+  padding: 7px;
+  border: 1px solid #8171ca66;
+  border-radius: 6px;
+  color: #f3f1fa;
+  background: #211d33;
+  font: inherit;
+}
+.agent-task .task-input-actions { display: flex; flex-direction: row; flex-wrap: wrap; gap: 6px; }
+.agent-task .task-input-request small { white-space: normal; overflow: visible; }
+.task-input-request button:disabled { opacity: .6; cursor: wait; }
+.task-input-request [role="alert"] { color: #ffaaaa; }
+.task-input-request a { color: #b7a8fa; }
 .agent-task.failed { border-color: #ef696955; }
 .agent-task.failed b { color: #ffaaaa; }
 .agent-task.cancelled { border-color: #939aa655; opacity: .82; }

@@ -47,15 +47,23 @@ module.exports = async function permissionSmoke({ BrowserWindow }) {
             const rect = button.getBoundingClientRect()
             const range = document.createRange()
             range.selectNodeContents(button)
+            const text = range.getBoundingClientRect()
+            const style = getComputedStyle(button)
             return {
               width: rect.width, height: rect.height, top: rect.top,
+              textWidth: text.width,
               inside: rect.left >= card.left && rect.right <= card.right,
               lines: range.getClientRects().length,
+              textInside: text.left >= rect.left + parseFloat(style.borderLeftWidth)
+                && text.right <= rect.right - parseFloat(style.borderRightWidth)
+                && text.top >= rect.top + parseFloat(style.borderTopWidth)
+                && text.bottom <= rect.bottom - parseFloat(style.borderBottomWidth),
             }
           })
         })()`)
         assert.equal(layout.length, 3)
         assert.ok(layout.every(button => button.inside && button.lines === 1), `${lang}/${width}: ${JSON.stringify(layout)}`)
+        assert.ok(layout.every(button => button.textInside), `clipped permission label: ${lang}/${width}: ${JSON.stringify(layout)}`)
         assert.ok(layout.every(button => Math.abs(button.width - layout[0].width) < 1))
         assert.ok(layout.every(button => button.top === layout[0].top && button.height >= 32), `${lang}/${width}: ${JSON.stringify(layout)}`)
         if (process.env.QWAUDIO_PERMISSION_PREVIEW_DIR && width === 420) {

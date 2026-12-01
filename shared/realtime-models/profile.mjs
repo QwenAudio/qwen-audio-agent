@@ -13,13 +13,14 @@ const OMNI_TRANSPORT_CAPABILITIES = Object.freeze({
   ...AUDIO_TRANSPORT_CAPABILITIES, imageBufferInput: true,
 })
 
-export function apiProfile(family, turnDetection, { visual = false, sessionConstraints = {}, adapter, endpoint } = {}) {
+export function apiProfile(family, turnDetection, { visual = false, functionCalling = true, sessionConstraints = {}, adapter, endpoint } = {}) {
+  const capabilities = visual ? OMNI_MODEL_CAPABILITIES : AUDIO_MODEL_CAPABILITIES
   return Object.freeze({
     family,
     ...(adapter ? { adapter } : {}),
     ...(endpoint ? { endpoint } : {}),
     turnDetection: turnDetection ? Object.freeze({ type: turnDetection }) : null,
-    defaultModelCapabilities: visual ? OMNI_MODEL_CAPABILITIES : AUDIO_MODEL_CAPABILITIES,
+    defaultModelCapabilities: functionCalling ? capabilities : Object.freeze({ ...capabilities, functionCalling: false }),
     transportCapabilities: visual ? OMNI_TRANSPORT_CAPABILITIES : AUDIO_TRANSPORT_CAPABILITIES,
     sessionConstraints: Object.freeze(sessionConstraints),
   })

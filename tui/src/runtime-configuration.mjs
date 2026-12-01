@@ -210,6 +210,8 @@ export function helpText(mode = audioModeForPlatform()) {
     '命令：',
     ...(mode.manualInterrupt ? ['  /interrupt       手动打断当前回复'] : []),
     '  /mute           静音 / 恢复麦克风',
+    '  /approve [id]   允许待确认的当前任务；多项请求时必须填写 ID',
+    '  /reject [id]    拒绝待确认的操作；多项请求时必须填写 ID',
     '  /help           显示帮助',
     '  /exit           退出（/quit、/q 同义）',
   ].join('\n')

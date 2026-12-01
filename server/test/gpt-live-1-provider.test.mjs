@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import test from 'node:test'
-import { setImmediate as tick, setTimeout as sleep } from 'node:timers/promises'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { WebSocketServer } from 'ws'
 import { config, resolveGptLive1Timing } from '../src/core/config.mjs'
 import { RealtimeFrontend, realtimeEventErrorMessage } from '../src/voice/realtime-provider.mjs'
 import { gptLive1Provider, sessionInputHistory } from '../src/voice/providers/gpt-live-1.mjs'
-import { permissionResponseInstructions, progressResponseInstructions, resultResponseInstructions } from '../src/frontend/frontend-tools.mjs'
-import { GPT_LIVE_1_TIMING_DEFAULTS, createGptLive1Protocol, clampCommentary, estimateTokens } from '../src/voice/providers/gpt-live-1-protocol.mjs'
+import { GPT_LIVE_1_TIMING_DEFAULTS, createGptLive1Protocol } from '../src/voice/providers/gpt-live-1-protocol.mjs'
 import { defaultRealtimeProviderRegistry, describeActiveRealtime } from '../src/voice/providers/registry.mjs'
 import { TurnTranscripts } from '../src/frontend/tools/turn-transcripts.mjs'
 import { AnnouncementWindow } from '../src/voice/announcement/announcement-window.mjs'
@@ -30,12 +29,6 @@ const MODEL_SILENCE = { type: 'session.output_audio.delta', delta: SILENCE }
 const INPUT_IDLE = { type: 'gpt-live-1.input_idle' }
 const OUTPUT_IDLE = { type: 'gpt-live-1.output_idle' }
 const STARTED = { type: 'session.started', session: { id: 'sess_1' } }
-// Nested events of a delegated Responses backend response.
-const backend = (delegation_id, event) => ({ type: 'response.event', delegation_id, event })
-const created = id => ({ type: 'response.created', response: { id } })
-const completed = id => ({ type: 'response.completed', response: { id, status: 'completed' } })
-const toolCall = (call_id, name = 'get_current_time') =>
-  ({ type: 'response.output_item.done', item: { type: 'function_call', call_id, name, arguments: '{}' } })
 
 // Events the adapter emits.
 const TURN_OPENS = ['input_audio_buffer.speech_started', 'conversation.item.input_audio_transcription.delta']
@@ -77,16 +70,7 @@ function liveFrontend(t, options) {
   return { frontend, feed }
 }
 
-// A Gateway request record as the frontend queues it.
-const gatewayRequest = fields => ({ origin: 'agent', context: {}, settled: false, resolve: () => {}, timer: null, ...fields })
-
-// An open socket that records what the frontend sends.
-function openSocket(frontend, sent = []) {
-  frontend.ws = { readyState: 1, send: raw => sent.push(JSON.parse(raw)), close() {} }
-  return sent
-}
-
-test('GPT-Live 1 registers with function calling and rejects unsupported model names before connecting', async t => {
+test('GPT-Live 1 registers native delegation without frontend function calling and rejects unsupported models', async t => {
   withConfig(t, { audioProvider: 'openai', realtimeModel: 'gpt-live-1', realtimeModelCatalogs: BUILTIN_REALTIME_MODEL_CATALOGS })
   // OpenAI selects the protocol adapter from model metadata, not its public ID.
   assert.equal(defaultRealtimeProviderRegistry.resolve('openai').key, 'openai-live')
@@ -95,10 +79,10 @@ test('GPT-Live 1 registers with function calling and rejects unsupported model n
   }
   const active = describeActiveRealtime('gpt-live-1')
   const { functionCalling, audioInput, audioOutput } = active.modelCapabilities
-  assert.deepEqual([active.model, functionCalling, audioInput, audioOutput], ['gpt-live-1', true, true, true])
+  assert.deepEqual([active.model, functionCalling, audioInput, audioOutput], ['gpt-live-1', false, true, true])
   assert.equal(active.inputSampleRate, 24000)
   // Runtime switches: delegation updates, no history item, instructions as items, a per-session voice, interruptions played out, paced speech.
-  const flags = { mutableSession: true, restoreConversationContext: false, perResponseInstructions: false, sessionOutputVoice: true, interruptionPlaysOut: true, pacedOutputAudio: true }
+  const flags = { mutableSession: false, nativeDelegation: true, clientResponses: false, restoreConversationContext: false, perResponseInstructions: false, sessionOutputVoice: true, interruptionPlaysOut: true, pacedOutputAudio: true }
   for (const [flag, value] of Object.entries(flags)) assert.equal(gptLive1Provider.capabilities[flag], value, flag)
   assert.equal(active.provider, 'openai')
   assert.deepEqual(active.modelCatalog.map(profile => profile.id), ['gpt-realtime-2.1', 'gpt-live-1'])
@@ -140,26 +124,30 @@ test('GPT-Live 1 sends the configured key to the configured Live API endpoint, a
   assert.deepEqual(missing.missing.map(item => item.key), ['QWEN_AUDIO_REALTIME_API_KEY'])
 })
 
-test('GPT-Live 1 builds a strict session.start payload with Responses delegation and seeded history', t => {
-  withConfig(t, { audioProvider: 'gpt-live-1', realtimeCredential: 'k', realtimeModel: 'gpt-live-1', realtimeVoice: '', gptLive1DelegationModel: 'gpt-6-sol' })
+test('GPT-Live 1 builds a Client session with no cloud backend model or frontend tools', t => {
+  withConfig(t, { audioProvider: 'gpt-live-1', realtimeCredential: 'k', realtimeModel: 'gpt-live-1', realtimeVoice: '' })
   const build = (sessionOptions, agentContext = {}) => gptLive1Provider.buildSession({ agentContext, sessionOptions })
   // The Live API rejects unknown fields at startup: no voice or history, no audio or input field.
-  const { instructions, delegation: { type, responses }, ...rest } = build({})
+  const { instructions, delegation, ...rest } = build({})
   assert.deepEqual(rest, { model: 'gpt-live-1' })
   assert.ok(instructions.length > 0)
-  const { instructions: backendPrompt, tools, ...settings } = responses
-  assert.deepEqual({ type, ...settings }, { type: 'responses', model: 'gpt-6-sol', tool_choice: 'auto', parallel_tool_calls: true })
-  assert.ok(tools.length > 0)
-  assert.ok(tools.every(tool => tool.type === 'function' && tool.name && tool.parameters))
+  assert.deepEqual(delegation, { type: 'client' })
+  assert.equal(build({}).tools, undefined)
   assert.deepEqual(build({ voice: 'marin' }).audio, { output: { voice: 'marin' } })
-  // The voice prompt has the guide's policy sections and the backend tools; the backend prompt the frontend rules.
-  const expected = ['Backchannel policy:', 'Interruption policy:', 'Delegation policy:', 'Backend tools:', 'answers a question the backend asked']
+  const expected = ['# Role', '# Instruction hierarchy', '# Routing', '# Permission requests', '口头同意不等于授权', '<runtime_context>']
   for (const text of expected) assert.ok(instructions.includes(text), text)
-  assert.ok(instructions.includes(`\n- ${tools[0].name}: ${tools[0].description.slice(0, 10)}`), 'each tool with what it does')
-  // The whole description: its first sentence need not say what the tool is for.
-  const reminder = tools.find(tool => tool.name === 'schedule_reminder').description
-  assert.ok(instructions.includes(`- schedule_reminder: ${reminder}\n`), 'whole description')
-  assert.ok(backendPrompt.includes('## Task instructions'))
+  assert.doesNotMatch(instructions, /spawn_thinking|respond_permission|schedule_reminder|tool_choice/)
+  assert.doesNotMatch(instructions, /task card|任务卡/)
+  const personalized = build({}, {
+    assistantProfile: '只用简洁的表达',
+    memories: [{ scope: 'memory', content: '常用工作目录是项目目录' }],
+    client: { timeZone: 'Asia/Shanghai', locale: 'zh-CN', workingDirectory: '/tmp/live-project' },
+    frontend: { capabilities: ['memory'] },
+  }).instructions
+  assert.match(personalized, /只用简洁的表达/)
+  assert.match(personalized, /<user_memory>[\s\S]*常用工作目录是项目目录/)
+  assert.match(personalized, /client_working_directory="\/tmp\/live-project"/)
+  assert.doesNotMatch(personalized, /# Personalization and memory|`memory`/)
   // Prior conversation seeds session.input in the documented message shape.
   const recentMessages = [{ role: 'user', content: '帮我记一下明天开会' }, { role: 'assistant', content: '好的，已记下。' }, { role: 'system', content: 'ignored' }]
   assert.deepEqual(build({}, { recentMessages }).input, [
@@ -210,81 +198,9 @@ test('GPT-Live 1 classifies errors by what they cost: the session, its capacity 
   }
 })
 
-test('GPT-Live 1 speaks announcements as commentary appends settled by their acknowledgement', () => {
-  const live = liveAdapter()
-  const say = gptLive1Provider.buildSpeakResponse('晚饭好了')
-  assert.deepEqual(say, { __liveSay: '晚饭好了' })
-  assert.deepEqual(live.responseCreate(say), { type: 'session.commentary.append', delegation_id: null, content: '晚饭好了' })
-  // Appends cap at 500 tokens: a runaway one is clamped, not rejected; a CJK character is a whole token.
-  const long = live.responseCreate({ __liveSay: 'x'.repeat(5000) })
-  assert.ok(long.content.endsWith('…'))
-  assert.ok(estimateTokens(long.content) <= 480, String(estimateTokens(long.content)))
-  const cjk = clampCommentary('天'.repeat(1000))
-  assert.ok(cjk.endsWith('…'))
-  assert.ok([...cjk].length <= 481, String([...cjk].length))
-  assert.equal(cjk, `${'天'.repeat(479)}…`, 'cut at the cap, not emptied')
-  assert.equal(clampCommentary('晚饭好了'), '晚饭好了')
-  // A spoken payload never turns into a backend instruction item.
-  assert.equal(live.responseInstructionsItem({ __liveSay: '晚饭好了', instructions: 'ignored' }), null)
-  // Without spoken content a response request continues the delegated backend.
-  assert.deepEqual(live.responseCreate(undefined), { type: 'response.create' })
-  assert.deepEqual(live.responseCreate({ modalities: ['audio'] }), { type: 'response.create' })
-  // A request that forbids tools says so in its instruction item.
-  const text = response => live.responseInstructionsItem(response)?.content[0].text
-  assert.equal(text({ tool_choice: 'none' }), 'Do not call any tool in this response.')
-  assert.equal(text({ tool_choice: 'none', instructions: '说明结果。' }), '说明结果。 Do not call any tool in this response.')
-  // The acknowledgement settles the speak request as a playback response, which never gates Gateway work.
-  const append = live.encodeOutgoing(live.responseCreate(say))
-  assert.equal(append.type, 'session.commentary.append')
-  const acked = live.feed({ type: 'session.commentary.appended', client_event_id: append.event_id })
-  assert.deepEqual(types(acked), ['response.created', 'response.done'])
-  assert.equal(acked[0].__voicePlayback, true)
-  assert.equal(acked[1].response.id, acked[0].response.id)
-  assert.deepEqual(live.feed({ type: 'session.commentary.appended', client_event_id: 'event_unknown' }), [])
-  // A rejected commentary fails its own request, not the running backend response.
-  const second = live.encodeOutgoing(live.responseCreate({ __liveSay: 'x' }))
-  const rejected = live.feed({ type: 'error', error: { code: 'invalid_request_error', message: 'too long', client_event_id: second.event_id } })
-  assert.deepEqual(types(rejected), ['response.created', 'error'])
-  assert.equal(rejected[1].response_id, rejected[0].response.id)
-  assert.equal(rejected[0].__voicePlayback, true, 'so it fails the speak request, not a queued backend request')
-})
 
-test('GPT-Live 1 routes results, permissions, tool results and history to the backend, whose prompt has the Gateway rules', () => {
-  const protocol = gptLive1Provider.createProtocol({})
-  const create = item => protocol.conversationItemCreate(item)
-  const userText = text => ({ type: 'response.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } })
-  const injection = gptLive1Provider.buildResultInjection('任务完成：报告已生成')
-  assert.deepEqual(create(injection.item), userText('任务完成：报告已生成'))
-  // The voice layer speaks the backend's reply, even after a stop; the backend prompt has the guidance.
-  assert.deepEqual(injection.response, { __liveAnnounce: true })
-  assert.equal(protocol.responseInstructionsItem(injection.response), null)
-  assert.deepEqual(protocol.responseCreate(injection.response), { type: 'response.create' })
-  const permission = gptLive1Provider.buildPermissionInjection({ id: 'perm_1', taskId: 'task_1', summary: '删除文件' })
-  const permissionItem = create(permission.item)
-  assert.equal(permissionItem.type, 'response.item.create')
-  assert.match(permissionItem.item.content[0].text, /permission_id=perm_1/)
-  assert.deepEqual(permission.response, { __liveAnnounce: true })
-  assert.equal(protocol.responseInstructionsItem(permission.response), null)
-  assert.equal(protocol.responseInstructionsItem(undefined), null)
-  const { instructions } = gptLive1Provider.buildSession({ agentContext: {}, sessionOptions: {} }).delegation.responses
-  assert.match(instructions, /## Gateway messages/)
-  assert.match(instructions, /handle each as follows, without calling\ntools/)
-  assert.ok(instructions.includes(permissionResponseInstructions))
-  assert.ok(instructions.includes(resultResponseInstructions))
-  assert.equal(protocol.responseInstructionsItem({ instructions: resultResponseInstructions }), null)
-  assert.equal(protocol.responseInstructionsItem({ instructions: progressResponseInstructions }), null)
-  assert.equal(protocol.responseInstructionsItem({ instructions: '只读第一条工具结果' })?.type, 'message',
-    'other per-response instructions still travel as items')
-  assert.deepEqual(create(protocol.functionOutputItem('call_1', { ok: true })), {
-    type: 'response.item.create', item: { type: 'function_call_output', call_id: 'call_1', output: '{"ok":true}' },
-  })
-  assert.deepEqual(create(protocol.userTextItem('记住我喝美式')), userText('记住我喝美式'))
-  assert.equal(create(protocol.userTextItem('   ')), null)
-  const history = create({ type: 'message', role: 'assistant', content: [{ type: 'text', text: '好的' }] })
-  assert.deepEqual(history.item.content, [{ type: 'output_text', text: '好的' }], 'assistant history goes in as output_text')
-})
 
-test('GPT-Live 1 protocol encodes the documented client events and resends only a changed delegation', () => {
+test('GPT-Live 1 Client protocol sends no Responses commands or session updates', () => {
   const protocol = createGptLive1Protocol()
   const [start] = protocol.connectionMessages({ session: { model: 'gpt-live-1' } })
   assert.equal(start.type, 'session.start')
@@ -300,15 +216,13 @@ test('GPT-Live 1 protocol encodes the documented client events and resends only 
     [{ type: 'session.input_audio.mute' }, { type: 'session.input_audio.unmute' }, { type: 'session.close' }])
   assert.equal(protocol.responseCancel(), null)
   assert.equal(protocol.imageAppend('img'), null)
-  // Only the delegation block may change after startup: sent whole, on change.
-  const delegation = { type: 'responses', responses: { model: 'gpt-6-luna', tools: [{ type: 'function', name: 'a' }] } }
+  const delegation = { type: 'client' }
   protocol.connectionMessages({ session: { model: 'gpt-live-1', delegation } })
   assert.equal(protocol.sessionUpdate({ model: 'gpt-live-1', delegation }), null, 'unchanged after start')
-  const changed = { ...delegation, responses: { ...delegation.responses, tools: [{ type: 'function', name: 'b' }] } }
-  assert.deepEqual(protocol.sessionUpdate({ model: 'gpt-live-1', instructions: 'ignored', delegation: changed }), {
-    type: 'session.update', session: { delegation: changed },
-  })
-  assert.equal(protocol.sessionUpdate({ delegation: changed }), null, 'deduplicated')
+  assert.equal(protocol.sessionUpdate({ model: 'gpt-live-1', instructions: 'ignored', delegation: { type: 'responses' } }), null)
+  assert.equal(protocol.encodeOutgoing({ type: 'response.create' }), null)
+  assert.equal(protocol.encodeOutgoing({ type: 'response.item.create', item: {} }), null)
+  assert.equal(protocol.functionOutputItem('call_1', { approved: true }), null)
 })
 
 test('GPT-Live 1 protocol brackets spoken output into responses', () => {
@@ -341,8 +255,8 @@ test('GPT-Live 1 protocol synthesises the user turn from timed transcript fragme
   assert.deepEqual(types(live.feed(MODEL_SILENCE)), ['response.output_audio.delta'])
   assert.deepEqual(live.feed(OUTPUT_IDLE).map(event => [event.type, event.response.status]), [['response.done', 'completed']])
   // The delegation commits the turn; later fragments flow into the committed item.
-  const delegation = { id: 'item_d1', type: 'delegation', target: 'responses' }
-  assert.deepEqual(live.feed({ type: 'session.delegation.created', delegation }), turnEnd(itemId))
+  const delegation = { id: 'item_d1', type: 'delegation', target: 'client' }
+  assert.deepEqual(live.feed({ type: 'session.delegation.created', event_id: 'event_d1', offset_ms: 1_500, delegation }), turnEnd(itemId))
   assert.deepEqual(live.feed(userSays('天气', 800, 1200)), [{ type: USER_DELTA, item_id: itemId, delta: '天气', text: '明天天气' }],
     'text carries the caption so far, not the bare fragment')
   // Only the answer opens: the turn is already committed.
@@ -421,43 +335,6 @@ test('GPT-Live 1 protocol completes an utterance and closes a spoken segment onc
   assert.deepEqual(outputEvents, [OUTPUT_IDLE, OUTPUT_IDLE])
 })
 
-test('GPT-Live 1 protocol unwraps the delegated Responses lifecycle and its function-call loop', () => {
-  const live = liveAdapter()
-  const feed = (event, delegationId = 'item_d1') => live.feed(backend(delegationId, event))
-  const opened = id => [{ type: 'response.created', response: { id, status: 'in_progress' }, response_id: id }]
-  assert.deepEqual(feed(created('resp_1')), opened('resp_1'))
-  assert.deepEqual(feed({ type: 'response.output_text.delta', delta: 'The forecast is' }), [])
-  assert.deepEqual(feed({ type: 'response.output_item.done', item: { type: 'message', role: 'assistant', content: [] } }), [], 'a text item is no call')
-  const item = { type: 'function_call', call_id: 'call_1', name: 'spawn_thinking', arguments: '{"task":"查天气"}' }
-  assert.deepEqual(feed({ type: 'response.output_item.done', response: { id: 'resp_1' }, item }), [{
-    type: 'response.function_call_arguments.done', response_id: 'resp_1', call_id: 'call_1', name: 'spawn_thinking', arguments: '{"task":"查天气"}',
-  }])
-  // Nested events without a response object take their delegation's response, else the last one opened.
-  assert.equal(feed(toolCall('call_2'))[0].response_id, 'resp_1')
-  assert.equal(feed(toolCall('call_3'), null)[0].response_id, 'resp_1')
-  // Arguments-done alone identifies no call; its call_id-less twin is dropped, not raised as a bad call.
-  assert.deepEqual(feed({ type: 'response.function_call_arguments.done', call_id: 'call_2', name: 'get_current_time', arguments: '{}' }), [])
-  assert.deepEqual(feed({ type: 'response.function_call_arguments.done', arguments: '{"q":"x"}' }), [])
-  assert.deepEqual(feed(completed('resp_1')), [{ type: 'response.done', response: { id: 'resp_1', status: 'completed' }, response_id: 'resp_1' }])
-  const failed = feed({ type: 'response.failed', response: { id: 'resp_2', error: { message: 'quota' } } })
-  assert.deepEqual([failed[0].type, failed[0].error.message], ['error', 'quota'])
-  // A delegation that names its response carries that id until it completes.
-  const delegation = { id: 'item_d9', type: 'delegation', target: 'responses', response_id: 'resp_9' }
-  assert.deepEqual(live.feed({ type: 'session.delegation.created', delegation }), [])
-  assert.equal(feed(toolCall('call_9', 'fetch_url'), 'item_d9')[0].response_id, 'resp_9', 'a call carries the bound id, not the delegation id')
-  assert.equal(feed(completed('resp_9'), 'item_d9')[0].response_id, 'resp_9')
-  assert.equal(feed(toolCall('call_x', 'f'), 'item_d9')[0].response_id, 'item_d9', 'a stray event falls back to the delegation id')
-  // A response continued after tool results resumes with in_progress alone.
-  const inProgress = { type: 'response.in_progress', response: { id: 'resp_c' } }
-  assert.equal(feed(created('resp_c'), 'item_d')[0].type, 'response.created')
-  assert.deepEqual(feed(inProgress, 'item_d'), [], 'in_progress after created adds nothing')
-  feed(completed('resp_c'), 'item_d')
-  assert.deepEqual(feed(inProgress, 'item_d'), opened('resp_c'))
-  feed(created('resp_x'), 'item_x')
-  assert.deepEqual(feed({ type: 'response.incomplete', response: { id: 'resp_x', status: 'incomplete' } }, 'item_x'), [
-    { type: 'response.done', response: { id: 'resp_x', status: 'incomplete' }, response_id: 'resp_x' },
-  ])
-})
 
 test('GPT-Live 1 protocol passes errors through, isolates command errors and closes cleanly or for content', () => {
   const live = liveAdapter()
@@ -467,16 +344,15 @@ test('GPT-Live 1 protocol passes errors through, isolates command errors and clo
     'session.instructions.appended', 'session.input_audio.muted', 'session.input_audio.unmuted']) {
     assert.deepEqual(live.feed({ type }), [], type)
   }
-  // Unknown events pass through without the runtime's private keys.
+  // Unknown events cannot smuggle common Gateway lifecycle markers.
   const foreign = { type: 'session.foreign', __voicePlayback: true, __voiceOrigin: 'announcement', detail: 1 }
-  assert.deepEqual(live.feed(foreign), { type: 'session.foreign', detail: 1 })
+  assert.deepEqual(live.feed(foreign), [])
   // After startup a rejected mute is a command error with its own id, not the active backend response's.
   live.feed(STARTED)
   const rejected = (message, client_event_id) => live.feed({ type: 'error', error: { code: 'invalid_request_error', message, client_event_id } })
   const mute = live.encodeOutgoing({ type: 'session.input_audio.mute' })
   assert.equal(rejected('not now', mute.event_id).response_id, `gpt-live-1:command:${mute.event_id}`)
-  // A rejected response.create does concern the pending backend response.
-  assert.equal(rejected('pending results', live.encodeOutgoing({ type: 'response.create' }).event_id).response_id, undefined)
+  assert.equal(live.encodeOutgoing({ type: 'response.create' }), null)
   // A session error that names no command settles no Gateway request either.
   assert.match(live.feed({ type: 'error', event_id: 'event_s', error: { message: 'x' } }).response_id, /^gpt-live-1:command:event_s$/)
   live.feed(userSays('嗨', 0, 100))
@@ -492,37 +368,6 @@ test('GPT-Live 1 protocol passes errors through, isolates command errors and clo
   assert.deepEqual(moderated.feed({ type: 'session.closed', reason: 'expired' }), [])
 })
 
-test('GPT-Live 1 answers a call whose result the service rejected with a failure and re-requests the response', async () => {
-  const sent = []
-  const live = liveAdapter({ send: (payload, options) => sent.push({ payload: live.encodeOutgoing(payload), options }) })
-  const wire = () => sent.map(({ payload }) => payload.type)
-  const rejected = (code, client_event_id, message = 'item rejected') => live.feed({ type: 'error', error: { code, message, client_event_id } })
-  const outputsRequired = id => rejected('function_call_outputs_required', id, 'Submit the pending function call outputs before response.create.')
-  live.feed(STARTED)
-  const message = live.encodeOutgoing(live.conversationItemCreate(live.userTextItem('晚安')))
-  assert.equal(rejected('invalid_value', message.event_id).type, 'error', 'a refused message is surfaced, not answered as a call')
-  const item = live.encodeOutgoing(live.conversationItemCreate(live.functionOutputItem('call_1', { content: 'result' })))
-  const create = live.encodeOutgoing({ type: 'response.create' })
-  assert.deepEqual(live.feed({ type: 'error', error: {
-    type: 'invalid_request_error', code: 'invalid_value', message: 'item rejected', client_event_id: item.event_id,
-  } }), [], 'the rejection is handled, not surfaced')
-  await tick()
-  // Every call needs a result before the backend continues: a failure stands in, worded so the action is not run again.
-  assert.deepEqual(wire(), ['response.item.create'])
-  assert.equal(sent[0].payload.item.call_id, 'call_1')
-  assert.equal(JSON.parse(sent[0].payload.item.output).retryable, false)
-  // The response.create it held up is refused as expected and sent again.
-  assert.deepEqual(outputsRequired(create.event_id), [])
-  await tick()
-  assert.deepEqual(wire(), ['response.item.create', 'response.create'])
-  assert.deepEqual(sent[1].options, { correlate: false }, 'the re-request is not correlated to a Gateway request')
-  assert.equal(outputsRequired('event_other').type, 'error')
-  // A refused failure closes the session for a fresh one; its error settles no Gateway request.
-  const failureId = sent[0].payload.event_id
-  assert.equal(rejected('invalid_value', failureId).response_id, `gpt-live-1:command:${failureId}`)
-  await tick()
-  assert.deepEqual(wire(), ['response.item.create', 'response.create', 'session.close'])
-})
 
 test('connects to a GPT-Live 1 mock service with session.start and no session.update', { timeout: 10000 }, async t => {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
@@ -553,30 +398,25 @@ test('connects to a GPT-Live 1 mock service with session.start and no session.up
   assert.equal(start.type, 'session.start')
   assert.match(start.event_id, /^event_/)
   assert.equal(start.session.model, 'gpt-live-1')
-  assert.equal(start.session.delegation.type, 'responses')
+  assert.equal(start.session.delegation.type, 'client')
   assert.deepEqual(start.session.audio, { output: { voice: 'marin' } })
   // Startup configuration is immutable: nothing else is sent before speech.
   assert.equal(received.filter(message => message.type === 'session.update').length, 0)
   while (!has(events, 'response.output_audio.delta')) await sleep(5)
-  // Spoken output never holds up a speak request.
-  const outcome = await frontend.speak('晚饭好了', 'announcement')
+  // Application-owned results use null instead of inventing a cloud delegation.
+  const outcome = await frontend.sendDelegationUpdate({ delegationId: null, kind: 'result', content: '晚饭好了' })
   const commentary = received.find(message => message.type === 'session.commentary.append')
   assert.equal(commentary?.content, '晚饭好了')
   assert.equal(commentary?.delegation_id, null)
-  assert.equal(outcome.completed, true)
-  // The announcement settles on the acknowledgement as a playback response of its own.
-  const announcement = events.find(event => event.type === 'response.created' && event.__voiceOrigin === 'announcement')
-  assert.ok(announcement, 'the speak request bound to the acknowledged commentary')
-  assert.equal(announcement.__voicePlayback, true)
-  assert.ok(events.some(event => event.type === 'response.done' && event.response.id === announcement.response.id))
+  assert.equal(outcome.accepted, true)
+  assert.equal(outcome.completed, undefined, 'context acceptance is not a playback receipt')
+  assert.equal(events.some(event => event.__voiceOrigin === 'announcement'), false)
 })
 
 test('GPT-Live 1 protocol plays an interrupted answer out and closes it once the model yields', async () => {
   const emitted = []
   const live = liveAdapter({ emit: event => emitted.push(event), outputIdleMs: 20 })
   const voiceId = openedId(live.play(MODEL_SPEECH))
-  // Neither a passed-through foreign response nor a delegated backend response is playback a cancel closes.
-  live.play(created('response_passthrough'), backend('item_bg', created('resp_bg')))
   assert.equal(live.interruptPlayback()?.type, 'session.instructions.append', 'the model is told to stop speaking')
   await new Promise(resolve => queueMicrotask(resolve))
   assert.deepEqual(emitted, [], 'nothing closes yet')
@@ -584,7 +424,6 @@ test('GPT-Live 1 protocol plays an interrupted answer out and closes it once the
   // What the model already said plays out, captioned, its pauses included.
   assert.deepEqual(live.feed(modelSays('了', 400, 600)), [caption(voiceId, '了')])
   assert.deepEqual(types(live.feed(MODEL_SILENCE)), ['response.output_audio.delta'])
-  assert.equal(live.feed(backend('item_bg', completed('resp_bg')))[0].response_id, 'resp_bg')
   // Once the model has been quiet, the answer closes as played.
   await sleep(60)
   assert.deepEqual(live.feed(emitted.at(-1)), [{ type: ANSWER_ENDS[0], response_id: voiceId, transcript: '了' }, voiceDone(voiceId)])
@@ -598,229 +437,13 @@ test('GPT-Live 1 protocol plays an interrupted answer out and closes it once the
   assert.deepEqual(live.feed(MODEL_SILENCE), [])
 })
 
-test('GPT-Live 1 gates Gateway work on open backend responses only, never on voice playback', async t => {
-  assert.equal(gptLive1Provider.capabilities.concurrentVoicePlayback, true)
-  // Synthesised voice responses are playback end to end.
-  const marked = liveFrontend(t).frontend
-  const opened = [MODEL_SPEECH].flatMap(raw => marked.protocol.normalizeIncoming(raw)).find(event => event.type === 'response.created')
-  assert.equal(opened.__voicePlayback, true)
-  marked.handleLifecycle(opened)
-  assert.equal(marked.playbackResponses.has(opened.response.id), true)
-  assert.equal(marked.gatingResponsesActive(), false)
-  const { frontend } = liveFrontend(t)
-  frontend.activeResponses.add('voice_1')
-  frontend.playbackResponses.add('voice_1')
-  assert.equal(frontend.gatingResponsesActive(), false)
-  await frontend.whenIdle() // resolves immediately despite open playback
-  // A backend delegation response does gate: whenIdle waits for it.
-  frontend.activeResponses.add('resp_1')
-  assert.equal(frontend.gatingResponsesActive(), true)
-  let resolved = false
-  const idle = frontend.whenIdle().then(() => { resolved = true })
-  await sleep(15)
-  assert.equal(resolved, false, 'a backend response still gates whenIdle')
-  frontend.activeResponses.delete('resp_1')
-  frontend.resolveIdle()
-  await idle
-  assert.equal(resolved, true)
-  // A stale playback id that is no longer active must not hide a backend response.
-  frontend.playbackResponses.add('voice_stale')
-  frontend.activeResponses.add('resp_2')
-  assert.equal(frontend.gatingResponsesActive(), true)
-  // A failed backend response is released, or Gateway requests would be gated forever.
-  const failing = liveFrontend(t)
-  failing.feed(MODEL_SPEECH, backend('item_f', created('resp_f')))
-  assert.equal(failing.frontend.gatingResponsesActive(), true, 'a voice segment and a backend response are open')
-  const quota = { type: 'response.failed', response: { id: 'resp_f', error: { message: 'quota' } } }
-  const failed = failing.frontend.protocol.normalizeIncoming(backend('item_f', quota))
-  assert.equal(failed[0].type, 'error')
-  assert.equal(failed[0].response_id, 'resp_f', 'the failure names the response it ends')
-  for (const event of failed) failing.frontend.handleLifecycle(event)
-  assert.equal(failing.frontend.activeResponses.has('resp_f'), false)
-  assert.equal(failing.frontend.gatingResponsesActive(), false, 'only the playback response remains')
-  await failing.frontend.whenIdle()
-})
 
-test('GPT-Live 1 leaves a Gateway request to its backend response, not to command errors, model speech or a re-request', t => {
-  const errors = liveFrontend(t)
-  errors.feed(STARTED, backend('item_c', created('resp_c')))
-  const waiter = gatewayRequest()
-  errors.frontend.responseWaiters.set('resp_c', waiter)
-  // A rejected append is a command error with a synthetic id, not the backend's.
-  errors.feed({ type: 'error', error: { code: 'invalid_request_error', message: 'append rejected', client_event_id: 'event_append_1' } })
-  assert.equal(errors.frontend.responseWaiters.get('resp_c'), waiter, 'the sole waiting request is not settled by an unrelated error')
-  assert.equal(waiter.settled, false)
-  assert.equal(errors.frontend.activeResponses.has('resp_c'), true)
-  // The model's own speech leaves a queued request for the backend response.
-  const { frontend, feed } = liveFrontend(t)
-  feed(STARTED)
-  const pending = gatewayRequest({ origin: 'announcement', context: { taskIds: ['t1'] }, responseRequested: true, isCurrent: () => true })
-  frontend.pendingResponses.push(pending)
-  feed(MODEL_SPEECH)
-  assert.equal(frontend.pendingResponses[0], pending, "the voice layer's own speech does not take the request")
-  for (const id of frontend.playbackResponses) assert.equal(frontend.responseWaiters.has(id), false)
-  feed(backend('item_a', created('resp_a')))
-  assert.equal(frontend.pendingResponses.length, 0)
-  assert.equal(frontend.responseWaiters.get('resp_a'), pending, 'the backend response answers it')
-  // A protocol re-request goes out uncorrelated, leaving the pending request as it is.
-  const { frontend: resent } = liveFrontend(t)
-  const sent = openSocket(resent)
-  resent.ready = true
-  const responsePayload = { type: 'session.commentary.append', content: 'hi' }
-  const queued = { requestId: 'req_1', origin: 'agent', context: {}, resolve() {}, reject() {}, responsePayload }
-  resent.pendingResponses.push(queued)
-  resent.send({ type: 'response.create' }, { correlate: false })
-  assert.equal(queued.responsePayload.type, 'session.commentary.append')
-  resent.send({ type: 'response.create' })
-  assert.equal(queued.responsePayload.type, 'response.create')
-  assert.equal(sent.filter(event => event.type === 'response.create').length, 2)
-})
 
-test('GPT-Live 1 keeps playback separate from failed requests and cancel recovery', async t => {
-  const { frontend, feed } = liveFrontend(t, { responseCancelGraceMs: 1 })
-  const playing = () => [...frontend.playbackResponses][0]
-  feed(MODEL_SPEECH)
-  const first = playing()
-  // A request that fails without a response id is not charged to the playing answer.
-  const waiter = gatewayRequest({ origin: 'tool', responseRequested: true, resolve: outcome => { waiter.outcome = outcome } })
-  frontend.pendingResponses.push(waiter)
-  frontend.handleLifecycle({ type: 'error', error: { message: 'rejected' } })
-  assert.equal(waiter.outcome.failed, true)
-  assert.equal(frontend.activeResponses.has(first), true)
-  // Typed input: the model is told to stop, and the answer plays out, then closes once the model is quiet.
-  frontend.cancel({ reason: 'user_interruption' })
-  feed(MODEL_SPEECH, MODEL_SILENCE)
-  assert.equal(playing(), first)
-  feed(OUTPUT_IDLE)
-  assert.equal(frontend.activeResponses.size, 0)
-  // An explicit stop fully cancels; past its grace the answer playing out is still playback and gates nothing.
-  feed(MODEL_SPEECH)
-  const second = playing()
-  frontend.cancel()
-  await sleep(10)
-  feed(MODEL_SPEECH)
-  assert.equal(playing(), second)
-  assert.equal(frontend.gatingResponsesActive(), false)
-  feed(OUTPUT_IDLE)
-  assert.equal(frontend.activeResponses.size, 0)
-})
 
-test('GPT-Live 1 stops nothing on user speech, tells the model to stop on typed input or a stop, and drops queued requests only on a stop', t => {
-  const stopSpeaking = { type: 'session.instructions.append', delegation_id: null, content: 'Stop speaking now and drop the reply you were giving. This applies to that reply only: if the user asks for it again, give it.' }
-  // The model heard the user cut in: nothing is sent, and the answer plays on.
-  const protocol = createGptLive1Protocol()
-  protocol.normalizeIncoming(MODEL_SPEECH)
-  protocol.normalizeIncoming(userSays('等等', 1000, 1200))
-  assert.equal(protocol.interruptPlayback({ speech: true }), null)
-  assert.deepEqual(types([].concat(protocol.normalizeIncoming(MODEL_SPEECH))), ['response.output_audio.delta'], 'the answer plays on')
-  assert.deepEqual(protocol.interruptPlayback({ stop: true }), stopSpeaking)
-  // Typed input cuts the answer unheard: the model is told to stop, as on a stop; with nothing playing, nothing is sent.
-  const typed = createGptLive1Protocol()
-  typed.normalizeIncoming(MODEL_SPEECH)
-  assert.deepEqual(typed.interruptPlayback(), stopSpeaking)
-  assert.equal(createGptLive1Protocol().interruptPlayback(), null)
-  for (const [options, stop] of [[undefined, true], [{ reason: 'user_interruption' }, false]]) {
-    const { frontend: idle } = liveFrontend(t)
-    const sent = openSocket(idle)
-    idle.cancel(options)
-    assert.deepEqual(types(sent), stop ? ['session.instructions.append'] : [])
-    // Either way the answer plays out; once it has closed, only a stop keeps the model's next words off playback.
-    const { frontend, feed } = liveFrontend(t)
-    feed(MODEL_SPEECH)
-    frontend.cancel(options)
-    feed(MODEL_SILENCE, MODEL_SPEECH)
-    assert.equal(frontend.playbackResponses.size, 1, 'the answer plays out')
-    feed(OUTPUT_IDLE, MODEL_SPEECH)
-    assert.equal(frontend.playbackResponses.size, stop ? 0 : 1)
-  }
-  // The runtime marks a spoken interruption: nothing is sent, and the answer plays on.
-  const { frontend: heard, feed: hear } = liveFrontend(t)
-  const heardSent = openSocket(heard)
-  hear(MODEL_SPEECH, userSays('等等', 1000, 1200))
-  heard.cancel({ reason: 'user_interruption', speech: true })
-  assert.deepEqual(types(heardSent), [])
-  assert.deepEqual(types([].concat(heard.protocol.normalizeIncoming(MODEL_SPEECH))), ['response.output_audio.delta'], 'the answer plays on')
-  // User speech leaves backend work and queued requests running; an explicit stop cancels as on other providers.
-  const { frontend, feed } = liveFrontend(t)
-  feed(MODEL_SPEECH, backend('item_c', created('resp_c')))
-  const waiter = gatewayRequest()
-  frontend.responseWaiters.set('resp_c', waiter)
-  const generation = frontend.responseQueueGeneration
-  frontend.cancel({ reason: 'user_interruption' })
-  assert.equal(frontend.activeResponses.has('resp_c'), true, 'the backend response keeps running')
-  assert.equal(waiter.settled, false, 'the request waiting on it is not settled')
-  assert.equal(frontend.responseQueueGeneration, generation, 'queued Gateway work is not dropped')
-  frontend.cancel()
-  assert.equal(waiter.settled, true)
-  assert.equal(frontend.responseQueueGeneration, generation + 1)
-})
 
-// An open frontend past session.started; `delegation` feeds one backend response, `wire` lists what was sent.
-function strictToolFrontend(t) {
-  const { frontend, feed } = liveFrontend(t)
-  const sent = openSocket(frontend)
-  frontend.ready = true
-  frontend.protocol.normalizeIncoming(STARTED)
-  const delegation = (...events) => feed(...events.map(event => backend('item_d', event)))
-  return { frontend, delegation, wire: () => sent.map(payload => payload.item?.type || payload.type) }
-}
 
-const delegatedCall = toolCall('call_d', 'get_agent_task_status')
 
-test('GPT-Live 1 returns a delegated call result before a Gateway request queued behind it', async t => {
-  assert.equal(gptLive1Provider.capabilities.toolOutputsBeforeResponse, true)
-  const { frontend, delegation, wire } = strictToolFrontend(t)
-  delegation(created('resp_d'))
-  // A permission prompt queues while the delegation calls a tool; the result is ready before the delegation ends.
-  frontend.ensureResponse({}, { response: { instructions: 'Ask for the permission.' } })
-  delegation(delegatedCall)
-  const output = frontend.sendFunctionOutput('call_d', { status: 'running' }, {}, { createResponse: false })
-  delegation(completed('resp_d'))
-  await output
-  await tick()
-  assert.deepEqual(wire(), ['function_call_output', 'message', 'response.create'])
-})
 
-test('GPT-Live 1 continues a delegated response the Gateway does not voice, once', async t => {
-  const { frontend, delegation, wire } = strictToolFrontend(t)
-  delegation(created('resp_d'), delegatedCall, completed('resp_d'))
-  await frontend.sendFunctionOutput('call_d', { status: 'superseded' }, {}, { createResponse: false })
-  assert.deepEqual(wire(), ['function_call_output'], 'appending the result alone does not resume the backend')
-  const continued = frontend.continueToolResults({})
-  await tick()
-  assert.deepEqual(wire(), ['function_call_output', 'response.create'])
-  delegation({ type: 'response.in_progress', response: { id: 'resp_d' } }, completed('resp_d'))
-  assert.equal((await continued).completed, true)
-  // Continued once: neither a second continuation nor a follow-up resumes it again.
-  assert.equal((await frontend.continueToolResults({})).skipped, true)
-  assert.equal((await frontend.ensureResponse({}, { afterToolResults: true, response: { instructions: 'Summarize.' } })).skipped, true)
-  assert.deepEqual(wire(), ['function_call_output', 'response.create'])
-})
-
-test('GPT-Live 1 holds a Gateway request for a slow call but not a spoken update, and sends nothing for it after a stop', async t => {
-  const { frontend, delegation, wire } = strictToolFrontend(t)
-  delegation(created('resp_d'), delegatedCall, completed('resp_d'))
-  // The voice layer speaks the update; it never reaches the backend.
-  frontend.speak('Still checking.')
-  await tick()
-  assert.deepEqual(wire(), ['session.commentary.append'])
-  frontend.handleLifecycle({ type: 'response.created', response: { id: 'say_1' }, __voicePlayback: true })
-  frontend.handleLifecycle({ type: 'response.done', response: { id: 'say_1', status: 'completed' }, __voicePlayback: true })
-  frontend.ensureResponse({})
-  await tick()
-  assert.deepEqual(wire(), ['session.commentary.append'], 'the request waits for the call result')
-  await frontend.sendFunctionOutput('call_d', { status: 'done' }, {}, { createResponse: false })
-  await tick()
-  assert.deepEqual(wire(), ['session.commentary.append', 'function_call_output', 'response.create'])
-  // A request stopped while it waited for the call sends no instructions.
-  const stopped = strictToolFrontend(t)
-  stopped.delegation(created('resp_d'), delegatedCall, completed('resp_d'))
-  const request = stopped.frontend.ensureResponse({}, { response: { instructions: 'Ask for the permission.' } })
-  await tick()
-  stopped.frontend.cancel()
-  assert.equal((await request).cancelled, true)
-  assert.deepEqual(stopped.wire(), ['session.instructions.append'], 'only the stop goes out')
-})
 
 test('GPT-Live 1 plays out an answer the user cut into, and closes it on the model\'s next words', () => {
   const live = liveAdapter()
@@ -844,14 +467,6 @@ test('GPT-Live 1 plays out an answer the user cut into, and closes it on the mod
   assert.deepEqual(live.feed(MODEL_SPEECH).map(event => event.response_id), [nextId])
 })
 
-test('GPT-Live 1 leaves the playing answer alone on a Gateway request cancel', () => {
-  const live = liveAdapter()
-  const answerId = live.feed(MODEL_SPEECH)[0].response.id
-  assert.equal(live.responseCancel(), null, 'e.g. a settled permission withdraws its queued request')
-  // A pause still plays through, and the answer completes when output goes idle.
-  assert.deepEqual(types(live.feed(MODEL_SILENCE)), ['response.output_audio.delta'])
-  assert.deepEqual(live.feed(OUTPUT_IDLE), [voiceDone(answerId)])
-})
 
 // A barge-in recorded against the service, as [arrival ms, frame]: the user cuts into a story with a
 // question. The story's speech streams on for 1.3 s after the barge-in is known, its words long sent;
@@ -928,7 +543,7 @@ test('GPT-Live 1 tells the model to stop on typed input, plays out what it alrea
   // Typed while the story pauses: the model cannot hear it, so it is told to stop; the typed turn follows.
   live.clock = TYPED_AT
   assert.equal(live.interruptPlayback()?.type, 'session.instructions.append')
-  live.encodeOutgoing({ type: 'response.create' })
+  live.encodeOutgoing(live.conversationItemCreate(live.userTextItem('二加二')))
   // Every frame after the cut plays, in order: the story's generated speech, then the reply's.
   const cut = play(TYPED_CUT)
   assert.equal(cut.filter(event => event.type === 'response.output_audio.delta').length, TYPED_CUT.filter(([, raw]) => raw.type === 'session.output_audio.delta').length)
@@ -986,17 +601,16 @@ function stoppedAnswer() {
   return live
 }
 
-// A Gateway announcement: its item, then its response.create.
+// A native task result is independent of voice response boundaries.
 function gatewayAsks(live) {
-  const injection = gptLive1Provider.buildResultInjection('任务完成：报告已生成')
-  live.encodeOutgoing(live.conversationItemCreate(injection.item))
-  live.encodeOutgoing(live.responseCreate(injection.response))
+  live.encodeOutgoing({ ...live.delegationUpdate({ delegationId: null, kind: 'result', content: '任务完成：报告已生成' }),
+    event_id: 'delegation_update_result' })
 }
 
 for (const [label, resume] of [
   ['the user speaks', live => live.feed({ type: 'session.input_transcript.delta', delta: '你好' })],
   ['the Gateway sends a request', gatewayAsks],
-  ['the Gateway sends a commentary', live => live.encodeOutgoing(live.responseCreate({ __liveSay: '晚饭好了' }))],
+  ['the Gateway sends a commentary', live => live.encodeOutgoing(live.delegationUpdate({ kind: 'result', content: '晚饭好了' }))],
 ]) {
   test(`GPT-Live 1 plays a stopped answer out, then stays silent until ${label}`, () => {
     const live = stoppedAnswer()
@@ -1012,38 +626,6 @@ for (const [label, resume] of [
   })
 }
 
-test('GPT-Live 1 ends a stop when the user types, not on Gateway context, tool results or a request stopped again', () => {
-  // Typed input interrupts as the user (no stop) and the reply plays; the model, talking on
-  // unheard after a stop, is told to stop again.
-  const typed = stoppedAnswer()
-  typed.clock = 5000
-  assert.equal(typed.interruptPlayback(), null)
-  assert.ok(has(typed.feed(MODEL_SPEECH), 'response.created'))
-  const unheard = stoppedAnswer()
-  unheard.feed(MODEL_SPEECH)
-  assert.equal(unheard.interruptPlayback()?.type, 'session.instructions.append')
-  const live = stoppedAnswer()
-  live.encodeOutgoing(live.conversationItemCreate(live.userTextItem('（权限请求已处理）')))
-  live.encodeOutgoing(live.conversationItemCreate(live.functionOutputItem('call_1', { status: 'superseded' })))
-  live.encodeOutgoing(live.responseCreate(undefined))
-  live.clock = 5000
-  assert.deepEqual(live.feed(MODEL_SPEECH), [])
-  // Input before the stopped answer has played out ends the stop too: what follows plays.
-  const early = liveAdapter()
-  early.feed(MODEL_SPEECH)
-  early.interruptPlayback({ stop: true })
-  early.interruptPlayback()
-  early.feed(OUTPUT_IDLE)
-  assert.ok(has(early.feed(MODEL_SPEECH), 'response.created'))
-  // A second stop after a Gateway request holds again once the answer has played out.
-  const again = liveAdapter()
-  again.feed(MODEL_SPEECH)
-  again.interruptPlayback({ stop: true })
-  gatewayAsks(again)
-  again.interruptPlayback({ stop: true })
-  again.feed(OUTPUT_IDLE)
-  assert.deepEqual(again.feed(MODEL_SPEECH), [])
-})
 
 test("GPT-Live 1 ends a stop on the user's next words, yet keeps their turn open while a stopped answer carries on", () => {
   const live = liveAdapter()
@@ -1469,14 +1051,4 @@ test('GPT-Live 1 plays an answer that comes before its question\'s words on thro
   // Its question's late words open their turn; the runtime's cancel for it stops nothing, and the rest replies to it.
   assert.ok(has(play(userSays('谢谢', 3000, 3400)), TURN_OPENS[0]))
   assert.deepEqual(types(play(MODEL_SPEECH)), ANSWER_OPENS)
-})
-
-test('GPT-Live 1 tells the voice layer what was typed, so it waits for the backend answer and speaks it once', () => {
-  const frontend = new RealtimeFrontend({ provider: gptLive1Provider, agentContext: {}, onEvent: () => {} })
-  const typed = frontend.projectUserInput([{ type: 'text', text: 'What is two plus two?' }], { contextOnly: false })
-  assert.deepEqual(typed.beforeEvents, [{ type: 'session.thinking.append', delegation_id: null, content: "The user typed this message. The backend is answering it: wait for that answer, then speak it in the message's language. Message: What is two plus two?" }])
-  assert.deepEqual(typed.conversationItem, { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'What is two plus two?' }] })
-  // A Gateway context note goes to the backend only.
-  assert.equal(frontend.projectUserInput([{ type: 'text', text: '（权限请求已处理）' }]).beforeEvents, undefined)
-  frontend.close()
 })

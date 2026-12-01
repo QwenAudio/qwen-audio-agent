@@ -1147,6 +1147,10 @@ export default function useRealtimeVoice({
     GatewayClientProtocolEvent.PERMISSION_RESPOND,
     { permission_id: permissionId, decision },
   ).then(result => result.permission), [requestGateway])
+  const respondToInput = useCallback((taskId, inputRequestId, response) => requestGateway(
+    GatewayClientProtocolEvent.INPUT_RESPOND,
+    { task_id: taskId, input_request_id: inputRequestId, ...response },
+  ).then(result => result.input), [requestGateway])
   const conversationHistory = useCallback(() => requestGateway(
     GatewayClientProtocolEvent.CONVERSATION_HISTORY,
   ).then(result => result.messages), [requestGateway])
@@ -1217,6 +1221,7 @@ export default function useRealtimeVoice({
     getTask,
     cancelTask,
     respondPermission,
+    respondToInput,
     conversationHistory,
   }
 }

@@ -41,6 +41,7 @@ export class RealtimeInputRuntime {
     send,
     getFrontend,
     ensureFrontend,
+    submitUserInput,
     clearResponseCandidate,
     expectResponseFor,
     shouldEnsurePermissionResponse,
@@ -61,6 +62,7 @@ export class RealtimeInputRuntime {
     this.send = send
     this.getFrontend = getFrontend
     this.ensureFrontend = ensureFrontend
+    this.submitUserInput = submitUserInput || ((parts, context) => this.getFrontend().sendUserInput(parts, context))
     this.clearResponseCandidate = clearResponseCandidate
     this.expectResponseFor = expectResponseFor
     this.shouldEnsurePermissionResponse = shouldEnsurePermissionResponse
@@ -335,7 +337,7 @@ export class RealtimeInputRuntime {
       turnId: inputTurnId,
     })
     this.ensureFrontend()
-      .then(() => this.getFrontend().sendUserInput(parts, inputContext))
+      .then(() => this.submitUserInput(parts, inputContext))
       .then(outcome => {
         if (!outcome?.timedOut) return
         this.turns.failManualInput(inputContext)

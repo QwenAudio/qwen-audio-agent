@@ -53,7 +53,7 @@ for (const { model, active, inactive, path, startType } of [
     const protocol = active.createProtocol?.({}) || active.protocol
     const messages = protocol.connectionMessages?.({ session }) || [protocol.sessionUpdate(session)]
     assert.equal(messages[0].type, startType)
-    if (startType === 'session.start') assert.equal(session.delegation.type, 'responses')
+    if (startType === 'session.start') assert.deepEqual(session.delegation, { type: 'client' })
     else assert.equal(session.delegation, undefined)
 
     const description = describeActiveRealtime('openai')

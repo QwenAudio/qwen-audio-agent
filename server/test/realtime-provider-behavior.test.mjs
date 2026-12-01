@@ -16,6 +16,9 @@ import {
 } from '../../shared/realtime-model-catalog.mjs'
 
 const PCM_REPLY = Buffer.alloc(480).toString('base64')
+const liveSpeech = Buffer.alloc(480)
+for (let index = 0; index < liveSpeech.length; index += 2) liveSpeech.writeInt16LE(1000, index)
+const LIVE_PCM_REPLY = liveSpeech.toString('base64')
 
 // Exercise the public runtime against real sockets and each native dialect.
 // Only connection configuration is replaced: never contact a cloud endpoint or
@@ -35,20 +38,22 @@ async function service(t, key) {
   server.on('connection', socket => {
     const peer = {
       socket, messages: [], replies: 0, active: null, autoComplete: true,
-      // GPT-Live 1: the running or tool-waiting delegation; its events arrive wrapped in a response.event.
-      delegation: null,
       send: event => socket.send(JSON.stringify(event)),
-      delegated(event) { return { type: 'response.event', delegation_id: this.delegation, event } },
+      nativeDelegate() {
+        this.send({ type: 'session.input_transcript.delta', event_id: 'input_contract', delta: 'Look up the disk capacity', start_ms: 100, end_ms: 700 })
+        this.send({ type: 'session.delegation.created', event_id: 'delegate_contract', offset_ms: 800,
+          delegation: { id: 'delegation_contract', type: 'delegation', target: 'client' } })
+      },
       start(metadata) {
         const id = `response_${++this.replies}`
         this.active = { id, metadata }
         if (key === 'google-live') {
           this.send({ serverContent: { modelTurn: { parts: [{ text: 'reply' }] } } })
         } else if (key === 'openai-live') {
-          // Resumes the delegation a tool call left waiting, or opens a new one.
-          this.delegation ||= `item_${id}`
-          this.send(this.delegated({ type: 'response.created', response: this.active }))
-          this.send(this.delegated({ type: 'response.output_text.delta', delta: 'reply' }))
+          // Live speech is independent of client-owned delegated work. The
+          // service sends audio/words, not Responses lifecycle events.
+          this.send({ type: 'session.output_transcript.delta', delta: 'reply', start_ms: this.replies * 5000, end_ms: this.replies * 5000 + 100 })
+          this.send({ type: 'session.output_audio.delta', delta: LIVE_PCM_REPLY })
         } else if (key === 'doubao-seeduplex') {
           this.send({ type: 'response.output_text.delta', response_id: id, delta: 'reply' })
         } else if (key === 'minicpm-o') {
@@ -71,9 +76,9 @@ async function service(t, key) {
         if (key === 'google-live') {
           this.send({ serverContent: { turnComplete: true, interrupted: status === 'cancelled' } })
         } else if (key === 'openai-live') {
-          // Nothing on the Live wire cancels a delegated response.
-          this.send(this.delegated({ type: 'response.completed', response }))
-          this.delegation = null
+          // The service falls quiet; the adapter closes its playback segment.
+          // There is no response.done / response.completed on this wire.
+          return
         } else if (status === 'cancelled' && key === 'doubao-seeduplex') {
           this.send({ type: 'response.canceled', response_id: response.id })
         } else if (status === 'cancelled' && key === 'stepfun') {
@@ -86,17 +91,6 @@ async function service(t, key) {
         const call = { call_id: 'call_contract', name: 'lookup', arguments: '{"q":"test"}' }
         if (key === 'google-live') {
           this.send({ toolCall: { functionCalls: [{ id: call.call_id, name: call.name, args: { q: 'test' } }] } })
-        } else if (key === 'openai-live') {
-          // The model delegates on its own; only the output item names the call (the
-          // arguments-done twin has none). It then waits for the output and a response.create.
-          const id = `response_${++this.replies}`
-          const delegation = { id: `item_${id}`, type: 'delegation', target: 'responses', response_id: id }
-          this.delegation = delegation.id
-          this.send({ type: 'session.delegation.created', delegation })
-          this.send(this.delegated({ type: 'response.created', response: { id } }))
-          this.send(this.delegated({ type: 'response.function_call_arguments.done', arguments: call.arguments }))
-          this.send(this.delegated({ type: 'response.output_item.done', item: { type: 'function_call', ...call } }))
-          this.send(this.delegated({ type: 'response.completed', response: { id, status: 'completed' } }))
         } else {
           this.active = { id: `response_${++this.replies}` }
           if (key !== 'doubao-seeduplex') this.send({ type: 'response.created', response: this.active })
@@ -114,7 +108,7 @@ async function service(t, key) {
       if (message.setup) peer.send({ setupComplete: {} })
       else if (message.type === 'session.init') peer.send({ type: 'session.created', session_id: 'native' })
       else if (message.type === 'session.start') {
-        // GPT-Live 1 acknowledges session.start and context appends, never response.item.create.
+        // Client mode acknowledges startup and context appends, not playback.
         peer.send({ type: 'session.started', client_event_id: message.event_id, session: { id: 'live_native' } })
       } else if (['session.instructions.append', 'session.thinking.append', 'session.commentary.append'].includes(message.type)) {
         peer.send({ type: `${message.type}ed`, client_event_id: message.event_id })
@@ -198,6 +192,7 @@ for (const { key, model, provider } of cases) {
     const previous = { audioProvider: config.audioProvider, realtimeModel: config.realtimeModel, realtimeVoice: config.realtimeVoice }
     Object.assign(config, { audioProvider: provider || key, realtimeModel: model || realtimeModelCatalog(key)?.defaultModel || null, realtimeVoice: '' })
     t.after(() => Object.assign(config, previous))
+    const nativeDelegation = defaultRealtimeProviderRegistry.resolve(key).capabilities?.nativeDelegation === true
 
     if (key === 'dashscope') {
       await t.test('audio session configures PCM and streams input and spoken output', async t => {
@@ -228,6 +223,17 @@ for (const { key, model, provider } of cases) {
       if (!frontend.capabilities.conversationItems) {
         assert.equal(await frontend.appendUserContext('context one'), false)
         assert.equal((await frontend.injectDelivery('context two', 'gateway', {}, { route: 'context' })).unsupported, true)
+      } else if (frontend.capabilities.nativeDelegation) {
+        await frontend.appendUserContext('context one')
+        await frontend.appendUserContext('context two')
+        assert.equal((await frontend.injectDelivery('legacy injection', 'gateway', {}, { route: 'context' })).unsupported, true)
+        await flush()
+        const contexts = peer.messages.filter(message => message.type === 'session.thinking.append')
+        assert.equal(contexts.length, 2)
+        assert.match(contexts[0].content, /context one/u)
+        assert.match(contexts[1].content, /context two/u)
+        assert.ok(contexts.every(message => message.delegation_id === null))
+        assert.equal(peer.messages.some(message => message.type?.startsWith('response.')), false)
       } else {
         await frontend.appendUserContext('context one')
         assert.equal((await frontend.injectDelivery('context two', 'gateway', {}, { route: 'context' })).contextInjected, true)
@@ -240,8 +246,32 @@ for (const { key, model, provider } of cases) {
       assert.equal(peer.replies, 0)
     })
 
-    await t.test('tool result keeps its call identity and completes one continuation', async t => {
+    await t.test(nativeDelegation ? 'native delegation preserves its ID without registering frontend function tools'
+      : 'tool result keeps its call identity and completes one continuation', async t => {
       const { frontend, peer, events, flush } = await connect(t, key)
+      if (frontend.capabilities.nativeDelegation) {
+        const setup = peer.messages.find(message => message.type === 'session.start').session
+        assert.deepEqual(setup.delegation, { type: 'client' })
+        assert.equal(setup.tools, undefined)
+        assert.equal(setup.delegation.responses, undefined)
+        peer.nativeDelegate()
+        await waitFor(() => events.some(event => event.type === 'delegation.created'))
+        const delegation = events.find(event => event.type === 'delegation.created')
+        assert.equal(delegation.delegationId, 'delegation_contract')
+        assert.equal(delegation.input.objective, 'Look up the disk capacity')
+        const result = await frontend.sendDelegationUpdate({ delegationId: delegation.delegationId, kind: 'result', content: 'Disk capacity is 1 TB.' })
+        assert.deepEqual(result, { accepted: true })
+        peer.send({ type: 'response.event', delegation_id: delegation.delegationId,
+          event: { type: 'response.output_item.done', item: { type: 'function_call', call_id: 'unsupported', name: 'lookup', arguments: '{}' } } })
+        await flush()
+        assert.equal(events.some(event => event.type === 'response.function_call_arguments.done'), false)
+        assert.equal(peer.messages.some(message => message.type?.startsWith('response.')), false)
+        const returned = peer.messages.find(message => message.type === 'session.commentary.append')
+        assert.equal(returned.delegation_id, delegation.delegationId)
+        assert.equal(returned.content, 'Disk capacity is 1 TB.')
+        assert.equal(frontend.pendingResponses.length, 0)
+        return
+      }
       if (!frontend.capabilities.conversationItems) {
         await assert.rejects(frontend.sendFunctionOutput('call_contract', { value: 42 }), /不支持/)
         return
@@ -270,9 +300,26 @@ for (const { key, model, provider } of cases) {
       }
     })
 
-    await t.test('permission identity reaches context before the spoken question completes', async t => {
-      const { frontend, peer, flush } = await connect(t, key)
+    await t.test(nativeDelegation ? 'native permission request acknowledgement is not authorization or playback completion'
+      : 'permission identity reaches context before the spoken question completes', async t => {
+      const { frontend, peer, events, flush } = await connect(t, key)
       const permission = { id: 'auth_1', taskId: 'job_1', summary: 'read system information' }
+      if (frontend.capabilities.nativeDelegation) {
+        assert.equal((await frontend.injectPermission(permission)).unsupported, true)
+        const receipt = await frontend.sendDelegationUpdate({ delegationId: null, kind: 'input', taskId: permission.taskId,
+          request: { kind: 'permission', id: permission.id, prompt: permission.summary } })
+        await flush()
+        assert.deepEqual(receipt, { accepted: true })
+        const request = peer.messages.find(message => message.type === 'session.commentary.append')
+        assert.match(request.content, /read system information/u)
+        assert.match(request.content, /Permission pending; explicit client confirmation required/u)
+        assert.doesNotMatch(request.content, /task card/u)
+        assert.match(peer.messages.find(message => message.type === 'session.start').session.instructions, /口头同意不等于授权/u)
+        assert.equal(peer.replies, 0)
+        assert.equal(events.some(event => event.type === 'response.done' || event.type === 'response.output_audio.delta'), false)
+        assert.equal(frontend.pendingResponses.length, 0)
+        return
+      }
       if (!frontend.capabilities.conversationItems) {
         assert.equal((await frontend.injectPermission(permission)).unsupported, true)
         return
@@ -311,7 +358,25 @@ for (const { key, model, provider } of cases) {
     })
 
     await t.test('a cancel for user speech stops only playback on a full-duplex frontend', async t => {
-      const { frontend, peer, flush } = await connect(t, key)
+      const { frontend, peer, events, flush } = await connect(t, key)
+      if (frontend.capabilities.nativeDelegation) {
+        peer.start()
+        await waitFor(() => events.some(event => event.type === 'response.output_audio.delta'))
+        const responseId = events.find(event => event.type === 'response.created').response.id
+        const before = peer.messages.length
+        frontend.cancel({ reason: 'user_interruption', speech: true })
+        await flush()
+        assert.equal(frontend.activeResponses.has(responseId), true)
+        assert.equal(frontend.cancelledResponses.has(responseId), false)
+        assert.equal(peer.messages.length, before, 'natural speech sends no cancel, truncate or stop instruction')
+        peer.send({ type: 'session.output_audio.delta', delta: LIVE_PCM_REPLY })
+        await waitFor(() => events.filter(event => event.type === 'response.output_audio.delta').length === 2)
+        assert.equal(events.filter(event => event.type === 'response.output_audio.delta').at(-1).response_id, responseId)
+        await waitFor(() => events.some(event => event.type === 'response.done'))
+        assert.equal(frontend.activeResponses.size, 0)
+        assert.equal(frontend.ready, true)
+        return
+      }
       if (!frontend.capabilities.clientResponses) return
       const fullDuplex = frontend.capabilities.concurrentVoicePlayback
       peer.autoComplete = false
@@ -332,8 +397,23 @@ for (const { key, model, provider } of cases) {
       assert.equal(frontend.ready, true)
     })
 
-    await t.test('async results wait for the active turn and stale announcements are skipped', async t => {
-      const { frontend, peer, flush } = await connect(t, key)
+    await t.test(nativeDelegation ? 'native updates bypass playback scheduling and acknowledgements do not finish the voice segment'
+      : 'async results wait for the active turn and stale announcements are skipped', async t => {
+      const { frontend, peer, events, flush } = await connect(t, key)
+      if (frontend.capabilities.nativeDelegation) {
+        peer.start()
+        await waitFor(() => events.some(event => event.type === 'response.output_audio.delta'))
+        const responseId = events.find(event => event.type === 'response.created').response.id
+        assert.deepEqual(await frontend.sendDelegationUpdate({ delegationId: null, kind: 'progress', content: 'Lookup in progress.' }), { accepted: true })
+        assert.deepEqual(await frontend.sendDelegationUpdate({ delegationId: null, kind: 'result', content: 'Lookup completed.' }), { accepted: true })
+        await flush()
+        assert.equal(frontend.activeResponses.has(responseId), true)
+        assert.equal(events.some(event => event.type === 'response.done'), false)
+        assert.ok(peer.messages.some(message => message.type === 'session.thinking.append' && message.content === 'Lookup in progress.'))
+        assert.ok(peer.messages.some(message => message.type === 'session.commentary.append' && message.content === 'Lookup completed.'))
+        assert.equal(peer.messages.some(message => message.type?.startsWith('response.')), false)
+        return
+      }
       if (!frontend.capabilities.clientResponses) {
         assert.equal((await frontend.injectDelivery('async result')).unsupported, true)
         return

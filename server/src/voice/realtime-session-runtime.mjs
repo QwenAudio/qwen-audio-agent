@@ -6,6 +6,7 @@ import { AnnouncementWindow } from './announcement/announcement-window.mjs'
 import { normalizeClientContext } from '../conversation/frontend-agent-context.mjs'
 import { realtimeEventErrorMessage } from './realtime-provider.mjs'
 import { SessionTaskCoordinator } from '../orchestration/session-task-coordinator.mjs'
+import { NativeDelegationRuntime } from './native-delegation-runtime.mjs'
 import { createRealtimeTaskPresentation } from './realtime-task-presentation.mjs'
 import { recordTaskResult } from '../conversation/task-result-projector.mjs'
 import { ToolCallHandler } from '../frontend/tools/tool-call-handler.mjs'
@@ -148,6 +149,7 @@ export function createRealtimeSessionRuntime({
   const transcripts = new TurnTranscripts()
   const turnCitations = new TurnCitations()
   let realtimeSession
+  let nativeDelegations
   let visualInput
   const clearVisualInput = () => {
     realtimeSession?.clearPendingImage?.()
@@ -203,7 +205,9 @@ export function createRealtimeSessionRuntime({
       getState: () => ({
         ready: realtimeSession?.ready === true,
         outputEnabled, sleeping, waking,
-        notificationDeliverySupported: nonVoiceClient || playbackReceipts,
+        nativeTaskDelivery: realtimeSession?.provider()?.capabilities?.nativeDelegation === true,
+        notificationDeliverySupported: realtimeSession?.frontend?.capabilities?.clientResponses !== false
+          && (nonVoiceClient || playbackReceipts),
         windowBlocked: announcementWindow.isBlocked(),
         busy: turns.userSpeaking || announcementWindow.isBlocked(),
       }),
@@ -257,6 +261,7 @@ export function createRealtimeSessionRuntime({
       announcements.flush()
     },
     onConnected: () => {
+      nativeDelegations?.syncTaskState()
       taskCoordinator.announcePendingPermissions()
       taskCoordinator.announcePendingInputs()
     },
@@ -286,6 +291,7 @@ export function createRealtimeSessionRuntime({
       }
     },
     onDisconnected: () => {
+      nativeDelegations?.detach()
       pendingProviderInputs.clear()
       for (const listener of realtimeEventListeners) listener({ type: 'session.disconnected' })
       taskCoordinator.resetPresentation()
@@ -316,6 +322,18 @@ export function createRealtimeSessionRuntime({
     ...(realtimeFrontendFactory
       ? { createFrontend: realtimeFrontendFactory }
       : {}),
+  })
+  nativeDelegations = new NativeDelegationRuntime({
+    taskManager, taskOperations, ownerId, sessionId, backendAvailability, inputAssets,
+    getFrontend: () => realtimeSession.frontend,
+    getTurn: () => turns.committed(),
+    getInputContext: itemId => turns.resolveInput(itemId, { fallbackToCurrent: false }),
+    onResult: task => recordTaskResult({ conversationSync, ownerId, sessionId, task }),
+    onPresentRequest: requestId => turns.noteRequest(requestId),
+    onError: error => {
+      connectionLogger.warn('realtime.delegation.delivery_failed', { error: error.message })
+      emit({ type: GatewayServerEvent.ERROR, message: `Live 任务消息未确认送达：${error.message}` })
+    },
   })
   visualInput = new VisualInputBuffer({
     onFrame: image => realtimeSession.appendImage(image),
@@ -445,7 +463,8 @@ export function createRealtimeSessionRuntime({
         authorizationId,
         error,
       })
-      taskCoordinator.retryPermission(authorizationId)
+      if (realtimeSession.frontend?.capabilities?.nativeDelegation) nativeDelegations.retryPermission(authorizationId)
+      else taskCoordinator.retryPermission(authorizationId)
     },
     onToolResultReady: ({ callId, turnId, toolName, failed, errorCode }) => {
       const timing = toolCallTimings.get(callId)
@@ -578,6 +597,18 @@ export function createRealtimeSessionRuntime({
     send: event => emit(event),
     getFrontend: () => realtimeSession.frontend,
     ensureFrontend: () => realtimeSession.ensure(),
+    submitUserInput: async (parts, context) => {
+      const frontend = realtimeSession.frontend
+      if (!frontend?.capabilities?.nativeDelegation) return frontend.sendUserInput(parts, context)
+      // Client-delegation services leave typed/visual requests to the local
+      // backend. Mirror context without creating a second cloud delegation.
+      await frontend.appendUserInputContext(parts)
+      if (!nativeDelegations.handleUserInput({ parts, context })) {
+        throw new Error('未受理本次输入，请检查后台任务或连接状态。')
+      }
+      expectResponseFor(context)
+      return { delegated: true }
+    },
     clearResponseCandidate,
     expectResponseFor,
     shouldEnsurePermissionResponse: context => responseTurnCandidate === context,
@@ -642,6 +673,10 @@ export function createRealtimeSessionRuntime({
       if (cancelAutomaticResponse) event.__voiceContext = { ...event.__voiceContext, suppressed: true }
     }
     for (const listener of realtimeEventListeners) listener(event)
+    if (event.type === 'delegation.created') {
+      if (!inputCollecting && !externalInput) nativeDelegations.handle(event)
+      return
+    }
     if (externalInput && inputs.handles(event)) return
     if ((inputCollecting && isResponseActivityEvent(event))
       || (externalInput && event.type === 'response.created' && !event.__voiceContext?.turnId)) {
@@ -1350,6 +1385,7 @@ export function createRealtimeSessionRuntime({
       toolScope.abort(new Error('Client disconnected'))
       releaseVoiceClient()
       taskCoordinator.close()
+      nativeDelegations.close()
       unsubscribeMemory()
       clearResponseCandidate()
       turns.close()

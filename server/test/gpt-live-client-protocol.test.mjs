@@ -22,16 +22,21 @@ function harness(t, options = {}) {
     requests: () => events.filter(event => event.type === 'delegation.created') }
 }
 
-test('Client delegation waits for late transcript fragments and preserves role-separated context', async t => {
+test('Client delegation waits for late transcript fragments and preserves role-separated context', t => {
+  // Exercise the settle boundary deterministically; a real 5 ms sleep can
+  // overshoot the 15 ms test window on loaded Windows runners.
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const h = harness(t)
   h.feed(input('你好', 0, 200))
   h.feed(output('你好，有什么需要帮忙？', 300, 700))
   h.feed(delegation('d1', 3_000))
-  await sleep(5)
+  t.mock.timers.tick(5)
   h.feed(input('查看', 2_000, 2_300))
-  await sleep(5)
+  t.mock.timers.tick(5)
   h.feed(input('内存容量', 2_300, 2_900))
-  await sleep(30)
+  t.mock.timers.tick(14)
+  assert.equal(h.requests().length, 0, 'each late fragment restarts the settle window')
+  t.mock.timers.tick(1)
   const [request] = h.requests()
   assert.equal(h.requests().length, 1)
   assert.deepEqual([request.eventId, request.providerSessionId, request.delegationId], ['event_d1', 'live_1', 'd1'])

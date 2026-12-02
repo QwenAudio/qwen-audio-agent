@@ -156,3 +156,23 @@ test('Windows batch shims preserve special characters through a real cmd.exe', {
   assert.equal(await spawnAndProxy(command, args, { inheritStdio: false }), 0)
   assert.deepEqual(JSON.parse(readFileSync(output, 'utf8')), args)
 })
+
+test('spawnAndProxy hides the child console window on Windows', async () => {
+  // Without windowsHide, spawning a .cmd/.bat backend through cmd.exe pops a
+  // visible console window on Windows (the ACP backend flashes a black box on
+  // every launch). Assert the option is always forwarded.
+  let spawnOptions
+  const code = await spawnAndProxy('agent', ['--acp'], {
+    platform: 'win32',
+    env: { ComSpec: 'cmd.exe' },
+    find: () => 'C:\\Tools\\agent.cmd',
+    spawnImpl: (command, args, options) => {
+      spawnOptions = options
+      const child = new EventEmitter()
+      process.nextTick(() => child.emit('exit', 0))
+      return child
+    },
+  })
+  assert.equal(code, 0)
+  assert.equal(spawnOptions.windowsHide, true)
+})

@@ -15,6 +15,7 @@ import { GatewayClientEvent as Input } from '../../shared/protocol/realtime-even
 import { GatewayClientCapability } from '../../shared/protocol/gateway-client-protocol.mjs'
 import { GatewayEventRouter } from '../src/client/client-event-router.mjs'
 import { desktopClientTools } from '../../web/src/desktop/client-tools.js'
+import { inputPartRef } from '../../shared/input-parts.mjs'
 import { GatewayClientCommandRuntime } from '../src/client/client-command-runtime.mjs'
 import { createPcmPlaybackQueue, decodePcm } from '../../web/src/realtime/audio.js'
 
@@ -130,7 +131,7 @@ function harness(t, {
 test('native delegation uses shared Tasks and manual permission commands without frontend tools', async t => {
   const approvals = []
   const h = harness(t, { respondAuthorization: async (...args) => { approvals.push(args); return { ok: true } } })
-  Object.assign(h.provider.capabilities, { nativeDelegation: true, clientResponses: false, concurrentVoicePlayback: true })
+  Object.assign(h.provider.capabilities, { nativeDelegation: true, nativeSessionContext: true, clientResponses: false, concurrentVoicePlayback: true })
   const f = await h.connect()
   const updates = []
   assert.equal(f.nativeUpdates.length, 1)
@@ -209,6 +210,48 @@ test('native typed input mirrors metadata but executes attachments through the b
   run.resolve({ content: '一张图片' })
   await until(() => updates.some(update => update.kind === 'result'))
   assert.equal(h.manager.get(taskId).notificationStatus, 'none')
+})
+
+test('native automatic text input goes to the frontend and creates work only on delegation', async t => {
+  const h = harness(t)
+  Object.assign(h.provider.capabilities, { nativeDelegation: true, clientResponses: false,
+    automaticUserResponses: true, nativeSessionContext: false, interruptionPlaysOut: true })
+  const f = await h.connect()
+  f.connectionId = 'native-text-connection'
+  f.appendUserInputContext = () => assert.fail('real user input must not be silently mirrored')
+  h.send({ type: Input.TEXT_MESSAGE, parts: [
+    { type: 'text', text: '描述附件' },
+    { type: 'file', mime: 'image/png', filename: 'test.png', url: 'data:image/png;base64,aGVsbG8=' },
+  ] })
+  await until(() => f.inputs.length === 1)
+  assert.equal(f.nativeUpdates.length, 0, 'no null-ID state update on connection')
+  assert.equal(h.runs.size, 0, 'text input must not also create a local task')
+  assert.equal(inputPartRef(f.inputs[0].parts[1]), 'input_1')
+  const delegate = { type: 'delegation.created', eventId: 'request-1', delegationId: 'cloud-1',
+    providerSessionId: 'session-1', input: { objective: '描述附件',
+      instruction: '描述附件\n<input_parts>[{"type":"file","id":"input_1"}]</input_parts>' } }
+  f.emit(delegate)
+  f.emit(delegate)
+  await until(() => h.runs.size === 1)
+  assert.equal(f.nativeUpdates.every(update => update.delegationId === 'cloud-1'), true)
+  assert.equal(h.events.some(event => event.type === 'playback.clear'), false)
+})
+
+test('native automatic text input does not block the next spoken turn while waiting for a reply', async t => {
+  const h = harness(t)
+  Object.assign(h.provider.capabilities, { nativeDelegation: true, clientResponses: false,
+    automaticUserResponses: true, nativeSessionContext: false, interruptionPlaysOut: true })
+  const f = await h.connect()
+  h.send({ type: Input.TEXT_MESSAGE, text: '查一下天气' })
+  await until(() => f.inputs.length === 1)
+  await tick()
+  f.emit({ type: 'conversation.item.input_audio_transcription.started', item_id: 'next-voice' })
+  f.emit({ type: 'conversation.item.input_audio_transcription.delta', item_id: 'next-voice', delta: '北京的' })
+  f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'next-voice', transcript: '北京的' })
+  const input = h.events.find(event => event.type === 'transcript.final' && event.content === '北京的')
+  assert.ok(input, 'voice must not wait for the typed request to produce a response')
+  assert.notEqual(input.turnId, f.inputs[0].context.turnId)
+  assert.equal(h.runs.size, 0)
 })
 
 test('external input collection blocks raw audio and manual text, cancels stale work, and submits one ordinary user turn', async t => {

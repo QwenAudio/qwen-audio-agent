@@ -5,6 +5,7 @@ import {
   DASHSCOPE_AUDIO_30_REALTIME_MODEL,
   DASHSCOPE_AUDIO_31_REALTIME_MODEL,
   DASHSCOPE_AUDIO_31_FLASH_REALTIME_MODEL,
+  DASHSCOPE_AUDIO_31_LIVE_MODEL,
   DASHSCOPE_AUDIO_FLASH_REALTIME_MODEL,
   DASHSCOPE_OMNI_38_FLASH_REALTIME_MODEL,
   DASHSCOPE_OMNI_FLASH_REALTIME_MODEL,
@@ -45,6 +46,7 @@ test('preserves every built-in ID, label, family, voice, capability and order', 
       [DASHSCOPE_OMNI_38_FLASH_REALTIME_MODEL, 'Qwen3.8 Omni Flash Realtime', 'omni-v2', 'omni', 'Tina', 'semantic_vad', true],
       [DASHSCOPE_OMNI_FLASH_REALTIME_MODEL, 'Qwen3.5 Omni Flash Realtime', 'omni', 'omni', 'Ethan', 'semantic_vad', true],
       [DASHSCOPE_OMNI_PLUS_REALTIME_MODEL, 'Qwen3.5 Omni Plus Realtime', 'omni', 'omni', 'Ethan', 'semantic_vad', true],
+      [DASHSCOPE_AUDIO_31_LIVE_MODEL, 'Qwen Audio 3.1 Live', 'live', 'dashscope-live', 'yunshu', 'duplex', false],
       [DASHSCOPE_AUDIO_31_REALTIME_MODEL, 'Qwen Audio 3.1 Realtime Plus', 'audio', 'audio', 'longanqian_v3.1', 'smart_turn_v2', false],
       [DASHSCOPE_AUDIO_31_FLASH_REALTIME_MODEL, 'Qwen Audio 3.1 Realtime Flash', 'audio', 'audio', 'longanqian_v3.1', 'smart_turn_v2', false],
       [DASHSCOPE_AUDIO_30_REALTIME_MODEL, 'Qwen Audio 3.0 Realtime Plus', 'audio', 'audio', 'longanqian', 'smart_turn', false],
@@ -76,16 +78,16 @@ test('preserves every built-in ID, label, family, voice, capability and order', 
       const profile = resolveRealtimeModelProfile(id, provider)
       assert.deepEqual(profile, {
         id, label, api, family,
-        adapter: ['openai', 'google', 'volcengine'].includes(provider) ? family : provider,
+        adapter: ['openai', 'google', 'volcengine'].includes(provider) || api === 'live' ? family : provider,
         endpoint: provider === 'openai' ? (api === 'live'
           ? 'wss://api.openai.com/v1/live/sessions' : 'wss://api.openai.com/v1/realtime') : null,
         sessionDefaults: { voice, turnDetection: vad ? { type: vad } : null },
-        modelCapabilities: id === DEFAULT_GPT_LIVE_1_REALTIME_MODEL
+        modelCapabilities: api === 'live'
           ? { ...audioCapabilities, functionCalling: false }
           : visual ? visualCapabilities : audioCapabilities,
         transportCapabilities: visual ? visualTransport : audioTransport,
         sessionConstraints: api === 'omni' ? { unsupportedVoices: ['Cherry'] }
-          : api === 'omni-v2' ? { workspaceEndpoint: true } : {},
+          : api === 'omni-v2' || family === 'dashscope-live' ? { workspaceEndpoint: true } : {},
       })
     }
   }

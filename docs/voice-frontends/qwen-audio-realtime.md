@@ -96,6 +96,7 @@ the model level, see [Qwen Omni Realtime](qwen-omni-realtime.md).
 
 ## Read next
 
+- [Qwen Audio Live](qwen-audio-live.md) — native Client delegation under the same DashScope provider
 - [OpenAI Realtime](openai-realtime.md) — OpenAI cloud realtime frontend
 - [Google Gemini Live](google-live.md) — Google cloud realtime frontend
 - [Speech-to-Speech](speech-to-speech.md) — fully local frontend, no cloud key

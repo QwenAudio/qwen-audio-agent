@@ -232,15 +232,25 @@ export class RealtimeInputRuntime {
   }
 
   #completeTranscript(event) {
-    const completedInput = this.turns.completeInput(event.item_id)
-    const transcriptTurn = completedInput.context
-    if (
-      completedInput.invalid
-      || completedInput.duplicate
-      || this.turns.isStale(transcriptTurn)
-    ) return
+    const revision = event.__transcriptRevision === true
+    let transcriptTurn
+    if (revision) {
+      // Only a provider's local segmentation may revise an already completed
+      // item. Never fall back to the current turn or reopen a speech boundary.
+      if (!this.turns.correlation.isComplete(event.item_id)
+        || this.turns.isInputInvalid(event.item_id)) return
+      transcriptTurn = this.turns.resolveInput(event.item_id, { fallbackToCurrent: false })
+      if (!this.turns.isUserTurnSinceBoundary(transcriptTurn)) return
+    } else {
+      const completedInput = this.turns.completeInput(event.item_id)
+      transcriptTurn = completedInput.context
+      if (completedInput.invalid
+        || completedInput.duplicate
+        || this.turns.isStale(transcriptTurn)) return
+    }
     const transcript = String(event.transcript || '').trim()
     if (!transcript) {
+      if (revision) return
       this.send({
         type: GatewayServerEvent.TRANSCRIPT_DISCARD,
         role: 'user',
@@ -248,9 +258,9 @@ export class RealtimeInputRuntime {
       })
       return
     }
-    this.turns.commit(transcriptTurn)
+    if (!revision) this.turns.commit(transcriptTurn)
     this.transcripts.record(transcriptTurn.turnId, transcript)
-    if (this.shouldEnsurePermissionResponse(transcriptTurn)) {
+    if (!revision && this.shouldEnsurePermissionResponse(transcriptTurn)) {
       this.ensurePermissionResponseFor(transcriptTurn)
     }
     this.conversationSync.record({
@@ -339,6 +349,11 @@ export class RealtimeInputRuntime {
     this.ensureFrontend()
       .then(() => this.submitUserInput(parts, inputContext))
       .then(outcome => {
+        // Native input scheduling does not reserve a Realtime response slot.
+        // Allow the next spoken input even while this request awaits a reply.
+        if (this.getFrontend()?.capabilities?.automaticUserResponses) {
+          this.turns.finishManualResponse(inputContext)
+        }
         if (!outcome?.timedOut) return
         this.turns.failManualInput(inputContext)
         this.send({

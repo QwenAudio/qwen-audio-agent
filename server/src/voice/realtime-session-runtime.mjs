@@ -599,8 +599,10 @@ export function createRealtimeSessionRuntime({
     ensureFrontend: () => realtimeSession.ensure(),
     submitUserInput: async (parts, context) => {
       const frontend = realtimeSession.frontend
-      if (!frontend?.capabilities?.nativeDelegation) return frontend.sendUserInput(parts, context)
-      // Client-delegation services leave typed/visual requests to the local
+      if (!frontend?.capabilities?.nativeDelegation || frontend.capabilities.automaticUserResponses) {
+        return frontend.sendUserInput(parts, context)
+      }
+      // Services without native typed requests leave execution to the local
       // backend. Mirror context without creating a second cloud delegation.
       await frontend.appendUserInputContext(parts)
       if (!nativeDelegations.handleUserInput({ parts, context })) {

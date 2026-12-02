@@ -109,13 +109,19 @@ const DEFAULT_CAPABILITIES = Object.freeze({
   restoreConversationContext: true,
   // Accepts conversation.item.create and acknowledges created items.
   conversationItems: true,
+  // User items can be appended without starting a new interaction.
+  contextOnlyItems: true,
   // Tool receipts resume the service's current interaction without an explicit
   // response request. They must be sent even while that interaction is active.
   automaticToolResponses: false,
+  // A real user item starts native generation without response.create.
+  automaticUserResponses: false,
   // Accepts response.create and response.cancel initiated by the client.
   clientResponses: true,
   // Native work requests and updates run independently of voice responses.
   nativeDelegation: false,
+  // Native updates may carry session-wide state without a delegation ID.
+  nativeSessionContext: false,
   // Allows session instructions to be refreshed after initial setup.
   mutableSession: true,
   // Requires an audio timeline before accepting the first visual frame.
@@ -492,17 +498,7 @@ export class RealtimeFrontend {
   sendUserText(text, context = {}, { modalities } = {}) {
     const content = String(text || '').trim()
     if (!content) return Promise.resolve()
-    if (!this.capabilities.conversationItems || !this.capabilities.clientResponses) {
-      return Promise.reject(new Error(
-        `${this.provider.label} 不支持文本输入`,
-      ))
-    }
-    return this.enqueueResponse('model', context, async () => {
-      await this.createConversationItem(this.protocol.userTextItem(content), { contextOnly: false })
-      return this.sendResponse(
-        modalities ? { modalities } : undefined,
-      )
-    })
+    return this.sendUserInput([{ type: 'text', text: content }], context, { modalities })
   }
 
   projectUserInput(parts, options = {}) {
@@ -585,10 +581,17 @@ export class RealtimeFrontend {
   }
 
   sendUserInput(parts, context = {}, { modalities } = {}) {
-    if (!this.capabilities.conversationItems || !this.capabilities.clientResponses) {
+    if (!this.capabilities.conversationItems
+      || (!this.capabilities.clientResponses && !this.capabilities.automaticUserResponses)) {
       return Promise.reject(new Error(
         `${this.provider.label} 不支持离散文本或文件输入`,
       ))
+    }
+    if (this.capabilities.automaticUserResponses) {
+      // Native services own response scheduling; do not wait for an idle
+      // Realtime slot or create another response after accepting the input.
+      if (!this.ready) return Promise.reject(new Error(`${this.provider.label} 连接未就绪`))
+      return this.applyUserInput(parts, { contextOnly: false })
     }
     return this.enqueueResponse('model', context, async () => {
       if (!await this.applyUserInput(parts, { contextOnly: false })) return false
@@ -599,14 +602,14 @@ export class RealtimeFrontend {
   }
 
   appendUserInputContext(parts, options = {}) {
-    if (!this.capabilities.conversationItems) return Promise.resolve(false)
+    if (!this.capabilities.conversationItems || !this.capabilities.contextOnlyItems) return Promise.resolve(false)
     return this.enqueueAction(() => this.applyUserInput(parts, options))
   }
 
   appendUserContext(text) {
     const content = String(text || '').trim()
     if (!content) return Promise.resolve()
-    if (!this.capabilities.conversationItems) return Promise.resolve(false)
+    if (!this.capabilities.conversationItems || !this.capabilities.contextOnlyItems) return Promise.resolve(false)
     return this.enqueueAction(() => this.createConversationItem(
       this.protocol.userTextItem(content),
     ))
@@ -694,6 +697,9 @@ export class RealtimeFrontend {
       return Promise.reject(new Error(
         `${this.provider.label} 不支持创建对话项`,
       ))
+    }
+    if (contextOnly && !this.capabilities.contextOnlyItems && item?.type === 'message') {
+      return Promise.reject(new Error(`${this.provider.label} 不支持静默写入对话项`))
     }
     if (this.capabilities.conversationItemIdEcho) return this.sendConversationItem(item, { contextOnly })
     // Without echoed IDs, only one client-created item may await a receipt.

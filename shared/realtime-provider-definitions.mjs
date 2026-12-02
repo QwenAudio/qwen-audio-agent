@@ -47,7 +47,7 @@ export const REALTIME_PROVIDERS = Object.freeze([
   defineProvider({
     key: 'dashscope', label: 'DashScope', aliases: ['qwen'],
     required: 'credential', fields: MODEL_CONNECTION_FIELDS,
-    description: 'Qwen Realtime · DashScope 兼容协议',
+    description: 'Qwen Realtime / Live · DashScope',
     endpoint: DEFAULT_DASHSCOPE_REALTIME_URL,
     helpUrl: 'https://bailian.console.aliyun.com/?tab=model#/api-key',
   }),

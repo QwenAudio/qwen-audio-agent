@@ -8,7 +8,7 @@
 
 | 服务 | Provider 值 | 必填或首次使用配置 | 使用说明 |
 | --- | --- | --- | --- |
-| Qwen Audio / Omni 3.5 / Omni 3.8 | `dashscope`（默认） | DashScope API Key；Omni 3.8 还需业务空间专属地址 | [Audio 语音](../voice-frontends/qwen-audio-realtime.zh.md) / [Omni 视觉](../voice-frontends/qwen-omni-realtime.zh.md) |
+| Qwen Audio / Audio Live / Omni | `dashscope`（默认） | DashScope API Key；Audio Live 和 Omni 3.8 还需业务空间专属地址 | [Audio Realtime](../voice-frontends/qwen-audio-realtime.zh.md) / [Audio Live](../voice-frontends/qwen-audio-live.zh.md) / [Omni 视觉](../voice-frontends/qwen-omni-realtime.zh.md) |
 | StepAudio 3 | `stepfun` | StepFun API Key | [StepFun](../voice-frontends/stepfun.zh.md) |
 | OpenAI | `openai` | OpenAI API Key | [GPT Realtime](../voice-frontends/openai-realtime.zh.md) / [GPT Live](../voice-frontends/gpt-live-1.zh.md) |
 | Google | `google` | Google API Key | [Gemini Live](../voice-frontends/google-live.zh.md) |
@@ -64,7 +64,9 @@ QWEN_AUDIO_REALTIME_VOICE=
 
 `openai` 选择 `gpt-live-1` 时，默认地址改为 `wss://api.openai.com/v1/live/sessions`。桌面版在同一供应商下换模型会保留 API Key；若协议适配器改变，会清空地址和音色覆盖，改用新模型默认值；`qwenaudio config set --realtime-model` 也遵循这一跨协议重置规则。直接编辑配置文件时，需自行清空或替换这两项。
 
-speech-to-speech 与 MiniCPM-o 的模型、音色由上游服务管理，应留空；服务启用 Bearer 认证时才需填写 API Key。Qwen3.8 Omni 必须填写[业务空间专属地址](../voice-frontends/qwen-omni-realtime.zh.md#配置)，不能使用 DashScope 公共默认地址。统一配置不改变各服务的协议和能力限制，这些差异仍由 Provider adapter 处理。GPT-Live 1 使用 Client 模式委派给配置的后台 Agent，不注册前台函数工具，也不支持口头授权。[其指南](../voice-frontends/gpt-live-1.zh.md#配置)说明了后台配置、卡片授权和可选的时间参数。
+speech-to-speech 与 MiniCPM-o 的模型、音色由上游服务管理，应留空；服务启用 Bearer 认证时才需填写 API Key。Qwen3.8 Omni 必须填写[业务空间专属地址](../voice-frontends/qwen-omni-realtime.zh.md#配置)，不能使用 DashScope 公共默认地址。[Qwen Audio Live](../voice-frontends/qwen-audio-live.zh.md#配置) 同样需要业务空间地址，路径为 `/live`。统一配置不改变各服务的协议和能力限制，这些差异仍由 Provider adapter 处理。
+
+GPT Live 与 Qwen Audio Live 均采用 Client 模式委派给已配置的后台 Agent。这两项集成不注册前台函数工具，也不支持口头授权。后台配置和客户端任务操作见 [GPT Live](../voice-frontends/gpt-live-1.zh.md#配置) 与 [Qwen Audio Live](../voice-frontends/qwen-audio-live.zh.md#配置) 指南。
 
 DashScope 当前内置以下模型档案：
 
@@ -72,18 +74,23 @@ DashScope 当前内置以下模型档案：
 | --- | --- |
 | `qwen-audio-3.1-realtime-plus`（默认） | 文字、语音 |
 | `qwen-audio-3.1-realtime-flash` | 文字、语音 |
+| `qwen-audio-3.1-live` | 文字、全双工语音；原生 Client 委派 |
 | `qwen-audio-3.0-realtime-plus` | 文字、语音 |
 | `qwen-audio-3.0-realtime-flash` | 文字、语音 |
 | `qwen3.5-omni-flash-realtime` | 文字、语音、实时视觉帧 |
 | `qwen3.5-omni-plus-realtime` | 文字、语音、实时视觉帧 |
 | `qwen3.8-omni-flash-realtime` | 文字、语音、实时视觉帧 |
 
-这些档案均支持工具调用。模型能否接收视觉帧，还取决于客户端和传输通道，见[视觉输入](../guides/vision.zh.md)。
+Realtime 档案支持前台工具调用；Live 档案改用原生 Client 委派。模型能否接收视觉帧，还取决于客户端和传输通道，见[视觉输入](../guides/vision.zh.md)。
 
 Audio 3.1 Plus / Flash 复用现有 `dashscope` Provider，默认音色为 `longanqian_v3.1`；
 Audio 3.0 Plus / Flash 保持 `longanqian`。显式配置 `QWEN_AUDIO_REALTIME_VOICE`
 时，须选择与模型匹配的音色。Audio 模型不支持视觉输入。模型切换和工作区端点覆盖见
 [Audio 使用说明](../voice-frontends/qwen-audio-realtime.zh.md)。
+
+Audio Live 档案采用官方双工配置，默认音色为 `yunshu`。服务 ID 仍为
+`qwen-audio-3.1-live`，内部会话模型为 4.0 Realtime Preview。请先阅读
+[Live 指南](../voice-frontends/qwen-audio-live.zh.md#配置)，不要直接复用 Realtime 地址或音色。
 
 ## 选择受支持模型
 
@@ -113,6 +120,7 @@ qwenaudio config set --realtime-model qwen-audio-3.1-realtime-flash
 - **MiniCPM-o** 当前适配不支持文字输入、结构化工具调用、主动播报或会话上下文恢复；适合语音 / 视觉聊天，不用于后台编排。
 - **speech-to-speech** 的语言识别、音色、工具调用质量取决于你配置的 STT、LLM 与 TTS。
 - **Google Live** 当前不向重连后的上游会话恢复历史上下文；界面保留记录不等于模型已收到历史。
+- **Qwen Audio Live / GPT Live** 复用相同的 Gateway 任务系统，但原生输入与回传协议不同；名称中同为 `Live` 不代表 API 行为一致，详见各自指南。
 - 其他服务的已支持能力和限制，以各自接入页面为准。
 
 前台扩展工具另行配置：[搜索](../guides/web-search.zh.md)、[MCP](../reference/frontend-mcp.zh.md)、[OpenAPI](../reference/frontend-openapi.zh.md)。

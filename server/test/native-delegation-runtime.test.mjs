@@ -23,7 +23,7 @@ async function until(predicate) {
 
 function frontend(connectionId = 'connection-1') {
   return {
-    connectionId, ready: true, capabilities: { nativeDelegation: true }, autoAck: true, sends: [],
+    connectionId, ready: true, capabilities: { nativeDelegation: true, nativeSessionContext: true }, autoAck: true, sends: [],
     sendDelegationUpdate(update) {
       const receipt = Promise.withResolvers()
       this.sends.push({ ...update, ...receipt })
@@ -338,6 +338,17 @@ test('a completed textual question does not invent an actionable input request',
   assert.match(result.content, /Which one do you mean\?/u)
   assert.equal(h.task().inputRequest, null)
   assert.equal(h.frontend.sends.some(update => update.kind === 'input'), false)
+})
+
+test('connection state requires explicit session-wide native context support', async t => {
+  const h = harness(t)
+  h.frontend.capabilities.nativeSessionContext = false
+  h.runtime.syncTaskState()
+  assert.deepEqual(h.frontend.sends, [])
+  h.delegate()
+  await tick()
+  assert.equal(h.frontend.sends.length, 1)
+  assert.ok(h.frontend.sends[0].delegationId, 'task updates retain their real delegation ID')
 })
 
 test('connection state is quiet, deduplicated and never sent to ordinary providers', async t => {

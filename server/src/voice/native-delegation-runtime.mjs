@@ -74,7 +74,8 @@ export class NativeDelegationRuntime {
   // Refresh facts quietly, using no old delegation ID and no replayed result.
   syncTaskState() {
     const frontend = this.getFrontend()
-    if (this.closed || !frontend?.ready || !frontend.capabilities?.nativeDelegation) return
+    if (this.closed || !frontend?.ready || !frontend.capabilities?.nativeDelegation
+      || !frontend.capabilities?.nativeSessionContext) return
     const tasks = this.taskOperations.list(this)
     const active = this.taskOperations.list(this, { active: true })
     const permissions = this.taskOperations.pendingPermissions(this)

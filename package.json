@@ -184,6 +184,8 @@
     "docs/voice-frontends/openai-realtime.zh.md",
     "docs/voice-frontends/gpt-live-1.md",
     "docs/voice-frontends/gpt-live-1.zh.md",
+    "docs/voice-frontends/qwen-audio-live.md",
+    "docs/voice-frontends/qwen-audio-live.zh.md",
     "docs/voice-frontends/google-live.md",
     "docs/voice-frontends/google-live.zh.md",
     "docs/scenarios/smart-cockpit.md",

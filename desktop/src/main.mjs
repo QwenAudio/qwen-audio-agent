@@ -187,6 +187,11 @@ let rendererServer = null
 let desktopTaskCount = 0
 let desktopTaskPlacement = 'below'
 let desktopOrbOffsetX = 0
+// The orb's actual screen position, remembered so collapsing the panel returns
+// the orb to exactly where the user left it. Deriving it from the panel bounds
+// is lossy: once the panel was clamped to the work area, the original orb
+// position is gone and the orb would jump.
+let desktopOrbAnchor = null
 let desktopSurfaceMode = 'orb'
 let reconnectTimer = null
 let embeddedGateway = null
@@ -625,6 +630,7 @@ function createWindow() {
       desktopTaskPlacement = 'below'
       desktopOrbOffsetX = 0
       desktopSurfaceMode = 'orb'
+      desktopOrbAnchor = null
     }
   })
 
@@ -704,8 +710,16 @@ const orbShell = bindOrbShell({
   },
   onQuit: () => app.quit(),
   onDragEnd: () => {
-    const [x, y] = mainWindow.getPosition()
-    orbPlacement.recordPosition({ x, y })
+    // Persist where the orb itself sits (not the window's top-left corner,
+    // which is offset from the orb while task cards are showing) so the next
+    // launch and the panel collapse both restore the orb's real position.
+    const orbBounds = desktopOrbBounds(mainWindow.getBounds(), {
+      taskCount: desktopTaskCount,
+      placement: desktopTaskPlacement,
+      orbOffsetX: desktopOrbOffsetX,
+    })
+    desktopOrbAnchor = { x: orbBounds.x, y: orbBounds.y }
+    orbPlacement.recordPosition({ x: orbBounds.x, y: orbBounds.y })
     updateDesktopTaskSurface(desktopTaskCount)
   },
 })
@@ -733,6 +747,9 @@ function setDesktopSurfaceMode(requestedMode) {
       orbOffsetX: desktopOrbOffsetX,
     })
     const workArea = screen.getDisplayMatching(orbBounds).workArea
+    // Remember the orb's position now, before the window is resized into the
+    // panel; collapsing restores exactly this point.
+    desktopOrbAnchor = { x: orbBounds.x, y: orbBounds.y }
     desktopSurfaceMode = 'panel'
     orbShell.cancelDrag()
     mainWindow.setAlwaysOnTop(false)
@@ -748,8 +765,31 @@ function setDesktopSurfaceMode(requestedMode) {
     return desktopSurfaceMode
   }
 
-  const workArea = screen.getDisplayMatching(bounds).workArea
-  const orbAnchor = desktopOrbAnchorFromPanel({ bounds, workArea })
+  // Restore the orb to the exact position it had before the panel opened.
+  // desktopOrbAnchorFromPanel re-derives the orb from the panel bounds, which
+  // is lossy: once the panel was clamped to the work area the original orb
+  // position is unrecoverable and the orb jumps. Only fall back to it when no
+  // anchor is remembered (e.g. first collapse of a freshly created window).
+  let orbAnchor = null
+  let anchorWorkArea = null
+  if (desktopOrbAnchor) {
+    const anchorDisplay = orbPlacement.displayForPosition(desktopOrbAnchor)
+    if (anchorDisplay) {
+      const clamped = orbPlacement.clampToDisplay(desktopOrbAnchor, anchorDisplay)
+      orbAnchor = {
+        x: clamped.x,
+        y: clamped.y,
+        width: DESKTOP_ORB_WIDTH,
+        height: DESKTOP_ORB_HEIGHT,
+      }
+      anchorWorkArea = anchorDisplay.workArea
+    }
+  }
+  if (!orbAnchor) {
+    const workArea = screen.getDisplayMatching(bounds).workArea
+    orbAnchor = desktopOrbAnchorFromPanel({ bounds, workArea })
+    anchorWorkArea = workArea
+  }
   desktopSurfaceMode = 'orb'
   mainWindow.setSkipTaskbar(true)
   mainWindow.setHasShadow(false)
@@ -760,7 +800,7 @@ function setDesktopSurfaceMode(requestedMode) {
     currentTaskCount: 0,
     taskCount: desktopTaskCount,
     placement: desktopTaskPlacement,
-    workArea,
+    workArea: anchorWorkArea,
   })
   desktopTaskPlacement = layout.placement
   desktopOrbOffsetX = layout.orbOffsetX

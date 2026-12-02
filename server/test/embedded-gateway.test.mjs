@@ -73,6 +73,7 @@ test('PORT=0 binds a random port and reports the origin to the parent host', asy
         'qwen3.8-omni-flash-realtime',
         'qwen3.5-omni-flash-realtime',
         'qwen3.5-omni-plus-realtime',
+        'qwen-audio-3.1-live',
         'qwen-audio-3.1-realtime-plus',
         'qwen-audio-3.1-realtime-flash',
         'qwen-audio-3.0-realtime-plus',
@@ -92,7 +93,7 @@ test('PORT=0 binds a random port and reports the origin to the parent host', asy
         'sessionDefaults',
         'transportCapabilities',
       ])
-      assert.equal(profile.adapter, 'dashscope')
+      assert.equal(profile.adapter, profile.id === 'qwen-audio-3.1-live' ? 'dashscope-live' : 'dashscope')
       // Profiles expose static API metadata, never the configured connection URL.
       assert.equal(profile.endpoint, null)
     }

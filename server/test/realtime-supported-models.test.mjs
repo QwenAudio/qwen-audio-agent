@@ -22,7 +22,7 @@ import { stepfunProvider } from '../src/voice/providers/stepfun.mjs'
 import { openaiRealtimeProvider } from '../src/voice/providers/openai-realtime.mjs'
 import { googleLiveProvider } from '../src/voice/providers/google-live.mjs'
 import { doubaoSeeduplexProvider } from '../src/voice/providers/doubao-seeduplex.mjs'
-import { describeActiveRealtime } from '../src/voice/providers/registry.mjs'
+import { defaultRealtimeProviderRegistry, describeActiveRealtime } from '../src/voice/providers/registry.mjs'
 import { RealtimeConfigurationError } from '../src/voice/realtime-errors.mjs'
 import { RealtimeFrontend } from '../src/voice/realtime-provider.mjs'
 
@@ -208,12 +208,20 @@ test('every supported DashScope model retains its declared API shape, voice and 
   configure(t, { realtimeVoice: '', realtimeEndpoint: 'wss://workspace.example/ws' })
   for (const profile of BUILTIN_REALTIME_MODEL_CATALOGS.dashscope.profiles) {
     config.realtimeModel = profile.id
-    const session = initialSession(dashscopeProvider)
+    const provider = defaultRealtimeProviderRegistry.resolve('dashscope')
+    assert.equal(provider.key, profile.adapter)
+    const session = initialSession(provider)
     assert.deepEqual(session.turn_detection, profile.sessionDefaults.turnDetection)
     assert.deepEqual(session.modalities, ['text', 'audio'])
     if (profile.api === 'audio') {
       const expected = profile.id.startsWith('qwen-audio-3.1-') ? 'smart_turn_v2' : 'smart_turn'
       assert.equal(session.turn_detection.type, expected)
+    } else if (profile.api === 'live') {
+      assert.equal(session.turn_detection.type, 'duplex')
+      assert.equal(session.model, 'qwen-audio-4.0-realtime-preview')
+      assert.deepEqual(session.delegation, { type: 'client' })
+      assert.deepEqual(session.tools, [])
+      assert.equal(provider.capabilities.mutableSession, false)
     } else assert.equal(session.turn_detection.type, 'semantic_vad')
     if (profile.api === 'omni-v2') {
       assert.deepEqual(session.audio.input.format, { type: 'pcm', sample_rate: 16000 })
@@ -227,8 +235,12 @@ test('every supported DashScope model retains its declared API shape, voice and 
       assert.equal(session.output_audio_format, 'pcm')
       assert.equal(Object.hasOwn(session, 'audio'), false)
     }
-    const refreshed = dashscopeProvider.buildSession({ configured: true })
-    for (const key of ['voice', 'audio', 'turn_detection']) assert.equal(Object.hasOwn(refreshed, key), false)
+    const refreshed = provider.buildSession({ configured: true })
+    if (provider.capabilities.mutableSession === false) {
+      assert.deepEqual(refreshed, session, 'immutable Live sessions only declare initial setup; the runtime disables refresh')
+    } else {
+      for (const key of ['voice', 'audio', 'turn_detection']) assert.equal(Object.hasOwn(refreshed, key), false)
+    }
   }
 })
 

@@ -41,15 +41,18 @@ async function service(t, key) {
       send: event => socket.send(JSON.stringify(event)),
       nativeDelegate() {
         this.send({ type: 'session.input_transcript.delta', event_id: 'input_contract', delta: 'Look up the disk capacity', start_ms: 100, end_ms: 700 })
-        this.send({ type: 'session.delegation.created', event_id: 'delegate_contract', offset_ms: 800,
-          delegation: { id: 'delegation_contract', type: 'delegation', target: 'client' } })
+        this.send(key === 'dashscope-live'
+          ? { type: 'session.delegation.created', event_id: 'delegate_contract', delegation_id: 'delegation_contract',
+            summary: 'Look up the disk capacity', context: { messages: [{ role: 'user', content: 'Look up the disk capacity' }] } }
+          : { type: 'session.delegation.created', event_id: 'delegate_contract', offset_ms: 800,
+            delegation: { id: 'delegation_contract', type: 'delegation', target: 'client' } })
       },
       start(metadata) {
         const id = `response_${++this.replies}`
         this.active = { id, metadata }
         if (key === 'google-live') {
           this.send({ serverContent: { modelTurn: { parts: [{ text: 'reply' }] } } })
-        } else if (key === 'openai-live') {
+        } else if (['openai-live', 'dashscope-live'].includes(key)) {
           // Live speech is independent of client-owned delegated work. The
           // service sends audio/words, not Responses lifecycle events.
           this.send({ type: 'session.output_transcript.delta', delta: 'reply', start_ms: this.replies * 5000, end_ms: this.replies * 5000 + 100 })
@@ -75,7 +78,7 @@ async function service(t, key) {
         this.active = null
         if (key === 'google-live') {
           this.send({ serverContent: { turnComplete: true, interrupted: status === 'cancelled' } })
-        } else if (key === 'openai-live') {
+        } else if (['openai-live', 'dashscope-live'].includes(key)) {
           // The service falls quiet; the adapter closes its playback segment.
           // There is no response.done / response.completed on this wire.
           return
@@ -112,6 +115,8 @@ async function service(t, key) {
         peer.send({ type: 'session.started', client_event_id: message.event_id, session: { id: 'live_native' } })
       } else if (['session.instructions.append', 'session.thinking.append', 'session.commentary.append'].includes(message.type)) {
         peer.send({ type: `${message.type}ed`, client_event_id: message.event_id })
+      } else if (key === 'dashscope-live' && message.type === 'session.instruction.append') {
+        peer.send({ type: 'session.instructions.appended', client_event_id: message.event_id })
       } else if (['session.create', 'session.update'].includes(message.type)) {
         // Speech-to-Speech deliberately does not acknowledge session.update.
         if (key !== 'speech-to-speech') peer.send({ type: 'session.updated', session: {} })
@@ -130,7 +135,8 @@ async function service(t, key) {
           const item = key === 'stepfun' ? { ...message.item, id: 'server_item' } : message.item
           peer.send({ type: key === 'openai-realtime' ? 'conversation.item.added' : 'conversation.item.created', item })
         }
-      } else if (message.type === 'response.create') peer.start(message.response?.metadata)
+      } else if (key === 'dashscope-live' && message.type === 'session.item.create') peer.start()
+      else if (message.type === 'response.create') peer.start(message.response?.metadata)
       else if (message.type === 'speech_text_buffer.commit' || message.realtimeInput?.text || message.toolResponse) peer.start()
       else if (message.type === 'response.cancel') peer.finish('cancelled')
       else if (message.clientContent) {
@@ -143,6 +149,13 @@ async function service(t, key) {
     if (key === 'minicpm-o') peer.send({ type: 'session.queue_done' })
     else if (!['google-live', 'doubao-seeduplex', 'openai-live'].includes(key)) peer.send({ type: 'session.created', session: {} })
   })
+  if (key === 'dashscope-live') {
+    // The provider validates its selected connection before opening the mocked
+    // socket. Supply a valid Live path without bypassing that validation.
+    const previousEndpoint = config.realtimeEndpoint
+    config.realtimeEndpoint = `ws://127.0.0.1:${server.address().port}/api-ws/v1/live`
+    t.after(() => { config.realtimeEndpoint = previousEndpoint })
+  }
   const base = defaultRealtimeProviderRegistry.resolve(key)
   const provider = {
     ...base,
@@ -218,9 +231,49 @@ for (const { key, model, provider } of cases) {
       })
     }
 
+    if (key === 'dashscope-live') {
+      await t.test('duplex setup accepts text automatically and microphone mute keeps only the silent media clock', async t => {
+        const { frontend, peer, events, flush } = await connect(t, key)
+        const setup = peer.messages.find(message => message.type === 'session.update').session
+        assert.equal(setup.model, 'qwen-audio-4.0-realtime-preview')
+        assert.equal(setup.voice, 'yunshu')
+        assert.deepEqual(setup.turn_detection, { type: 'duplex' })
+        assert.deepEqual(setup.tools, [])
+        assert.deepEqual(setup.delegation, { type: 'client' })
+        assert.equal(frontend.provider.inputSampleRate, 16000)
+        assert.equal(frontend.provider.outputSampleRate, 24000)
+        assert.equal(frontend.capabilities.mutableSession, false)
+        frontend.updateAgentContext({ assistantProfile: 'updated locally' })
+        await frontend.outputQueue
+        assert.equal(await frontend.sendUserText('hello'), true)
+        await waitFor(() => events.some(event => event.type === 'response.output_audio.delta'))
+        frontend.setInputMuted(true)
+        frontend.appendAudio(LIVE_PCM_REPLY)
+        await flush()
+        const muteIndex = peer.messages.findIndex(message => message.type === 'session.input_audio.mute')
+        assert.ok(muteIndex >= 0)
+        await waitFor(() => peer.messages.slice(muteIndex).some(message => message.type === 'session.input_audio.append'))
+        for (const message of peer.messages.slice(muteIndex).filter(message => message.type === 'session.input_audio.append')) {
+          assert.deepEqual(Buffer.from(message.audio, 'base64'), Buffer.alloc(3200))
+        }
+        assert.equal(await frontend.sendUserText('next text while muted'), true)
+        await flush()
+        assert.equal(peer.messages.filter(message => message.type === 'session.item.create').length, 2)
+        assert.equal(peer.replies, 2)
+        assert.equal(peer.messages.some(message => message.type === 'session.input_audio.unmute'), false)
+        frontend.setInputMuted(false)
+        frontend.appendAudio(LIVE_PCM_REPLY)
+        await flush()
+        assert.ok(peer.messages.some(message => message.type === 'session.input_audio.unmute'))
+        assert.ok(peer.messages.some(message => message.type === 'session.input_audio.append' && message.audio === LIVE_PCM_REPLY))
+        assert.equal(peer.messages.filter(message => message.type === 'session.update').length, 1)
+        assert.equal(peer.messages.some(message => message.type === 'session.start' || message.type?.startsWith('response.')), false)
+      })
+    }
+
     await t.test('context-only delivery preserves successive updates without a reply', async t => {
       const { frontend, peer, flush } = await connect(t, key)
-      if (!frontend.capabilities.conversationItems) {
+      if (!frontend.capabilities.conversationItems || !frontend.capabilities.contextOnlyItems) {
         assert.equal(await frontend.appendUserContext('context one'), false)
         assert.equal((await frontend.injectDelivery('context two', 'gateway', {}, { route: 'context' })).unsupported, true)
       } else if (frontend.capabilities.nativeDelegation) {
@@ -250,9 +303,9 @@ for (const { key, model, provider } of cases) {
       : 'tool result keeps its call identity and completes one continuation', async t => {
       const { frontend, peer, events, flush } = await connect(t, key)
       if (frontend.capabilities.nativeDelegation) {
-        const setup = peer.messages.find(message => message.type === 'session.start').session
+        const setup = peer.messages.find(message => message.type === (key === 'dashscope-live' ? 'session.update' : 'session.start')).session
         assert.deepEqual(setup.delegation, { type: 'client' })
-        assert.equal(setup.tools, undefined)
+        assert.deepEqual(setup.tools, key === 'dashscope-live' ? [] : undefined)
         assert.equal(setup.delegation.responses, undefined)
         peer.nativeDelegate()
         await waitFor(() => events.some(event => event.type === 'delegation.created'))
@@ -306,15 +359,25 @@ for (const { key, model, provider } of cases) {
       const permission = { id: 'auth_1', taskId: 'job_1', summary: 'read system information' }
       if (frontend.capabilities.nativeDelegation) {
         assert.equal((await frontend.injectPermission(permission)).unsupported, true)
-        const receipt = await frontend.sendDelegationUpdate({ delegationId: null, kind: 'input', taskId: permission.taskId,
+        let delegationId = null
+        if (!frontend.capabilities.nativeSessionContext) {
+          await assert.rejects(frontend.sendDelegationUpdate({ delegationId: null, kind: 'input',
+            request: { kind: 'permission', id: permission.id, prompt: permission.summary } }), /delegation is not active/)
+          peer.nativeDelegate()
+          await waitFor(() => events.some(event => event.type === 'delegation.created'))
+          delegationId = events.find(event => event.type === 'delegation.created').delegationId
+        }
+        const receipt = await frontend.sendDelegationUpdate({ delegationId, kind: 'input', taskId: permission.taskId,
           request: { kind: 'permission', id: permission.id, prompt: permission.summary } })
         await flush()
         assert.deepEqual(receipt, { accepted: true })
         const request = peer.messages.find(message => message.type === 'session.commentary.append')
+        assert.equal(request.delegation_id, delegationId)
         assert.match(request.content, /read system information/u)
-        assert.match(request.content, /Permission pending; explicit client confirmation required/u)
+        assert.match(request.content, key === 'dashscope-live'
+          ? /任务等待权限确认；只有客户端的明确授权才能继续/u : /Permission pending; explicit client confirmation required/u)
         assert.doesNotMatch(request.content, /task card/u)
-        assert.match(peer.messages.find(message => message.type === 'session.start').session.instructions, /口头同意不等于授权/u)
+        assert.match(peer.messages.find(message => message.type === (key === 'dashscope-live' ? 'session.update' : 'session.start')).session.instructions, /口头同意不等于授权/u)
         assert.equal(peer.replies, 0)
         assert.equal(events.some(event => event.type === 'response.done' || event.type === 'response.output_audio.delta'), false)
         assert.equal(frontend.pendingResponses.length, 0)
@@ -363,12 +426,14 @@ for (const { key, model, provider } of cases) {
         peer.start()
         await waitFor(() => events.some(event => event.type === 'response.output_audio.delta'))
         const responseId = events.find(event => event.type === 'response.created').response.id
-        const before = peer.messages.length
+        // Qwen's silent input clock continues independently of output speech.
+        const controlMessages = () => peer.messages.filter(message => message.type !== 'session.input_audio.append')
+        const before = controlMessages().length
         frontend.cancel({ reason: 'user_interruption', speech: true })
         await flush()
         assert.equal(frontend.activeResponses.has(responseId), true)
         assert.equal(frontend.cancelledResponses.has(responseId), false)
-        assert.equal(peer.messages.length, before, 'natural speech sends no cancel, truncate or stop instruction')
+        assert.equal(controlMessages().length, before, 'natural speech sends no cancel, truncate or stop instruction')
         peer.send({ type: 'session.output_audio.delta', delta: LIVE_PCM_REPLY })
         await waitFor(() => events.filter(event => event.type === 'response.output_audio.delta').length === 2)
         assert.equal(events.filter(event => event.type === 'response.output_audio.delta').at(-1).response_id, responseId)
@@ -401,16 +466,25 @@ for (const { key, model, provider } of cases) {
       : 'async results wait for the active turn and stale announcements are skipped', async t => {
       const { frontend, peer, events, flush } = await connect(t, key)
       if (frontend.capabilities.nativeDelegation) {
+        let delegationId = null
+        if (!frontend.capabilities.nativeSessionContext) {
+          await assert.rejects(frontend.sendDelegationUpdate({ delegationId: null, kind: 'result', content: 'unbound result' }), /delegation is not active/)
+          peer.nativeDelegate()
+          await waitFor(() => events.some(event => event.type === 'delegation.created'))
+          delegationId = events.find(event => event.type === 'delegation.created').delegationId
+        }
         peer.start()
         await waitFor(() => events.some(event => event.type === 'response.output_audio.delta'))
         const responseId = events.find(event => event.type === 'response.created').response.id
-        assert.deepEqual(await frontend.sendDelegationUpdate({ delegationId: null, kind: 'progress', content: 'Lookup in progress.' }), { accepted: true })
-        assert.deepEqual(await frontend.sendDelegationUpdate({ delegationId: null, kind: 'result', content: 'Lookup completed.' }), { accepted: true })
+        assert.deepEqual(await frontend.sendDelegationUpdate({ delegationId, kind: 'progress', content: 'Lookup in progress.' }), { accepted: true })
+        assert.deepEqual(await frontend.sendDelegationUpdate({ delegationId, kind: 'result', content: 'Lookup completed.' }), { accepted: true })
         await flush()
         assert.equal(frontend.activeResponses.has(responseId), true)
         assert.equal(events.some(event => event.type === 'response.done'), false)
         assert.ok(peer.messages.some(message => message.type === 'session.thinking.append' && message.content === 'Lookup in progress.'))
         assert.ok(peer.messages.some(message => message.type === 'session.commentary.append' && message.content === 'Lookup completed.'))
+        assert.ok(peer.messages.filter(message => ['session.thinking.append', 'session.commentary.append'].includes(message.type))
+          .every(message => message.delegation_id === delegationId))
         assert.equal(peer.messages.some(message => message.type?.startsWith('response.')), false)
         return
       }

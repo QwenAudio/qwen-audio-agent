@@ -55,6 +55,7 @@ function sidebar(prefix = '') {
           collapsed: true,
           items: [
             page('Qwen Audio Realtime', 'Qwen Audio Realtime', 'voice-frontends/qwen-audio-realtime'),
+            page('Qwen Audio Live', 'Qwen Audio Live', 'voice-frontends/qwen-audio-live'),
             page('Qwen Omni Realtime', 'Qwen Omni Realtime', 'voice-frontends/qwen-omni-realtime'),
             page('StepAudio 3 Realtime', 'StepAudio 3 Realtime', 'voice-frontends/stepfun'),
             {

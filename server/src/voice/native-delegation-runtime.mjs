@@ -58,13 +58,13 @@ export class NativeDelegationRuntime {
       && binding.frontend.ready === true
   }
 
-  binding(key, delegationId) {
+  binding(key, delegationId, providerSessionId = null) {
     if (this.bindings.has(key)) return this.bindings.get(key)
     if (this.bindings.size >= MAX_DELEGATIONS) {
       this.onError(new Error('当前语音会话的委派数量已达上限，请新建会话。'))
       return null
     }
-    const binding = { frontend: this.getFrontend(), delegationId, events: new Set(), inputs: new Set(),
+    const binding = { frontend: this.getFrontend(), delegationId, providerSessionId, events: new Set(), inputs: new Set(),
       queue: [], results: new Set(), requests: new Map(), taskId: null, detached: false }
     this.bindings.set(key, binding)
     return binding
@@ -74,7 +74,8 @@ export class NativeDelegationRuntime {
   // Refresh facts quietly, using no old delegation ID and no replayed result.
   syncTaskState() {
     const frontend = this.getFrontend()
-    if (this.closed || !frontend?.ready || !frontend.capabilities?.nativeDelegation) return
+    if (this.closed || !frontend?.ready || !frontend.capabilities?.nativeDelegation
+      || !frontend.capabilities?.nativeSessionContext) return
     const tasks = this.taskOperations.list(this)
     const active = this.taskOperations.list(this, { active: true })
     const permissions = this.taskOperations.pendingPermissions(this)
@@ -128,8 +129,11 @@ export class NativeDelegationRuntime {
   }
 
   rejected(binding, error) {
-    this.enqueue(binding, { kind: 'result', content: `${binding.taskId ? `task_id: ${binding.taskId}\n` : ''}${error.message}`,
-      error: { code: error.code || 'delegation_rejected', message: error.message } })
+    // Rejecting an addition does not finish the task it tried to update.
+    // Only a rejected initial delegation has no execution left to report.
+    this.enqueue(binding, { kind: binding.taskId ? 'progress' : 'result',
+      content: `${binding.taskId ? `task_id: ${binding.taskId}\n` : ''}${error.message}`,
+      ...(!binding.taskId ? { error: { code: error.code || 'delegation_rejected', message: error.message } } : {}) })
     return false
   }
 
@@ -172,7 +176,7 @@ export class NativeDelegationRuntime {
     if (this.closed || !frontend?.ready || !frontend.capabilities?.nativeDelegation) return false
     if (!text(event.delegationId) || !text(event.eventId)) return false
     const key = JSON.stringify([frontend.connectionId, event.providerSessionId, event.delegationId])
-    const binding = this.binding(key, event.delegationId)
+    const binding = this.binding(key, event.delegationId, event.providerSessionId)
     if (!binding || !this.current(binding)) return false
     if (binding.events.has(event.eventId)) return Boolean(binding.taskId)
     if (binding.events.size >= MAX_UPDATES) {
@@ -286,13 +290,21 @@ export class NativeDelegationRuntime {
     }
   }
 
+  deliveryContext(binding, update) {
+    // Correlation only: never log the task text, request prompt, schema or files.
+    return { provider: binding.frontend.provider?.key || '', connectionId: binding.frontend.connectionId,
+      providerSessionId: binding.providerSessionId ?? null, taskId: binding.taskId ?? null,
+      delegationId: binding.delegationId, updateKind: update.kind,
+      taskRequestId: update.requestId ?? null, requestKind: update.request?.kind ?? null }
+  }
+
   enqueue(binding, update) {
     if (!this.current(binding)) return
     // Coalesce unsent progress only. Requests and terminal results are ordered,
     // bounded and never wait for a local speech/announcement window.
     binding.queue = binding.queue.filter(pending => pending.kind !== 'progress')
     if (binding.queue.length >= 64) {
-      this.onError(new Error('Live 任务更新积压，未自动重发；请通过客户端查看状态。'))
+      this.onError(new Error('Live 任务更新积压，未自动重发；请通过客户端查看状态。'), this.deliveryContext(binding, update))
       return
     }
     binding.queue.push(update)
@@ -307,8 +319,8 @@ export class NativeDelegationRuntime {
         if (update.current && !update.current()) continue
         try {
           const receipt = await binding.frontend.sendDelegationUpdate({ delegationId: binding.delegationId,
-            kind: update.kind,
-            ...(update.request ? { taskId: update.taskId, request: update.request } : { content: update.content }),
+            kind: update.kind, taskId: binding.taskId ?? null, providerSessionId: binding.providerSessionId ?? null,
+            ...(update.request ? { request: update.request } : { content: update.content }),
             ...(update.error ? { error: update.error } : {}),
           })
           if (this.current(binding) && receipt?.accepted && update.requestId && update.current()) {
@@ -316,7 +328,7 @@ export class NativeDelegationRuntime {
           }
         } catch (error) {
           // An uncertain receipt must not cause duplicate speech or execution.
-          if (this.current(binding)) this.onError(error)
+          if (this.current(binding)) this.onError(error, this.deliveryContext(binding, update))
         }
       }
     } finally {

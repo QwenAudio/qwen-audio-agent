@@ -175,7 +175,7 @@ test('merges adjacent PCM chunks from the same response', () => {
   assert.equal(merged[0].duration, 0.75)
 })
 
-test('remote PCM playback prebuffers, batches, and rebuilds after underrun', () => {
+test('remote PCM playback flushes low reserve and rebuilds only after underrun', () => {
   const flushed = []
   const timers = []
   const queue = createPcmPlaybackQueue({
@@ -211,10 +211,45 @@ test('remote PCM playback prebuffers, batches, and rebuilds after underrun', () 
   assert.equal(flushed.length, 2)
 
   queue.push(chunk(5), { timelineAheadSeconds: 0.05 })
-  assert.equal(flushed.length, 2)
-  queue.push(chunk(6), { timelineAheadSeconds: 0.05 })
   assert.equal(flushed.length, 3)
-  assert.deepEqual([...flushed[2][0].samples], [5, 6])
+  assert.deepEqual([...flushed[2][0].samples], [5])
+
+  queue.push(chunk(6), { timelineAheadSeconds: 0 })
+  assert.equal(flushed.length, 3)
+  queue.push(chunk(7), { timelineAheadSeconds: 0 })
+  assert.equal(flushed.length, 4)
+  assert.deepEqual([...flushed[3][0].samples], [6, 7])
+})
+
+test('actual underrun cancels a batch deadline until recovery reserve is ready', () => {
+  const flushed = []
+  const timers = new Set()
+  const queue = createPcmPlaybackQueue({
+    remote: true,
+    initialBufferSeconds: 0.1,
+    resumeBufferSeconds: 0.1,
+    onFlush: items => flushed.push(items),
+    schedule: callback => { timers.add(callback); return callback },
+    cancel: callback => timers.delete(callback),
+  })
+  const chunk = (value, duration) => ({
+    samples: new Float32Array(duration * 1000).fill(value),
+    sampleRate: 1000,
+    duration,
+    responseId: 'response',
+  })
+
+  queue.push(chunk(1, 0.1))
+  queue.push(chunk(2, 0.02), { timelineAheadSeconds: 0.2 })
+  assert.equal(timers.size, 1)
+  queue.push(chunk(3, 0.02), { timelineAheadSeconds: 0 })
+  assert.equal(timers.size, 0)
+  assert.equal(flushed.length, 1)
+  queue.push(chunk(4, 0.06), { timelineAheadSeconds: 0 })
+  assert.equal(flushed.length, 2)
+  assert.deepEqual([...flushed[1][0].samples], [
+    ...new Array(20).fill(2), ...new Array(20).fill(3), ...new Array(60).fill(4),
+  ])
 })
 
 test('remote PCM playback flushes a short response when it finishes', () => {

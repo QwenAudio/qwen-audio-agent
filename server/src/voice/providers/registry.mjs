@@ -6,6 +6,7 @@ import {
   resolveRealtimeModelProfile,
 } from '../../../../shared/realtime-provider-catalog.mjs'
 import { dashscopeProvider } from './dashscope.mjs'
+import { dashscopeLiveProvider } from './dashscope-live.mjs'
 import { openaiRealtimeProvider } from './openai-realtime.mjs'
 import { openaiLiveProvider } from './openai-live.mjs'
 import { googleLiveProvider } from './google-live.mjs'
@@ -46,6 +47,7 @@ class BuiltinRealtimeProviderRegistry extends RealtimeProviderRegistry {
 export const defaultRealtimeProviderRegistry = new BuiltinRealtimeProviderRegistry({
   providers: [
     dashscopeProvider,
+    dashscopeLiveProvider,
     stepfunProvider,
     openaiRealtimeProvider,
     openaiLiveProvider,
@@ -116,6 +118,7 @@ export function describeActiveRealtime(requested, {
  */
 export const REALTIME_PROVIDERS = Object.freeze({
   dashscope: dashscopeProvider,
+  'dashscope-live': dashscopeLiveProvider,
   stepfun: stepfunProvider,
   'openai-realtime': openaiRealtimeProvider,
   'gpt-live': openaiRealtimeProvider,

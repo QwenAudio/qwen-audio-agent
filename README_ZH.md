@@ -98,11 +98,12 @@
 | 语音前台 | 部署方式 | 接入准备 | 特点 |
 | --- | --- | --- | --- |
 | [Qwen Audio 3.0/3.1 Realtime](docs/voice-frontends/qwen-audio-realtime.zh.md) | 云端 | 百炼 API Key | 双工语音、工具调用 |
-| OpenAI：[GPT Realtime](docs/voice-frontends/openai-realtime.zh.md) / [GPT Live](docs/voice-frontends/gpt-live-1.zh.md) | 云端 | OpenAI API Key | Realtime 直接调用工具；Live 全双工语音、委托调用工具 |
+| [Qwen Audio 3.1 Live](docs/voice-frontends/qwen-audio-live.zh.md) | 云端 | 百炼 API Key + 业务空间专属地址 | 全双工语音、Client 模式原生任务委派 |
+| [GPT Realtime](docs/voice-frontends/openai-realtime.zh.md) / [GPT Live](docs/voice-frontends/gpt-live-1.zh.md) | 云端 | OpenAI API Key | Realtime 直接调用工具；Live 全双工语音、委托调用工具 |
 | [Google Gemini Live](docs/voice-frontends/google-live.zh.md) | 云端 | Google API Key | 实时视频输入 |
 | [Qwen3.5-Omni Realtime](docs/voice-frontends/qwen-omni-realtime.zh.md) | 云端 | 百炼 API Key | 实时视频输入 |
 | [Qwen3.8 Omni Flash Realtime](docs/voice-frontends/qwen-omni-realtime.zh.md) | 云端 | 百炼 API Key + 业务空间专属地址 | 实时视频输入 |
-| [火山引擎：豆包 Seeduplex 3.0 Realtime](docs/configuration/frontend.zh.md#选择服务) | 云端 | 火山引擎语音 API Key | — |
+| [Seeduplex 3.0 Realtime](docs/configuration/frontend.zh.md#选择服务) | 云端 | 火山引擎语音 API Key | — |
 | [StepAudio 3 Realtime](docs/voice-frontends/stepfun.zh.md) | 云端 | StepFun API Key | — |
 | [Speech-to-Speech](docs/voice-frontends/speech-to-speech.zh.md) | 自行部署 | 启动服务并填写地址 | 由服务端配置 STT / LLM / TTS |
 | [MiniCPM-o 4.5](docs/voice-frontends/minicpm-o.zh.md) | 本地或云端 | 提供兼容服务地址 | 实时视频输入、不支持工具调用 |

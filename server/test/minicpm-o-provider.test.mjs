@@ -256,7 +256,9 @@ test('connects to an official-protocol MiniCPM-o mock service', async t => {
       'response.done',
     ],
   )
-  await assert.rejects(frontend.sendUserText('文本'), /不支持文本输入/)
+  const beforeText = received.length
+  await assert.rejects(frontend.sendUserText('文本'), /不支持离散文本或文件输入/)
+  assert.equal(received.length, beforeText, 'unsupported input must not reach the service')
   assert.deepEqual(await frontend.speak('播报'), {
     skipped: true,
     unsupported: true,

@@ -83,6 +83,7 @@ export const openaiLiveProvider = {
     // Client mode has no remotely configured backend or frontend function tools.
     mutableSession: false,
     nativeDelegation: true,
+    nativeSessionContext: true,
     clientResponses: false,
     // The Live API echoes no receipt for an item.
     conversationItemIdEcho: false,

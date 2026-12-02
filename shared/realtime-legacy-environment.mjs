@@ -68,8 +68,9 @@ export function legacyRealtimeEnvironment(env, provider, { deferModelVoice = fal
   }
   if (provider === 'dashscope') {
     if (result.QWEN_AUDIO_REALTIME_URL === undefined && String(env.DASHSCOPE_WORKSPACE_ID || '').trim()) {
+      const api = resolveRealtimeModelProfile(selectedModel, provider).api === 'live' ? 'live' : 'realtime'
       result.QWEN_AUDIO_REALTIME_URL = 'wss://' + String(env.DASHSCOPE_WORKSPACE_ID).trim()
-        + '.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime'
+        + '.cn-beijing.maas.aliyuncs.com/api-ws/v1/' + api
     }
     const omniVoice = deferModelVoice ? undefined : legacyOmniVoiceFromEnvironment(env)
     if (result.QWEN_AUDIO_REALTIME_VOICE === undefined && omniVoice !== undefined) {

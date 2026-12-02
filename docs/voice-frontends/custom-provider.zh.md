@@ -37,6 +37,9 @@ createGatewayApplication({
 - 其余事件通过 `encodeOutgoing()` 与 `normalizeIncoming()` 转换，Gateway 的工具调用、任务和客户端协议保持不变。
 - 不支持临时回复指令的协议可实现 `responseInstructionsItem(response)`，将内部回复指令转为普通对话项。Gateway 等待确认后调用 `responseCreate(response)`，后者负责去掉上游不支持的参数。此时 `perResponseInstructions` 为 `false`，指令会进入会话历史。
 - `conversationItemCreate(item, { contextOnly })` 区分上下文投递和用户交互输入。对于消息项，`contextOnly: true` 必须写入上下文且不触发回复，不能只缓存到下一次 `responseCreate`；用户主动发送文本或文件时，Gateway 传入 `false`。工具回执仍遵循供应商原生的续答语义。
+- `automaticUserResponses: true` 表示真实用户消息项会触发原生回复，无需 `response.create`（Qwen Live），默认关闭；不意味着可以把上下文更新作为用户请求发送。
+- `contextOnlyItems: false` 禁止把用户消息项当作静默上下文注入，避免服务将其视为新输入；默认开启。Qwen Live 关闭此能力，历史通过建连提示词恢复。
+- `nativeSessionContext: true` 允许不关联委派 ID 的原生任务状态更新，默认关闭，目前仅 GPT Live 开启。Qwen Live 保持关闭，避免无关联文本被当成用户输入。
 - 仅当工具结果会由服务原生续答时声明 `automaticToolResponses: true`（豆包 Seeduplex、Google Live）。运行时发送这类回执不等待当前响应结束；工具批次结束时通过 `ensureResponse(..., { afterToolResults: true })` 避免再次请求回复。`sendFunctionOutput` 返回 `{ delivered: true, automatic: true }` 只表示回执已投递，不表示播报完成。`createResponse: false` 不能禁止服务原生续答，单次回复指令也不能控制它。其他 Provider 保持显式请求回复和完成跟踪。
 - 只表示响应仍在进行的事件可转换为带 `response_id` 的 `response.activity`，无需转发原始思考内容。
 - 带 `response_id` 的 `error` 只结算它点名的那个回复；失败属于前端正在等待的请求时不要带 id，以回落到唯一等待者。

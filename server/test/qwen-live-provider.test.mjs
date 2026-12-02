@@ -116,6 +116,7 @@ test('Qwen Live mock service receives text once, delegates work and acknowledges
   withConfig(t, { realtimeEndpoint: `ws://127.0.0.1:${server.address().port}/api-ws/v1/live` })
   const received = []
   const observed = []
+  const diagnostics = []
   let authorization = ''
   server.on('connection', (socket, request) => {
     authorization = request.headers.authorization
@@ -130,16 +131,20 @@ test('Qwen Live mock service receives text once, delegates work and acknowledges
         summary: '查询内存容量', context: { messages: [{ role: 'user', content: message.item.content[0].text }] },
       })
       if (message.type === 'session.thinking.append') reply({ type: 'session.thinking.appended', client_event_id: message.event_id })
-      if (message.type === 'session.instruction.append') reply({ type: 'session.instructions.appended', client_event_id: message.event_id })
       if (message.type === 'session.commentary.append') {
         reply({ type: 'session.commentary.appended', client_event_id: message.event_id })
-        reply({ type: 'session.output_transcript.delta', delta: '内存为 32 GB。', start_ms: 100, end_ms: 500 })
-        reply({ type: 'session.output_audio.delta', delta: Buffer.alloc(4800, 0x20).toString('base64'), start_ms: 100, end_ms: 200 })
+        // Deterministic mock output, not a claim about cloud call continuity
+        // or automatic narration of accepted commentary.
+        if (message.content.startsWith('status: completed')) {
+          reply({ type: 'session.output_transcript.delta', delta: '内存为 32 GB。', start_ms: 100, end_ms: 500 })
+          reply({ type: 'session.output_audio.delta', delta: Buffer.alloc(4800, 0x20).toString('base64'), start_ms: 100, end_ms: 200 })
+        }
       }
     })
   })
   const frontend = new RealtimeFrontend({ provider: dashscopeLiveProvider, agentContext: {},
-    onEvent: event => observed.push(event), responseStartTimeoutMs: 1000, delegationUpdateTimeoutMs: 1000 })
+    onEvent: event => observed.push(event), onDiagnostic: event => diagnostics.push(event),
+    responseStartTimeoutMs: 1000, delegationUpdateTimeoutMs: 1000 })
   t.after(async () => {
     frontend.close()
     for (const socket of server.clients) socket.terminate()
@@ -167,12 +172,36 @@ test('Qwen Live mock service receives text once, delegates work and acknowledges
   assert.equal(received.filter(message => message.type === 'session.item.create').length, 1)
   for (const update of [
     { kind: 'progress', content: '正在读取系统配置' },
-    { kind: 'input', request: { kind: 'permission', prompt: '允许读取系统信息？' } },
+    { kind: 'input', request: { id: 'permission-1', kind: 'permission', prompt: '允许读取系统信息？' } },
     { kind: 'result', content: 'status: completed\n内存为 32 GB。' },
   ]) {
-    const receipt = await frontend.sendDelegationUpdate({ delegationId: request.delegationId, ...update })
+    const receipt = await frontend.sendDelegationUpdate({ delegationId: request.delegationId,
+      taskId: 'local-task-1', providerSessionId: request.providerSessionId, ...update })
     assert.deepEqual(receipt, { accepted: true }, 'acceptance must not become a playback/delivery receipt')
   }
+  const updates = received.filter(message => message.delegation_id === request.delegationId)
+  const deliveryLogs = diagnostics.filter(event => event.event.startsWith('realtime.delegation.'))
+  assert.equal(deliveryLogs.length, 6)
+  for (const [index, message] of updates.entries()) {
+    const [sent, acknowledged] = deliveryLogs.filter(event => event.requestId === message.event_id)
+    assert.equal(sent.event, 'realtime.delegation.update_sent')
+    assert.equal(acknowledged.event, 'realtime.delegation.update_acknowledged')
+    assert.ok(acknowledged.elapsedMs >= 0)
+    assert.deepEqual(sent, { event: 'realtime.delegation.update_sent', provider: 'dashscope-live',
+      connectionId: frontend.connectionId, providerSessionId: 'mock_session', taskId: 'local-task-1',
+      delegationId: 'native_task_1', updateKind: ['progress', 'input', 'result'][index],
+      taskRequestId: index === 1 ? 'permission-1' : null, requestKind: index === 1 ? 'permission' : null,
+      requestId: message.event_id, eventType: message.type })
+    assert.equal(message.taskId, undefined, 'local diagnostic metadata must not enter the provider protocol')
+    assert.equal(message.providerSessionId, undefined)
+  }
+  assert.doesNotMatch(JSON.stringify(deliveryLogs), /读取|内存|test-key|Bearer/)
+  assert.deepEqual(updates.map(message => message.type), [
+    'session.thinking.append', 'session.commentary.append', 'session.commentary.append',
+  ])
+  assert.match(updates[1].content, /等待权限确认/)
+  assert.match(updates[1].content, /客户端的明确授权/)
+  assert.equal(received.some(message => message.type === 'session.instruction.append'), false)
   for (let attempt = 0; attempt < 200 && !observed.some(event => event.type === 'response.output_audio.delta'); attempt++) await sleep(5)
   assert.ok(observed.some(event => event.type === 'response.output_audio.delta'))
   assert.ok(received.every(message => !['response.create', 'response.cancel', 'input_audio_buffer.clear'].includes(message.type)))
@@ -185,3 +214,89 @@ test('Qwen Live mock service receives text once, delegates work and acknowledges
   assert.equal(received.some(message => Object.hasOwn(message, 'delegation_id') && !message.delegation_id), false)
   assert.equal(observed.some(event => event.__voiceOrigin === 'announcement'), false)
 })
+
+test('Qwen commentary propagates cloud CONFLICT without retrying or treating the update as accepted', { timeout: 10_000 }, async t => {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
+  await once(server, 'listening')
+  withConfig(t, { realtimeEndpoint: `ws://127.0.0.1:${server.address().port}/api-ws/v1/live` })
+  const received = []
+  const observed = []
+  const diagnostics = []
+  server.on('connection', socket => {
+    socket.send(JSON.stringify({ type: 'session.created', session: { id: 'conflict_session' } }))
+    socket.on('message', bytes => {
+      const message = JSON.parse(bytes.toString())
+      received.push(message)
+      const reply = event => socket.send(JSON.stringify(event))
+      if (message.type === 'session.update') {
+        reply({ type: 'session.updated', session: { id: 'conflict_session' } })
+        reply({ type: 'session.delegation.created', event_id: 'created_conflict', delegation_id: 'native_task_1',
+          summary: '查询内存容量', context: { messages: [] } })
+      }
+      if (message.type === 'session.commentary.append') reply({ type: 'error', error: {
+        code: 'CONFLICT', type: 'invalid_request_error', event_id: message.event_id,
+        message: 'Unknown Client call or stale Agent connection',
+      } })
+    })
+  })
+  const frontend = new RealtimeFrontend({ provider: dashscopeLiveProvider, agentContext: {},
+    onEvent: event => observed.push(event), onDiagnostic: event => diagnostics.push(event), delegationUpdateTimeoutMs: 1000 })
+  t.after(async () => {
+    frontend.close()
+    for (const socket of server.clients) socket.terminate()
+    await new Promise(resolve => server.close(resolve))
+  })
+  await frontend.connect()
+  for (let attempt = 0; attempt < 200 && !observed.some(event => event.type === 'delegation.created'); attempt++) await sleep(5)
+  assert.ok(observed.some(event => event.type === 'delegation.created'))
+  for (const update of [
+    { kind: 'input', request: { kind: 'permission', prompt: '允许读取系统信息？' } },
+    { kind: 'result', content: '内存为 32 GB。' },
+  ]) await assert.rejects(frontend.sendDelegationUpdate({ delegationId: 'native_task_1', ...update }), error => {
+    assert.equal(error.realtimeEvent, true)
+    assert.equal(error.code, 'CONFLICT')
+    assert.match(error.message, /CONFLICT: invalid_request_error: Unknown Client call or stale Agent connection/)
+    assert.equal(error.requestId, received.at(-1).event_id)
+    assert.equal(error.eventType, 'session.commentary.append')
+    assert.ok(error.elapsedMs >= 0)
+    return true
+  })
+  assert.equal(diagnostics.filter(event => event.event === 'realtime.delegation.update_sent').length, 2)
+  assert.equal(diagnostics.some(event => event.event === 'realtime.delegation.update_acknowledged'), false)
+  assert.equal(received.filter(message => message.type === 'session.commentary.append').length, 2)
+  assert.equal(received.some(message => message.type === 'session.instruction.append'), false)
+  assert.equal(frontend.delegationUpdateWaiters.size, 0)
+  assert.equal(frontend.ready, true, 'a rejected task update does not close the voice session')
+  assert.equal(observed.some(event => event.type === 'response.done' || event.type === 'response.output_audio.delta'), false)
+})
+
+for (const failure of ['timeout', 'reset', 'send']) {
+  test(`native update ${failure} failures keep receipt correlation without changing acceptance semantics`, async t => {
+    withConfig(t)
+    const diagnostics = [], sent = []
+    const frontend = new RealtimeFrontend({ provider: dashscopeLiveProvider,
+      onDiagnostic: event => diagnostics.push(event), delegationUpdateTimeoutMs: 10 })
+    frontend.ready = true
+    frontend.ws = { readyState: 1, close() {} }
+    frontend.send = payload => { sent.push(payload); return failure !== 'send' }
+    frontend.protocol.normalizeIncoming({ type: 'session.delegation.created', event_id: 'd-event',
+      delegation_id: 'd-1', summary: 'Private task content' })
+    t.after(() => frontend.close())
+    const pending = frontend.sendDelegationUpdate({ delegationId: 'd-1', kind: 'result', content: 'Private result' })
+    const requestId = sent[0].event_id
+    if (failure === 'reset') frontend.resetResponses()
+    await assert.rejects(pending, error => {
+      assert.equal(error.requestId, requestId)
+      assert.equal(error.eventType, 'session.commentary.append')
+      assert.ok(error.elapsedMs >= 0)
+      assert.match(error.message, failure === 'timeout' ? /确认超时/ : failure === 'reset' ? /会话已重置/ : /发送失败/)
+      return true
+    })
+    assert.equal(frontend.delegationUpdateWaiters.size, 0)
+    const count = diagnostics.length
+    frontend.handleDelegationUpdateEvent({ type: 'delegation.update.acknowledged', requestId })
+    assert.equal(diagnostics.length, count, 'a late receipt must not turn a failed update into success')
+    assert.equal(diagnostics.some(event => event.event === 'realtime.delegation.update_acknowledged'), false)
+    assert.doesNotMatch(JSON.stringify(diagnostics), /Private/)
+  })
+}

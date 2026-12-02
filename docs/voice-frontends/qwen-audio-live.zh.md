@@ -78,10 +78,14 @@ Live 必须使用业务空间专属地址，不能沿用 DashScope 公共 `/real
 - **图片与文件**保留在 Gateway 输入注册表中，Live 仅接收附件文字元数据，不接收原始内容。
   委派必须保留明确的附件引用，Gateway 才能向后台提供原始输入；不会根据文件名猜测附件，
   也不会自动附带全部历史文件。
-- **进度、追问与结果**分别通过 `session.thinking.append`、`session.instruction.append`、
-  `session.commentary.append` 回传，每次任务更新都关联当前连接实际收到的委派 ID。
+- **进度**通过 `session.thinking.append` 回传；权限通知、结构化提问与最终结果使用
+  `session.commentary.append`。权限和提问仍是非终态的待处理请求，只有客户端的明确操作
+  才会处理请求；发送通知不代表授权或任务完成。每次任务更新都关联当前连接实际收到的委派 ID。
   上游回执只代表接收成功，不代表用户已经听到。委派及回执格式见官方
   [服务端事件说明](https://help.aliyun.com/zh/model-studio/qwen-audio-live-server-events)。
+- **已知限制：**当前服务实测中，中间通知被接收后，同一委派的后续更新仍可能返回
+  `CONFLICT: Unknown Client call or stale Agent connection`。改用 `commentary` 并未解决该问题；
+  已接收的结果也不保证立即、准确播报，请以客户端任务状态和实际结果为准。
 - **重新连接**时，近期对话作为只读提示词上下文恢复。Gateway 任务记录独立保留，
   但不会向新 Live 连接回放旧委派 ID 和旧结果；也不会发送 GPT Live 式的空 ID 任务快照，
   或无关联的主动播报。

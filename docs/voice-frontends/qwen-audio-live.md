@@ -97,12 +97,19 @@ for the existing authorization policies.
   textual attachment metadata, not image or file bytes. A delegation must retain
   those explicit references for the Gateway to resolve the original inputs for
   the backend. It does not infer attachments from filenames or attach all history.
-- **Progress, questions, and results** use `session.thinking.append`,
-  `session.instruction.append`, and `session.commentary.append`, respectively.
-  Each task update uses a delegation ID issued on the current connection. An
+- **Progress** uses `session.thinking.append`; permission notices, structured
+  questions, and final results use `session.commentary.append`. Permission and
+  question notices remain non-terminal requests requiring explicit client action;
+  sending a notice does not authorize work or complete a task. Each task update
+  uses a delegation ID issued on the current connection. An
   upstream receipt means accepted, not played to the user. The official
   [server-event reference](https://help.aliyun.com/zh/model-studio/qwen-audio-live-server-events)
   describes delegation and receipt events.
+- **Known limitation:** live service tests have rejected subsequent updates for
+  the same delegation with `CONFLICT: Unknown Client call or stale Agent connection`
+  after accepting an intermediate notice. Using `commentary` does not resolve
+  this issue. Accepted results are also not guaranteed to be narrated promptly or
+  accurately; use the client's task state and actual result as the source of truth.
 - **Reconnects** restore recent conversation as read-only prompt context.
   Gateway task records survive independently, but old delegation IDs and results
   are not replayed into the replacement Live connection. This adapter does not

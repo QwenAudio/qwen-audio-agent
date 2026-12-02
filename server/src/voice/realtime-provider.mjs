@@ -531,20 +531,37 @@ export class RealtimeFrontend {
     const payload = this.protocol.delegationUpdate(update)
     if (!payload) throw new Error('Provider 未生成原生任务更新')
     const requestId = `${DELEGATION_UPDATE_REQUEST_PREFIX}${randomUUID()}`
+    const startedAt = Date.now()
+    const fields = { provider: this.provider.key, connectionId: this.connectionId,
+      providerSessionId: update.providerSessionId ?? null, taskId: update.taskId ?? null,
+      delegationId: update.delegationId ?? null, updateKind: update.kind,
+      taskRequestId: update.request?.id ?? null, requestKind: update.request?.kind ?? null,
+      requestId, eventType: payload.type }
     return new Promise((resolve, reject) => {
       const settle = error => {
         const waiter = this.delegationUpdateWaiters.get(requestId)
         if (!waiter) return
         clearTimeout(waiter.timer)
         this.delegationUpdateWaiters.delete(requestId)
-        if (error) reject(error)
-        else resolve({ accepted: true })
+        const elapsedMs = Math.max(0, Date.now() - startedAt)
+        if (error) {
+          // Preserve only locally generated receipt correlation on the error.
+          error.requestId = requestId
+          error.eventType = payload.type
+          error.elapsedMs = elapsedMs
+          reject(error)
+        } else {
+          this.diagnose({ event: 'realtime.delegation.update_acknowledged', ...fields, elapsedMs })
+          resolve({ accepted: true })
+        }
       }
       const timer = setTimeout(() => settle(new Error('原生任务更新确认超时')), this.delegationUpdateTimeoutMs)
       this.delegationUpdateWaiters.set(requestId, { timer, settle })
       try {
         if (!this.send({ ...payload, event_id: requestId }, { correlate: false })) {
           settle(new Error('原生任务更新发送失败'))
+        } else {
+          this.diagnose({ event: 'realtime.delegation.update_sent', ...fields })
         }
       } catch (error) {
         settle(error)
@@ -561,6 +578,7 @@ export class RealtimeFrontend {
     const requestId = event.type === 'error' ? event.requestId : null
     if (typeof requestId !== 'string' || !requestId.startsWith(DELEGATION_UPDATE_REQUEST_PREFIX)) return false
     const error = new Error(realtimeEventErrorMessage(event, '原生任务更新被拒绝'))
+    if (typeof event.error?.code === 'string') error.code = event.error.code
     error.realtimeEvent = true
     this.delegationUpdateWaiters.get(requestId)?.settle(error)
     // Late errors for expired updates must not fail an unrelated voice turn.

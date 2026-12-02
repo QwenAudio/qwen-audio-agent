@@ -82,13 +82,13 @@ test('delegations deduplicate event IDs while additions to an existing delegatio
   assert.equal(addition.additions[0].objective, '包括交换内存')
 })
 
-test('Qwen updates require a delegation from this connection and use documented singular instruction requests', t => {
+test('Qwen updates require a current delegation and keep progress separate from question and result commentary', t => {
   const { protocol, feed } = harness(t)
   for (const delegationId of [null, undefined, 'foreign']) {
     assert.throws(() => protocol.delegationUpdate({ delegationId, kind: 'result', content: 'done' }), /not active/)
   }
   feed(delegation())
-  for (const [kind, type] of [['progress', 'session.thinking.append'], ['input', 'session.instruction.append'], ['result', 'session.commentary.append']]) {
+  for (const [kind, type] of [['progress', 'session.thinking.append'], ['input', 'session.commentary.append'], ['result', 'session.commentary.append']]) {
     const message = protocol.delegationUpdate({ delegationId: 'task_1', kind, content: '任务内容' })
     assert.deepEqual(message, { type, delegation_id: 'task_1', content: '任务内容' })
   }
@@ -100,7 +100,7 @@ test('Qwen updates require a delegation from this connection and use documented 
   assert.throws(() => protocol.delegationUpdate({ delegationId: 'task_1', kind: 'result', content: 'done' }), /not active/)
 })
 
-test('progress, input and result acknowledgements mean acceptance only and errors correlate the client event ID', t => {
+test('progress, commentary and legacy instruction receipts mean acceptance only and errors correlate the client event ID', t => {
   const { feed } = harness(t)
   for (const type of ['session.thinking.appended', 'session.instructions.appended', 'session.commentary.appended']) {
     assert.deepEqual(feed({ type, client_event_id: 'client_1' }), [{ type: 'delegation.update.acknowledged', requestId: 'client_1' }])
@@ -117,18 +117,24 @@ test('pending requests preserve actual form questions without tools, UI wording 
   feed(delegation())
   const send = request => protocol.delegationUpdate({ delegationId: 'task_1', kind: 'input', request })
   const permission = send({ kind: 'permission', prompt: '是否允许读取项目目录？' })
+  assert.equal(permission.type, 'session.commentary.append')
+  assert.equal(permission.delegation_id, 'task_1')
   assert.match(permission.content, /等待权限确认/)
   assert.match(permission.content, /客户端的明确授权/)
   const question = send({ kind: 'input', prompt: 'Answer Questions', schema: { properties: {
     q0: { description: '要查看哪个目录？', oneOf: [{ const: 'downloads', title: '下载目录' }, { const: 'desktop', title: '桌面' }] },
     format: { title: '输出格式', enum: ['Markdown', 'PDF'] },
   } } })
+  assert.equal(question.type, 'session.commentary.append')
+  assert.equal(question.delegation_id, 'task_1')
+  assert.match(question.content, /等待用户补充信息.*尚未完成/)
   assert.match(question.content, /要查看哪个目录？\n选项：下载目录 \/ 桌面/)
   assert.match(question.content, /输出格式\n选项：Markdown \/ PDF/)
   assert.ok(question.content.indexOf('要查看') < question.content.indexOf('Answer Questions'))
   for (const content of [permission.content, question.content]) assert.doesNotMatch(content, /任务卡|respond_permission|update_agent_task|spawn_thinking|自动允许/)
   assert.throws(() => send({ kind: 'unknown', prompt: 'yes?' }), /valid task request/)
   assert.throws(() => protocol.delegationUpdate({ delegationId: 'task_1', kind: 'result', request: { kind: 'permission', prompt: 'yes?' } }), /require an input/)
+  assert.equal(protocol.encodeOutgoing({ type: 'session.instruction.append', delegation_id: 'task_1', content: 'question' }), null)
 })
 
 test('native tool or Responses events cannot execute frontend tools or forge Gateway lifecycle state', t => {

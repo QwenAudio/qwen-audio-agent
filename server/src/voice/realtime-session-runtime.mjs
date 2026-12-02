@@ -246,7 +246,13 @@ export function createRealtimeSessionRuntime({
     onEvent: event => handleEvent(event),
     onDiagnostic: diagnostic => {
       const { event, ...fields } = diagnostic
+      const delegationUpdate = ['realtime.delegation.update_sent', 'realtime.delegation.update_acknowledged'].includes(event)
+      if (delegationUpdate && fields.updateKind === 'progress') {
+        connectionLogger.debug(event, fields)
+        return
+      }
       const informational = ['realtime.response_requested', 'realtime.response_started'].includes(event)
+        || delegationUpdate
         || (event === 'realtime.transport_closed' && fields.code === 1000)
       if (informational) connectionLogger.info(event, fields)
       else connectionLogger.warn(event, fields)
@@ -330,8 +336,13 @@ export function createRealtimeSessionRuntime({
     getInputContext: itemId => turns.resolveInput(itemId, { fallbackToCurrent: false }),
     onResult: task => recordTaskResult({ conversationSync, ownerId, sessionId, task }),
     onPresentRequest: requestId => turns.noteRequest(requestId),
-    onError: error => {
-      connectionLogger.warn('realtime.delegation.delivery_failed', { error: error.message })
+    onError: (error, fields = {}) => {
+      connectionLogger.warn('realtime.delegation.delivery_failed', { ...fields,
+        ...(typeof error.requestId === 'string' ? { requestId: error.requestId } : {}),
+        ...(typeof error.eventType === 'string' ? { eventType: error.eventType } : {}),
+        ...(typeof error.code === 'string' ? { errorCode: error.code } : {}),
+        ...(Number.isFinite(error.elapsedMs) ? { elapsedMs: error.elapsedMs } : {}),
+        error: error.message })
       emit({ type: GatewayServerEvent.ERROR, message: `Live 任务消息未确认送达：${error.message}` })
     },
   })

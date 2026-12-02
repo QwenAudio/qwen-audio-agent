@@ -371,7 +371,7 @@ for (const { key, model, provider } of cases) {
           request: { kind: 'permission', id: permission.id, prompt: permission.summary } })
         await flush()
         assert.deepEqual(receipt, { accepted: true })
-        const request = peer.messages.find(message => message.type === (key === 'dashscope-live' ? 'session.instruction.append' : 'session.commentary.append'))
+        const request = peer.messages.find(message => message.type === 'session.commentary.append')
         assert.equal(request.delegation_id, delegationId)
         assert.match(request.content, /read system information/u)
         assert.match(request.content, key === 'dashscope-live'

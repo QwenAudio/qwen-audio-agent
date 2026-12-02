@@ -172,6 +172,55 @@ test('native delegation uses shared Tasks and manual permission commands without
   assert.equal(f.deliveries.length, 0)
 })
 
+test('native delivery failures log safe task and wire correlation without exposing request bodies or Error extras', async t => {
+  const approvals = []
+  const h = harness(t, { respondAuthorization: async (...args) => { approvals.push(args); return { ok: true } } })
+  Object.assign(h.provider.capabilities, { nativeDelegation: true, nativeSessionContext: false, clientResponses: false })
+  const f = await h.connect()
+  f.connectionId = 'logging-connection'
+  const failures = () => h.logs.filter(log => log.event === 'realtime.delegation.delivery_failed')
+  f.sendDelegationUpdate = async update => {
+    f.nativeUpdates.push(update)
+    if (update.kind === 'progress') return { accepted: true }
+    throw Object.assign(new Error('Synthetic delegation delivery failure'), {
+      requestId: `wire-${update.kind}`, eventType: 'session.commentary.append', code: 'CONFLICT', elapsedMs: 37,
+      content: 'PRIVATE raw request body', headers: { Authorization: 'PRIVATE credential' },
+      request: { prompt: 'PRIVATE permission prompt' }, cause: { content: 'PRIVATE nested provider body' },
+      taskId: 'forged-task', delegationId: 'forged-delegation', stack: 'PRIVATE stack',
+    })
+  }
+  f.emit({ type: 'delegation.created', eventId: 'logging-event', delegationId: 'logging-delegation',
+    providerSessionId: 'logging-session', input: { objective: 'PRIVATE objective', instruction: 'PRIVATE instruction' } })
+  await until(() => h.runs.size === 1)
+  const [taskId, run] = [...h.runs][0]
+  run.onEvent({ type: 'backend.permission.requested', permission: {
+    id: 'logging-permission', status: 'pending', summary: 'PRIVATE backend permission summary',
+  } })
+  await until(() => failures().length === 1)
+  const expected = updateKind => ({ level: 'warn', event: 'realtime.delegation.delivery_failed', fields: {
+    provider: 'test', connectionId: 'logging-connection', providerSessionId: 'logging-session',
+    taskId, delegationId: 'logging-delegation', updateKind,
+    taskRequestId: updateKind === 'input' ? 'logging-permission' : null,
+    requestKind: updateKind === 'input' ? 'permission' : null,
+    requestId: `wire-${updateKind}`, eventType: 'session.commentary.append', errorCode: 'CONFLICT', elapsedMs: 37,
+    error: 'Synthetic delegation delivery failure',
+  } })
+  assert.deepEqual(failures()[0], expected('input'))
+  assert.equal(h.manager.get(taskId).authorization.status, 'pending')
+  const client = new GatewayClientCommandRuntime({ taskManager: h.manager, taskOperations: h.operations, conversationHistory: {} })
+  await client.respondPermission({ permission_id: 'logging-permission', decision: 'task' }, { ownerId: h.ownerId })
+  assert.equal(approvals.length, 1, 'a failed voice notice does not disable the explicit client permission control')
+  run.onEvent({ type: 'backend.permission.resolved', permission: { id: 'logging-permission', status: 'approved' } })
+  run.resolve({ content: 'PRIVATE completed result' })
+  await until(() => failures().length === 2)
+  assert.deepEqual(failures()[1], expected('result'))
+  assert.doesNotMatch(JSON.stringify(failures()), /PRIVATE|forged-task|forged-delegation/u)
+  assert.equal(h.manager.get(taskId).status, 'completed')
+  assert.equal(h.manager.get(taskId).notificationStatus, 'none', 'a failed notification is not playback confirmation')
+  assert.equal(h.events.filter(event => event.type === 'error').length, 2)
+  assert.equal(h.runtime.status().state, 'connected')
+})
+
 test('delayed native delegation keeps its original input turn after the next user input', async t => {
   const h = harness(t)
   Object.assign(h.provider.capabilities, { nativeDelegation: true, clientResponses: false })
@@ -1410,6 +1459,29 @@ test('normal transport closure is informational while abnormal closure keeps war
   f.diagnose({ event: 'realtime.response_timeout', provider: 'test', phase: 'inactivity' })
   assert.equal(h.logs.at(-1).level, 'warn', 'other diagnostic warnings must not be downgraded')
   assert.equal(h.events.some(event => event.type === 'error'), false, 'logging alone must not change client state')
+  assert.equal(h.runtime.status().state, 'connected')
+})
+
+test('native progress diagnostics stay debug while request and result receipts are informational', async t => {
+  const h = harness(t)
+  const f = await h.connect()
+  for (const event of ['realtime.delegation.update_sent', 'realtime.delegation.update_acknowledged']) {
+    for (const updateKind of ['progress', 'input', 'result']) {
+      const fields = { provider: 'test', connectionId: 'diagnostic-connection', providerSessionId: 'diagnostic-session',
+        taskId: 'diagnostic-task', delegationId: 'diagnostic-delegation', updateKind,
+        taskRequestId: updateKind === 'input' ? 'diagnostic-permission' : null,
+        requestKind: updateKind === 'input' ? 'permission' : null,
+        requestId: `wire-${event}-${updateKind}`, eventType: updateKind === 'progress' ? 'session.thinking.append' : 'session.commentary.append',
+        ...(event.endsWith('acknowledged') ? { elapsedMs: 9 } : {}),
+      }
+      f.diagnose({ event, ...fields })
+      assert.deepEqual(h.logs.at(-1), { level: updateKind === 'progress' ? 'debug' : 'info', event, fields })
+    }
+  }
+  f.diagnose({ event: 'realtime.response_timeout', provider: 'test', phase: 'inactivity' })
+  assert.equal(h.logs.at(-1).level, 'warn', 'new success events must not downgrade unrelated warnings')
+  assert.equal(h.events.some(event => event.type === 'error'), false)
+  assert.equal(h.manager.list().length, 0, 'diagnostics alone do not create tasks or mark results as delivered')
   assert.equal(h.runtime.status().state, 'connected')
 })
 

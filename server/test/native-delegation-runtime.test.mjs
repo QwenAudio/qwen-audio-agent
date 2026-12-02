@@ -23,6 +23,7 @@ async function until(predicate) {
 
 function frontend(connectionId = 'connection-1') {
   return {
+    provider: { key: 'test-live' },
     connectionId, ready: true, capabilities: { nativeDelegation: true, nativeSessionContext: true }, autoAck: true, sends: [],
     sendDelegationUpdate(update) {
       const receipt = Promise.withResolvers()
@@ -57,10 +58,10 @@ function harness(t, { availability = { configured: true, known: true, ok: true }
   })
   const assets = new InputAssetRegistry()
   const conversation = new ConversationSync()
-  const recorded = [], presented = [], errors = []
+  const recorded = [], presented = [], errors = [], errorReports = []
   const first = frontend()
   const h = { manager, operations, backend, runs, updates, cancellations, permissions, inputs,
-    assets, conversation, recorded, presented, errors, frontend: first,
+    assets, conversation, recorded, presented, errors, errorReports, frontend: first,
     turn: { turnId: 'turn-1', turnGeneration: 1 }, frontends: [first] }
   const runtime = new NativeDelegationRuntime({
     taskManager: manager, taskOperations: operations, ...identity,
@@ -73,7 +74,7 @@ function harness(t, { availability = { configured: true, known: true, ok: true }
       recordTaskResult({ conversationSync: conversation, ...identity, task })
     },
     onPresentRequest: requestId => presented.push(requestId),
-    onError: error => errors.push(error),
+    onError: (error, fields) => { errors.push(error); errorReports.push({ error, fields }) },
   })
   h.runtime = runtime
   h.replaceFrontend = () => {
@@ -509,9 +510,25 @@ for (const permission of [true, false]) {
     await until(() => h.presented.length === 1)
     assert.deepEqual(h.presented, ['request-1'])
     const rejection = h.frontend.sends.at(-1)
-    assert.equal(rejection.kind, 'result')
+    assert.equal(rejection.kind, 'progress', 'rejecting a supplement must not finish the pending task')
+    assert.equal(rejection.error, undefined)
     assert.match(rejection.content, /任务正在等待用户回答/u)
     assert.equal(h.operations.list(identity).length, 1)
+    assert.equal(h.frontend.sends.some(update => update.kind === 'result'), false)
+    assert.deepEqual(h.recorded, [])
+    rejection.resolve({ accepted: true })
+    h.frontend.autoAck = true
+    h.runs.get(task.id).onEvent(permission
+      ? { type: 'backend.permission.resolved', permission: { id: 'request-1', status: 'approved' } }
+      : { type: 'backend.input.resolved', input: { id: 'request-1', status: 'accepted' } })
+    h.runs.get(task.id).resolve({ content: 'The actual task result', continuation })
+    await h.manager.wait(task.id)
+    await until(() => h.frontend.sends.some(update => update.kind === 'result'))
+    const results = h.frontend.sends.filter(update => update.kind === 'result')
+    assert.equal(results.length, 1)
+    assert.match(results[0].content, /The actual task result/u)
+    assert.equal(results[0].delegationId, question.delegationId)
+    assert.equal(h.recorded.length, 1)
   })
 }
 
@@ -568,6 +585,71 @@ test('failed native request receipts are not retried implicitly or treated as us
   retried.resolve({ accepted: true })
   await until(() => h.presented.length === 1)
 })
+
+for (const permission of [true, false]) {
+  test(`failed ${permission ? 'permission' : 'input'} notices and final results keep each concurrent task correlation`, async t => {
+    const h = harness(t)
+    const cases = ['a', 'b'].map(suffix => ({
+      delegationId: `delegation-${suffix}`, eventId: `event-${suffix}`,
+      objective: `Private objective ${suffix}`, requestId: `request-${suffix}`,
+    }))
+    for (const item of cases) h.delegate({ ...item, input: taskText(item.objective) })
+    await until(() => h.runs.size === cases.length)
+    for (const item of cases) {
+      item.taskId = h.operations.list(identity).find(task => task.objective === item.objective).id
+      const accepted = h.frontend.sends.find(update => update.delegationId === item.delegationId)
+      assert.equal(accepted.taskId, item.taskId)
+      assert.equal(accepted.providerSessionId, 'cloud-session')
+    }
+    await tick()
+    h.frontend.autoAck = false
+    for (const item of cases) {
+      h.runs.get(item.taskId).onEvent(permission
+        ? { type: 'backend.permission.requested', permission: {
+          id: item.requestId, status: 'pending', summary: `Private permission ${item.delegationId}`,
+        } }
+        : { type: 'backend.input.requested', input: {
+          id: item.requestId, status: 'pending', prompt: `Private question ${item.delegationId}`, mode: 'form',
+          schema: { type: 'object', properties: { answer: { type: 'string' } } },
+        } })
+    }
+    await until(() => h.frontend.sends.filter(update => update.kind === 'input').length === cases.length)
+    const reject = async (item, kind) => {
+      const update = h.frontend.sends.find(update => update.kind === kind && update.delegationId === item.delegationId)
+      assert.equal(update.taskId, item.taskId)
+      assert.equal(update.providerSessionId, 'cloud-session')
+      const error = new Error(`Synthetic ${kind} delivery failure`)
+      const before = h.errorReports.length
+      update.reject(error)
+      await until(() => h.errorReports.length > before)
+      assert.deepEqual(h.errorReports.at(-1), { error, fields: {
+        provider: 'test-live', connectionId: 'connection-1', providerSessionId: 'cloud-session',
+        taskId: item.taskId, delegationId: item.delegationId, updateKind: kind,
+        taskRequestId: kind === 'input' ? item.requestId : null,
+        requestKind: kind === 'input' ? permission ? 'permission' : 'input' : null,
+      } })
+    }
+    // Resolve callbacks out of task creation order to catch shared/last-task state.
+    for (const item of [...cases].reverse()) await reject(item, 'input')
+    assert.deepEqual(h.presented, [])
+    for (const item of cases) {
+      assert.equal(h.operations.get(item.taskId, identity)[permission ? 'authorization' : 'inputRequest'].status, 'pending')
+    }
+    h.frontend.autoAck = true
+    for (const item of cases) h.runs.get(item.taskId).onEvent(permission
+      ? { type: 'backend.permission.resolved', permission: { id: item.requestId, status: 'approved' } }
+      : { type: 'backend.input.resolved', input: { id: item.requestId, status: 'accepted' } })
+    await tick()
+    h.frontend.autoAck = false
+    for (const item of cases) h.runs.get(item.taskId).resolve({ content: `Private final result ${item.delegationId}`, continuation })
+    await Promise.all(cases.map(item => h.manager.wait(item.taskId)))
+    await until(() => h.frontend.sends.filter(update => update.kind === 'result').length === cases.length)
+    for (const item of cases) await reject(item, 'result')
+    assert.equal(h.errorReports.length, 4)
+    assert.equal(h.recorded.length, 2, 'notification failures do not discard completed execution records')
+    for (const item of cases) assert.equal(h.operations.get(item.taskId, identity).status, 'completed')
+  })
+}
 
 test('disconnect preserves execution and terminal records without replaying an old delegation into a new connection', async t => {
   const h = harness(t)

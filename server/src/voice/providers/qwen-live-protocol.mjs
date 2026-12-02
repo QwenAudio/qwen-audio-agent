@@ -14,7 +14,9 @@ const MAX_DELEGATIONS = 1024
 const MAX_CONTROL_IDS = 4096
 const UPDATE_TYPES = Object.freeze({
   progress: 'session.thinking.append',
-  input: 'session.instruction.append',
+  // Questions are material to present, not session instructions. The task
+  // remains input-required until the client submits an explicit answer.
+  input: 'session.commentary.append',
   result: 'session.commentary.append',
 })
 const OUTGOING_TYPES = new Set([
@@ -250,6 +252,7 @@ export function createQwenLiveProtocol({
           })
           return events
         }
+        // Recognize legacy instruction receipts without generating new ones.
         case 'session.thinking.appended':
         case 'session.instructions.appended':
         case 'session.commentary.appended':

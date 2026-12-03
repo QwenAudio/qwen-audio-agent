@@ -6,11 +6,11 @@ Remote clients handle input and output; the Gateway and Backend Agent run on the
 
 | Scenario | Network setup | Gateway command |
 | --- | --- | --- |
-| Same trusted LAN | Allow devices to reach the computer's port; suitable for native clients | `qwenaudio gateway --lan` |
+| Same trusted LAN | Allow devices to reach the computer's port; the Gateway uses plain HTTP | `qwenaudio gateway --lan` |
 | Personal computer across networks | Install official Tailscale on both ends and join the same Tailnet | `qwenaudio gateway --tailnet` |
 | Your HTTPS server | Trusted certificate and a WebSocket-capable reverse proxy | Start a regular Gateway and proxy requests to it |
 
-Remote browsers require trusted HTTPS for microphone access. A plain LAN HTTP address does not guarantee WebUI microphone access; the native mobile client supports explicit LAN connections. Keep the Gateway host powered on and awake.
+Remote browsers require trusted HTTPS for microphone access. The mobile app also requires HTTPS because it authenticates its WebSocket with a device credential; it rejects direct LAN HTTP connection codes. Use Tailnet or a trusted HTTPS reverse proxy for mobile. Keep the Gateway host powered on and awake.
 
 ### LAN
 
@@ -25,6 +25,7 @@ QWEN_AUDIO_GATEWAY_LAN_HOST=192.168.1.20
 ```
 
 Use your actual local address. Do not forward this HTTP endpoint to the public internet.
+The mobile app cannot use this plain-HTTP endpoint with a device credential. For mobile access, use the Tailnet or HTTPS setup below.
 
 ### Tailnet
 

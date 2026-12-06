@@ -54,6 +54,7 @@ export const dashscopeLiveProvider = {
     concurrentVoicePlayback: true,
     interruptionPlaysOut: true,
     pacedOutputAudio: true,
+    inputMuteOnSleep: true,
   },
   model: () => connection.model,
   modelProfile,

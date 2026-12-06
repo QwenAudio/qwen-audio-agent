@@ -91,25 +91,42 @@ for the existing authorization policies.
   Live delegates it.
 - **Audio timeline:** text-only requests and returned results also need the
   service's audio clock to advance. When no real audio frames arrive, the
-  Provider sends 100 ms frames of zero-valued PCM. This synthetic silence does
+  unmuted Provider sends 100 ms frames of zero-valued PCM. This synthetic silence does
   not open or read the microphone.
+- **Microphone mute and sleep:** retain the Live connection and send
+  `session.input_audio.mute`. After the matching `session.input_audio.muted`
+  receipt, stop all audio uploads, including synthetic silence; the service
+  maintains silent input. Until confirmed, only synthetic silence continues,
+  never real microphone audio. Resume with `session.input_audio.unmute` when
+  the input gates allow it: waking does not override microphone mute or input
+  suspension. Reconnecting during sleep restores mute without replaying old
+  audio. Only Qwen Live opts into this sleep protocol; other Providers keep
+  their existing behavior. Mute does not guarantee immediate result narration.
 - **Images and files** remain in the Gateway's input registry. Live receives
   textual attachment metadata, not image or file bytes. A delegation must retain
   those explicit references for the Gateway to resolve the original inputs for
   the backend. It does not infer attachments from filenames or attach all history.
-- **Progress** uses `session.thinking.append`; permission notices, structured
-  questions, and final results use `session.commentary.append`. Permission and
-  question notices remain non-terminal requests requiring explicit client action;
-  sending a notice does not authorize work or complete a task. Each task update
+- **Progress and permission state** use `session.thinking.append`, including
+  pending permission requests and their approved, denied, or cancelled outcomes.
+  These are context updates, not guaranteed spoken announcements; use the client
+  permission controls to respond. **Final task results** still use
+  `session.commentary.append`. Structured questions temporarily retain their
+  existing commentary path. A permission notice does not authorize work or
+  complete a task; resolving it requires explicit client action. Each task update
   uses a delegation ID issued on the current connection. An
   upstream receipt means accepted, not played to the user. The official
   [server-event reference](https://help.aliyun.com/zh/model-studio/qwen-audio-live-server-events)
   describes delegation and receipt events.
 - **Known limitation:** live service tests have rejected subsequent updates for
   the same delegation with `CONFLICT: Unknown Client call or stale Agent connection`
-  after accepting an intermediate notice. Using `commentary` does not resolve
-  this issue. Accepted results are also not guaranteed to be narrated promptly or
+  after accepting an intermediate commentary notice. Permission notices no longer
+  use that path; continuation after structured questions still needs validation.
+  Accepted results are also not guaranteed to be narrated promptly or
   accurately; use the client's task state and actual result as the source of truth.
+  A separate test with no progress or result feedback ended the delegation with
+  `RequestTimeOut` after about 120 seconds, even with continuous audio uploads;
+  subsequent results were rejected. A live connection does not guarantee an
+  active delegation. This observation is not a fixed protocol timeout contract.
 - **Reconnects** restore recent conversation as read-only prompt context.
   Gateway task records survive independently, but old delegation IDs and results
   are not replayed into the replacement Live connection. This adapter does not

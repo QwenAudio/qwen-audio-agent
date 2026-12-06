@@ -31,6 +31,7 @@ createGatewayApplication({
 - `concurrentVoicePlayback` 声明全双工服务：语音输出与后端工作并行，是否回复某一轮由模型决定，没有得到回复的轮次会被释放，不报错。只代表播放的合成 response 标 `__voicePlayback: true`，模型自发的发言再标 `__voiceAutomatic: true`；它们不阻挡 Gateway 请求，要求说话的请求只由播放 response 回复。用户打断调用可选的 `interruptPlayback()`，用户是开口打断时带 `{ speech: true }`，其他取消以 `{ stop: true }` 调用它，它可以返回一帧由运行时发出。用户后续的轮次只对 `respond_permission` 与 `update_agent_task` 顶掉更早的工具调用，更早轮次的 `cancel_agent_task` 也取消不到后来轮次发起的工作；权限请求和后台追问只能由 Gateway 询问之后开始的轮次回答。播报在其 response 完成时确认送达。默认关闭。
 - `interruptionPlaysOut` 声明模型在用户打断时把已经生成的语音说完。插话、文字输入和 `interrupt` 都不清空播放；`voice.ready` 带上 `interruptionPlaysOut: true`，客户端在 `listening` 和自己发起打断时继续播放。默认关闭。
 - `pacedOutputAudio` 声明输出音频按播放速度到达、没有提前量。`voice.ready` 带上 `pacedOutputAudio: true`，客户端连本机 Gateway 时也先缓冲再播放，和连远程 Gateway 时一样。默认关闭。
+- `inputMuteOnSleep` 允许客户端休眠时使用协议静音并保留连接。运行时合并休眠、麦克风静音和输入占用状态，重连时在缓冲音频之前恢复静音；静音回执及合成音频时钟由 Provider 管理。默认关闭，目前仅 Qwen Live 启用。
 - `toolOutputsBeforeResponse` 声明服务在有调用未回传结果时拒绝 `response.create`，且发起调用的 response 只在之后的 `response.create` 上继续。函数结果不进响应队列，Gateway 请求等所有调用都有结果后才发出，运行时把这个 response 续上一次：由 Gateway 的后续请求，或由 `continueToolResults()`。当前连接并未在等的调用，其结果不发送。默认关闭。
 - 可选的同步 `validateSessionOptions({ sessionOptions })` 在上游连接前执行；拒绝已确认无效的服务参数，其他服务特有参数仍需上游验证。这不绕过受支持模型 ID 的目录检查。
 - `connectionMessages()` 在 WebSocket 打开后、`session.update` 之前发送原始握手帧。

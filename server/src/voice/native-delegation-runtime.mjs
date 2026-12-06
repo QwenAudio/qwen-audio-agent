@@ -262,7 +262,9 @@ export class NativeDelegationRuntime {
     } else if ([Event.PERMISSION_RESOLVED, Event.INPUT_RESOLVED].includes(event.type)) {
       const request = event.permission || event.input
       if (request) binding.requests.delete(request.id)
-      this.enqueue(binding, { kind: 'progress', content: `${taskStateText(task)}\n用户请求已处理。` })
+      const resolution = event.type === Event.PERMISSION_RESOLVED && request
+        ? `permission_status: ${request.status}` : '用户请求已处理。'
+      this.enqueue(binding, { kind: 'progress', content: `${taskStateText(task)}\n${resolution}` })
     }
   }
 

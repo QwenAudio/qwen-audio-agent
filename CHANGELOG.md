@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 新增功能
+
+- 手机与电脑连接同一 Wi-Fi 时，`qwenaudio gateway --lan` 支持扫码通过 HTTPS 配对并通过 WSS 重连。升级旧 HTTP 配置时，用新版 App 重新扫码一次。
+
 ## 2.2.0
 
 ### 新增功能

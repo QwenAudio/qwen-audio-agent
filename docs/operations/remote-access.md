@@ -10,7 +10,7 @@ Remote clients handle input and output; the Gateway and Backend Agent run on the
 | Personal computer across networks | Install official Tailscale on both ends and join the same Tailnet | `qwenaudio gateway --tailnet` |
 | Your HTTPS server | Trusted certificate and a WebSocket-capable reverse proxy | Start a regular Gateway and proxy requests to it |
 
-Remote browsers require trusted HTTPS for microphone access. A plain LAN HTTP address does not guarantee WebUI microphone access; the native mobile client supports explicit LAN connections. Keep the Gateway host powered on and awake.
+Remote browsers require trusted HTTPS for microphone access. The native mobile app can verify a LAN Gateway using the QR code shown on its computer. Keep the Gateway host powered on and awake.
 
 ### LAN
 
@@ -18,13 +18,13 @@ Remote browsers require trusted HTTPS for microphone access. A plain LAN HTTP ad
 qwenaudio gateway --lan
 ```
 
-The Gateway listens on `0.0.0.0`; the connection code uses an automatically selected physical IPv4 address. If the wrong interface is selected, set this in `config.env`:
+The Gateway serves HTTPS/WSS on the selected LAN IPv4 address and keeps local HTTP on loopback. If the wrong interface is selected, set this in `config.env`:
 
 ```dotenv
 QWEN_AUDIO_GATEWAY_LAN_HOST=192.168.1.20
 ```
 
-Use your actual local address. Do not forward this HTTP endpoint to the public internet.
+Run `qwenaudio gateway pair` in a second terminal and scan the code in the updated mobile app. The app checks the Gateway certificate against the SHA-256 fingerprint in the QR before exchanging its single-use pairing code over HTTPS. It checks the certificate again for HTTP requests and realtime WSS connections. The Gateway keeps its certificate in its state directory across restarts. Scan a fresh code after an address or certificate change, or when upgrading an old HTTP profile.
 
 ### Tailnet
 
@@ -40,7 +40,7 @@ For a background service, use `qwenaudio gateway install --tailnet` or `qwenaudi
 
 ### Your Own HTTPS Endpoint
 
-With the proxy on the Gateway host, run `qwenaudio gateway` and forward to `127.0.0.1:3101`. For a proxy on another machine, use `--lan` and restrict access with a firewall.
+With the proxy on the Gateway host, run `qwenaudio gateway` and forward to `127.0.0.1:3101`. A proxy on another machine needs an HTTPS upstream in LAN mode and must trust the Gateway certificate.
 
 - The proxy must support WebSocket and preserve the public `Host`.
 - Preserve `Forwarded` or `X-Forwarded-For` as well. Removing both the public `Host` and all forwarding headers prevents the Gateway from distinguishing proxy requests from local requests.
@@ -63,7 +63,7 @@ qwenaudio gateway pair --endpoint https://voice.example.com --name "My phone"
 
 The endpoint contains only a scheme, host, and optional port—no path or query.
 
-The command prints a QR code and the same connection link, shaped like `https://host/c#credential` (LAN: `http://IP:port/c#credential`). It contains a device credential shown only once. **Generate one per device; do not share it publicly or include it in logs.**
+For mobile LAN access, the QR contains an expiring `qwaudio://connect` pairing link. Tailnet and custom HTTPS endpoints use a direct `https://host/c#credential` link. Generate one code per device and keep it private. Browsers and clients that use the system trust store need a trusted HTTPS endpoint.
 
 ## 3. Connect a Client
 

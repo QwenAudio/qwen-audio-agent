@@ -138,14 +138,17 @@ test('requires a secure hostname endpoint and complete stored credentials', asyn
   assert.equal(parseMobileGatewayProfile({ gatewayUrl: 'https://machine.test' }), null)
 })
 
-test('imports a tokenized direct LAN IPv4 connection', async () => {
+test('requires a fresh scan for a plaintext LAN code or stored profile', async () => {
   const direct = createGatewayDirectConnection({
     websocketUrl: 'ws://192.168.10.22:3101/api/realtime',
     deviceId: 'lan-device',
     credentialId: 'device_key_lan',
     accessToken: 'qwa_direct-lan-device-secret',
   })
-  const profile = await pairMobileGateway(encodeGatewayBrowserDirectConnection(direct))
-  assert.equal(profile.gatewayUrl, 'http://192.168.10.22:3101')
-  assert.equal(profile.accessToken, direct.access_token)
+  await assert.rejects(pairMobileGateway(encodeGatewayBrowserDirectConnection(direct)),
+    { code: 'mobile_gateway_endpoint_unsafe' })
+  assert.equal(parseMobileGatewayProfile({
+    gatewayUrl: 'http://192.168.10.22:3101', accessToken: direct.access_token,
+    deviceId: direct.device_id, clientInstanceId: 'mobile-test',
+  }), null)
 })

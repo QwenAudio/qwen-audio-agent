@@ -352,6 +352,7 @@
     "electron-updater": "6.8.9",
     "express": "^4.22.2",
     "qrcode": "1.5.4",
+    "selfsigned": "5.5.0",
     "sherpa-onnx": "1.13.8",
     "tar-stream": "3.2.2",
     "unbzip2-stream": "1.4.3",

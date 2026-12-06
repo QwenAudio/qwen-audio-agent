@@ -63,6 +63,7 @@ export const GatewayPairingCodeSchema = z.object({
   gateway_url: GatewayUrlSchema,
   pairing_code: z.string().trim().min(1).max(256),
   expires_at: z.number().int().positive(),
+  fingerprint: z.string().regex(/^[0-9a-f]{64}$/u).optional(),
 }).strict()
 
 function normalizeGatewayWebSocketUrl(value, context) {
@@ -220,12 +221,13 @@ export function decodeGatewayConnectionCode(value) {
   }
 }
 
-export function createGatewayPairingCode({ gatewayUrl, pairingCode, expiresAt }) {
+export function createGatewayPairingCode({ gatewayUrl, pairingCode, expiresAt, fingerprint }) {
   return parseGatewayPairingCode({
     version: GATEWAY_CONNECTION_MODEL_VERSION,
     gateway_url: gatewayUrl,
     pairing_code: pairingCode,
     expires_at: expiresAt,
+    ...(fingerprint ? { fingerprint } : {}),
   })
 }
 
@@ -246,6 +248,7 @@ export function encodeGatewayPairingCode(pairingCode) {
   url.searchParams.set('gateway', parsed.gateway_url)
   url.searchParams.set('code', parsed.pairing_code)
   url.searchParams.set('expires', String(parsed.expires_at))
+  if (parsed.fingerprint) url.searchParams.set('fp', parsed.fingerprint)
   return url.toString()
 }
 
@@ -253,6 +256,7 @@ export function encodeGatewayBrowserPairingCode(pairingCode) {
   const parsed = parseGatewayPairingCode(pairingCode)
   const url = new URL('/c', parsed.gateway_url)
   url.searchParams.set('e', parsed.expires_at.toString(36))
+  if (parsed.fingerprint) url.searchParams.set('fp', parsed.fingerprint)
   url.hash = parsed.pairing_code
   return url.toString()
 }
@@ -275,6 +279,7 @@ export function decodeGatewayPairingCode(value) {
   }
   try {
     return parseGatewayPairingCode({
+      ...(url.searchParams.has('fp') ? { fingerprint: url.searchParams.get('fp') } : {}),
       version: isAppPairingCode
         ? Number(url.searchParams.get('v'))
         : GATEWAY_CONNECTION_MODEL_VERSION,

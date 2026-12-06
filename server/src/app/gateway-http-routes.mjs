@@ -163,7 +163,7 @@ export function registerGatewayHttpRoutes(app, {
     if (req.identity.access !== 'local') {
       return res.status(403).json({ error: 'pairing tickets can only be created locally' })
     }
-    const endpoint = publicEndpointRuntime?.status?.().endpoint?.url
+    const endpoint = publicEndpointRuntime?.status?.().endpoint
     if (!endpoint) {
       return res.status(409).json({
         error: '旧版配对需要使用 --lan 或 --tailnet 启动 Gateway',
@@ -173,8 +173,10 @@ export function registerGatewayHttpRoutes(app, {
     return res.status(201).json({
       ...gatewayAccessRuntime.createPairingTicket({
         ownerId: req.identity.ownerId,
+        label: req.body?.label,
       }),
-      gatewayUrl: endpoint,
+      gatewayUrl: endpoint.url,
+      fingerprint: endpoint.fingerprint,
     })
   })
 

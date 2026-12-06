@@ -15,6 +15,7 @@ import { frontendInputProjection } from '../../../shared/input-parts.mjs'
 import { RealtimeConfigurationError } from './realtime-errors.mjs'
 import { RealtimeResponseSlot } from './realtime-response-slot.mjs'
 import { sendBoundedWebSocket } from '../core/websocket-send.mjs'
+import { createAudioStreamDiagnostics } from './audio-stream-diagnostics.mjs'
 
 // Re-export provider-agnostic tools and instructions so existing callers
 // (tests, tool-call-handler, bootstrap) continue to work without changes.
@@ -134,6 +135,8 @@ const DEFAULT_CAPABILITIES = Object.freeze({
   interruptionPlaysOut: false,
   // Output audio arrives at playback speed, with no lead: clients buffer it even from a local Gateway.
   pacedOutputAudio: false,
+  // Explicit input mute keeps the service running without client audio during sleep.
+  inputMuteOnSleep: false,
 })
 const DEFAULT_RESPONSE_CANCEL_GRACE_MS = 1_000
 const DEFAULT_DELEGATION_UPDATE_TIMEOUT_MS = 5_000
@@ -244,6 +247,15 @@ export class RealtimeFrontend {
         event: 'realtime.response_slot_recovery', provider: this.provider.key, phase,
       }),
     })
+    this.audioDiagnostics = this.capabilities.pacedOutputAudio && typeof onDiagnostic === 'function'
+      ? createAudioStreamDiagnostics({
+          inputSampleRate: this.provider.inputSampleRate,
+          outputSampleRate: this.provider.outputSampleRate,
+          getBufferedAmount: () => this.ws?.bufferedAmount || 0,
+          onReport: fields => this.diagnose({ event: 'realtime.audio.transport',
+            provider: this.provider.key, connectionId: this.connectionId, ...fields }),
+        })
+      : null
   }
 
   diagnose(event) {
@@ -284,6 +296,7 @@ export class RealtimeFrontend {
         else resolve()
       }
       ws.on('open', () => {
+        this.audioDiagnostics?.start()
         try {
           const messages = normalizedEvents(
             this.protocol.connectionMessages?.({
@@ -312,6 +325,7 @@ export class RealtimeFrontend {
         finish(error)
       })
       ws.on('close', (code, reason) => {
+        this.audioDiagnostics?.stop()
         this.diagnose({
           event: 'realtime.transport_closed',
           provider: this.provider.key,
@@ -363,6 +377,9 @@ export class RealtimeFrontend {
   handleProviderEvent(providerEvent, { onSessionReady, onSessionError } = {}) {
     const events = []
     for (const event of normalizedEvents(this.protocol.normalizeIncoming(providerEvent))) {
+      if (event.type === 'response.audio.delta' || event.type === 'response.output_audio.delta') {
+        this.audioDiagnostics?.output(event.delta)
+      }
       if (this.handleDelegationUpdateEvent(event)) continue
       // Some providers replay early output after their formal response start.
       // Late final text belongs to presentation, not to a new active response.
@@ -466,7 +483,8 @@ export class RealtimeFrontend {
   }
 
   appendAudio(audio) {
-    this.send(this.protocol.audioAppend(audio), { audio: true })
+    const sent = this.send(this.protocol.audioAppend(audio), { audio: true })
+    if (sent) this.audioDiagnostics?.clientInput(audio)
     this.audioInputStarted = true
   }
 
@@ -1495,6 +1513,7 @@ export class RealtimeFrontend {
   }
 
   close() {
+    this.audioDiagnostics?.stop()
     const closeEvent = this.protocol.sessionClose?.('client_closed')
     if (this.ws?.readyState === WebSocket.OPEN && closeEvent) this.send(closeEvent)
     this.ws?.close(1000)
@@ -1509,6 +1528,7 @@ export class RealtimeFrontend {
     return sendBoundedWebSocket(this.ws, JSON.stringify(body), {
       ...options,
       onFailure: ({ code, bufferedBytes, messageBytes, limit }) => {
+        this.audioDiagnostics?.sampleBuffer()
         this.ready = false
         this.resetResponses()
         this.diagnose({
@@ -1546,7 +1566,10 @@ export class RealtimeFrontend {
       }
       const body = this.protocol.encodeOutgoing(outgoing)
       if (body == null) return
-      if (this.sendWireMessage(body, options)) return body
+      if (this.sendWireMessage(body, options)) {
+        if (options.audio) this.audioDiagnostics?.input(outgoing.audio)
+        return body
+      }
     }
   }
 }

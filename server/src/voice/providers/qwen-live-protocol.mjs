@@ -90,6 +90,8 @@ export function createQwenLiveProtocol({
   let lastInputAt = -Infinity
   let lastInputDurationMs = 0
   let inputMuted = false
+  let pendingMuteId = ''
+  let muteAcknowledged = false
   let inputGeneration = 0
   let outputGeneration = 0
   let closed = false
@@ -155,6 +157,8 @@ export function createQwenLiveProtocol({
     clearTimeout(outputTimer)
     clearInterval(audioClock)
     audioClock = undefined
+    pendingMuteId = ''
+    muteAcknowledged = false
     inputGeneration++
     outputGeneration++
     input = output = null
@@ -183,9 +187,10 @@ export function createQwenLiveProtocol({
   const startAudioClock = () => {
     if (audioClock !== undefined || typeof send !== 'function') return
     // The verified duplex service advances even text/result inference on its
-    // media timeline. Keep it moving when no microphone supplies PCM; never
-    // synthesize a user utterance or duplicate an active microphone frame.
+    // media timeline. Fill gaps until the service confirms it owns the muted
+    // timeline; never synthesize a user utterance or duplicate microphone PCM.
     audioClock = setInterval(() => {
+      if (muteAcknowledged) return
       if (Date.now() - lastInputAt < Math.max(AUDIO_CLOCK_MS, lastInputDurationMs) + INPUT_CLOCK_JITTER_MS) return
       try {
         if (!send({ type: 'session.input_audio.append', audio: SILENT_AUDIO }, { audio: true, correlate: false })) cleanup()
@@ -210,7 +215,15 @@ export function createQwenLiveProtocol({
   }
 
   return Object.freeze({
-    encodeOutgoing: payload => payload && OUTGOING_TYPES.has(payload.type) ? { event_id: id('event'), ...payload } : null,
+    encodeOutgoing: payload => {
+      if (!payload || !OUTGOING_TYPES.has(payload.type)) return null
+      const message = { event_id: id('event'), ...payload }
+      if (message.type === 'session.input_audio.mute') {
+        pendingMuteId = identifier(message.event_id)
+        muteAcknowledged = false
+      }
+      return message
+    },
     normalizeIncoming: raw => {
       if (closed || !record(raw)) return []
       if (raw.type === INPUT_IDLE || raw.type === OUTPUT_IDLE) {
@@ -235,6 +248,12 @@ export function createQwenLiveProtocol({
           acceptSession(event.session?.id)
           startAudioClock()
           return event
+        case 'session.input_audio.muted':
+          if (inputMuted && pendingMuteId && event.client_event_id === pendingMuteId) {
+            pendingMuteId = ''
+            muteAcknowledged = true
+          }
+          return []
         case 'session.delegation.created': {
           const delegationId = identifier(event.delegation_id)
           const eventId = identifier(event.event_id)
@@ -309,6 +328,10 @@ export function createQwenLiveProtocol({
           events.push({ type: 'error', error: { code: 'session_closed', message: `Qwen Live 会话已关闭：${text(event.reason) || 'unknown'}` } })
           return events
         case 'error':
+          if (pendingMuteId && event.error?.event_id === pendingMuteId) {
+            pendingMuteId = ''
+            muteAcknowledged = false
+          }
           return { type: 'error', error: event.error || { message: 'Qwen Live error' },
             ...(identifier(event.error?.event_id) ? { requestId: event.error.event_id } : {}) }
         default:
@@ -327,20 +350,27 @@ export function createQwenLiveProtocol({
     },
     inputMute: () => {
       inputMuted = true
+      pendingMuteId = ''
+      muteAcknowledged = false
       lastInputAt = -Infinity
       return { type: 'session.input_audio.mute' }
     },
     inputUnmute: () => {
       inputMuted = false
+      pendingMuteId = ''
+      muteAcknowledged = false
       return { type: 'session.input_audio.unmute' }
     },
     delegationUpdate: ({ delegationId, kind, content, error, request } = {}) => {
       if (closed || !delegations.has(delegationId)) throw new Error('Qwen Live delegation is not active on this connection')
-      const type = Object.hasOwn(UPDATE_TYPES, kind) ? UPDATE_TYPES[kind] : null
+      let type = Object.hasOwn(UPDATE_TYPES, kind) ? UPDATE_TYPES[kind] : null
       if (!type) throw new TypeError('Unsupported Qwen Live delegation update kind')
       if (request !== undefined) {
         if (kind !== 'input') throw new TypeError('Qwen Live task requests require an input update')
         content = inputRequestText(request)
+        // Permission is pending task state, not a result. Keep it quiet until
+        // the client resolves it; commentary is left for the execution result.
+        if (request.kind === 'permission') type = UPDATE_TYPES.progress
       }
       if (!text(content)) throw new TypeError('Qwen Live delegation update requires nonempty content')
       return { type, delegation_id: delegationId, content, ...(kind === 'result' && record(error) ? { error } : {}) }

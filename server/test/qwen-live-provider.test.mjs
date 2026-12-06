@@ -41,7 +41,7 @@ test('Qwen Audio Live remains a DashScope model with its own Client transport ca
     nativeSessionContext: false, automaticUserResponses: true, contextOnlyItems: false,
     clientResponses: false, acknowledgesConversationItems: false,
     conversationItemIdEcho: false, restoreConversationContext: false,
-    interruptionPlaysOut: true, pacedOutputAudio: true,
+    interruptionPlaysOut: true, pacedOutputAudio: true, inputMuteOnSleep: true,
   }
   for (const [name, value] of Object.entries(expected)) assert.equal(dashscopeLiveProvider.capabilities[name], value, name)
   config.realtimeModel = 'qwen-audio-3.1-realtime-plus'
@@ -110,7 +110,7 @@ test('Live error classification distinguishes configuration failures, capacity a
   assert.equal(dashscopeLiveProvider.classifyError('socket disconnected'), 'other')
 })
 
-test('Qwen Live mock service receives text once, delegates work and acknowledges correlated task updates', { timeout: 10_000 }, async t => {
+test('Qwen Live permission state stays on thinking before the final commentary result', { timeout: 10_000 }, async t => {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
   await once(server, 'listening')
   withConfig(t, { realtimeEndpoint: `ws://127.0.0.1:${server.address().port}/api-ws/v1/live` })
@@ -119,6 +119,7 @@ test('Qwen Live mock service receives text once, delegates work and acknowledges
   const diagnostics = []
   let authorization = ''
   server.on('connection', (socket, request) => {
+    let commentaryReceived = false
     authorization = request.headers.authorization
     socket.send(JSON.stringify({ type: 'session.created', session: { id: 'mock_session' } }))
     socket.on('message', bytes => {
@@ -130,8 +131,16 @@ test('Qwen Live mock service receives text once, delegates work and acknowledges
         type: 'session.delegation.created', event_id: 'delegation_event_1', delegation_id: 'native_task_1',
         summary: '查询内存容量', context: { messages: [{ role: 'user', content: message.item.content[0].text }] },
       })
+      // Reproduce the observed service restriction without claiming it is a
+      // documented contract: commentary consumes this mock delegation.
+      if (message.delegation_id && commentaryReceived) {
+        reply({ type: 'error', error: { code: 'CONFLICT', event_id: message.event_id,
+          message: 'Unknown Client call or stale Agent connection' } })
+        return
+      }
       if (message.type === 'session.thinking.append') reply({ type: 'session.thinking.appended', client_event_id: message.event_id })
       if (message.type === 'session.commentary.append') {
+        commentaryReceived = true
         reply({ type: 'session.commentary.appended', client_event_id: message.event_id })
         // Deterministic mock output, not a claim about cloud call continuity
         // or automatic narration of accepted commentary.
@@ -173,6 +182,7 @@ test('Qwen Live mock service receives text once, delegates work and acknowledges
   for (const update of [
     { kind: 'progress', content: '正在读取系统配置' },
     { kind: 'input', request: { id: 'permission-1', kind: 'permission', prompt: '允许读取系统信息？' } },
+    { kind: 'progress', content: '权限请求已批准。' },
     { kind: 'result', content: 'status: completed\n内存为 32 GB。' },
   ]) {
     const receipt = await frontend.sendDelegationUpdate({ delegationId: request.delegationId,
@@ -181,7 +191,7 @@ test('Qwen Live mock service receives text once, delegates work and acknowledges
   }
   const updates = received.filter(message => message.delegation_id === request.delegationId)
   const deliveryLogs = diagnostics.filter(event => event.event.startsWith('realtime.delegation.'))
-  assert.equal(deliveryLogs.length, 6)
+  assert.equal(deliveryLogs.length, 8)
   for (const [index, message] of updates.entries()) {
     const [sent, acknowledged] = deliveryLogs.filter(event => event.requestId === message.event_id)
     assert.equal(sent.event, 'realtime.delegation.update_sent')
@@ -189,7 +199,7 @@ test('Qwen Live mock service receives text once, delegates work and acknowledges
     assert.ok(acknowledged.elapsedMs >= 0)
     assert.deepEqual(sent, { event: 'realtime.delegation.update_sent', provider: 'dashscope-live',
       connectionId: frontend.connectionId, providerSessionId: 'mock_session', taskId: 'local-task-1',
-      delegationId: 'native_task_1', updateKind: ['progress', 'input', 'result'][index],
+      delegationId: 'native_task_1', updateKind: ['progress', 'input', 'progress', 'result'][index],
       taskRequestId: index === 1 ? 'permission-1' : null, requestKind: index === 1 ? 'permission' : null,
       requestId: message.event_id, eventType: message.type })
     assert.equal(message.taskId, undefined, 'local diagnostic metadata must not enter the provider protocol')
@@ -197,10 +207,12 @@ test('Qwen Live mock service receives text once, delegates work and acknowledges
   }
   assert.doesNotMatch(JSON.stringify(deliveryLogs), /读取|内存|test-key|Bearer/)
   assert.deepEqual(updates.map(message => message.type), [
-    'session.thinking.append', 'session.commentary.append', 'session.commentary.append',
+    'session.thinking.append', 'session.thinking.append', 'session.thinking.append', 'session.commentary.append',
   ])
   assert.match(updates[1].content, /等待权限确认/)
   assert.match(updates[1].content, /客户端的明确授权/)
+  assert.equal(updates[2].content, '权限请求已批准。')
+  assert.equal(received.filter(message => message.type === 'session.commentary.append').length, 1)
   assert.equal(received.some(message => message.type === 'session.instruction.append'), false)
   for (let attempt = 0; attempt < 200 && !observed.some(event => event.type === 'response.output_audio.delta'); attempt++) await sleep(5)
   assert.ok(observed.some(event => event.type === 'response.output_audio.delta'))
@@ -215,7 +227,7 @@ test('Qwen Live mock service receives text once, delegates work and acknowledges
   assert.equal(observed.some(event => event.__voiceOrigin === 'announcement'), false)
 })
 
-test('Qwen commentary propagates cloud CONFLICT without retrying or treating the update as accepted', { timeout: 10_000 }, async t => {
+test('Qwen permission thinking and result commentary propagate cloud CONFLICT without retrying or treating it as accepted', { timeout: 10_000 }, async t => {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
   await once(server, 'listening')
   withConfig(t, { realtimeEndpoint: `ws://127.0.0.1:${server.address().port}/api-ws/v1/live` })
@@ -233,7 +245,7 @@ test('Qwen commentary propagates cloud CONFLICT without retrying or treating the
         reply({ type: 'session.delegation.created', event_id: 'created_conflict', delegation_id: 'native_task_1',
           summary: '查询内存容量', context: { messages: [] } })
       }
-      if (message.type === 'session.commentary.append') reply({ type: 'error', error: {
+      if (['session.thinking.append', 'session.commentary.append'].includes(message.type)) reply({ type: 'error', error: {
         code: 'CONFLICT', type: 'invalid_request_error', event_id: message.event_id,
         message: 'Unknown Client call or stale Agent connection',
       } })
@@ -257,13 +269,14 @@ test('Qwen commentary propagates cloud CONFLICT without retrying or treating the
     assert.equal(error.code, 'CONFLICT')
     assert.match(error.message, /CONFLICT: invalid_request_error: Unknown Client call or stale Agent connection/)
     assert.equal(error.requestId, received.at(-1).event_id)
-    assert.equal(error.eventType, 'session.commentary.append')
+    assert.equal(error.eventType, update.kind === 'input' ? 'session.thinking.append' : 'session.commentary.append')
     assert.ok(error.elapsedMs >= 0)
     return true
   })
   assert.equal(diagnostics.filter(event => event.event === 'realtime.delegation.update_sent').length, 2)
   assert.equal(diagnostics.some(event => event.event === 'realtime.delegation.update_acknowledged'), false)
-  assert.equal(received.filter(message => message.type === 'session.commentary.append').length, 2)
+  assert.deepEqual(received.filter(message => message.delegation_id).map(message => message.type),
+    ['session.thinking.append', 'session.commentary.append'])
   assert.equal(received.some(message => message.type === 'session.instruction.append'), false)
   assert.equal(frontend.delegationUpdateWaiters.size, 0)
   assert.equal(frontend.ready, true, 'a rejected task update does not close the voice session')

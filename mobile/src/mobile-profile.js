@@ -11,7 +11,7 @@ export const MOBILE_DEVICE_ID_KEY = 'mobile-device-id'
 
 function assertSecureMobileGatewayUrl(gatewayUrl) {
   if (new URL(gatewayUrl).protocol === 'https:') return
-  const error = new Error('移动端连接需要 HTTPS Gateway；请使用 Tailnet 或受信任的 HTTPS 反向代理')
+  const error = new Error('移动端连接需要可信的 HTTPS Gateway；请使用安全连接码重新配对')
   error.code = 'mobile_gateway_requires_https'
   throw error
 }

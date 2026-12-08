@@ -27,6 +27,8 @@ tells you:
 
 ## News
 
+- **2026-12-06 · [v2.2.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v2.2.0)**
+  🎙️ Adds GPT Live and Qwen Audio 3.1 Live, connecting native task delegation to backend Agents; 🚘 adds a four-zone interaction simulator to the smart cockpit example; 🎵 adds a [music assistant example](https://github.com/QwenAudio/qwen-audio-agent/blob/main/examples/music-assistant/README.md).
 - **2026-11-10 · [v2.1.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v2.1.0)**
   🎙️ Adds Qwen Audio 3.1 Realtime and unified frontend configuration; 🧩 supports updating running tasks and continuing completed work; 🎭 adds a runnable [dual-connection digital-human example](https://github.com/QwenAudio/qwen-audio-agent/tree/main/examples/digital-human) with replaceable rendering services; 📷 adds photo capture to WebUI.
 - **2026-09-23 · [v2.0.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v2.0.0)**

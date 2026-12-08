@@ -2712,6 +2712,7 @@ test('the Qwen provider exposes its supported realtime capabilities', () => {
     toolOutputsBeforeResponse: false,
     interruptionPlaysOut: false,
     pacedOutputAudio: false,
+    inputMuteOnSleep: false,
   })
 })
 

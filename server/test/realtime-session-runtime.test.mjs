@@ -82,12 +82,13 @@ function harness(t, {
     realtimeFrontendFactory: options => {
       const f = {
         provider, capabilities: provider.capabilities,
-        ready: false, inputs: [], audio: [], images: [], outputs: [], deliveries: [], updates: [], nativeUpdates: [], cancels: 0,
+        ready: false, inputs: [], audio: [], images: [], outputs: [], deliveries: [], updates: [], nativeUpdates: [], mutes: [], cancels: 0,
         initialContext: options.agentContext, sessionOptions: options.sessionOptions,
         async connect() { this.ready = true },
         close() { this.ready = false },
         cancel() { this.cancels++ }, cancelResponses() {}, clearPendingImage() {},
         appendAudio(value) { this.audio.push(value) },
+        setInputMuted(value) { this.mutes.push(value) },
         appendImage(value) { this.images.push(value) },
         updateAgentContext(context, settings) { this.updates.push({ context, settings }) },
         async sendUserInput(parts, context) { this.inputs.push({ parts, context }); return {} },
@@ -560,6 +561,33 @@ test('a frontend whose speech arrives at playback speed is announced, so clients
   }
 })
 
+test('playback timing is logged as numeric metadata without affecting receipts or model input', async t => {
+  const h = harness(t)
+  const f = await h.connect()
+  const audioDiagnostics = { chunkCount: 8, pcmDurationMs: 160, maxReceiveGapMs: 24, scheduleGapCount: 2 }
+  for (const type of [Input.PLAYBACK_ENDED, Input.PLAYBACK_CANCELLED]) {
+    const id = `timing-${type}`
+    f.emit({ type: 'response.created', response: { id } })
+    f.emit({ type: 'response.audio.delta', response_id: id, delta: 'AAA=', sampleRate: 24000 })
+    h.send({ type: Input.PLAYBACK_STARTED, responseId: id, audioDiagnostics: {
+      ...audioDiagnostics, audio: 'secret-pcm', transcript: 'private-speech',
+    } })
+    h.send({ type, responseId: id, audioDiagnostics })
+    const recorded = h.logs.filter(log => log.fields.responseId === id && log.event.startsWith('realtime.playback.'))
+    assert.equal(recorded.length, 2)
+    for (const log of recorded) assert.deepEqual(log.fields.audioDiagnostics, audioDiagnostics)
+    assert.equal(recorded[1].fields.accepted, true)
+  }
+  h.send({ type: Input.PLAYBACK_ENDED, responseId: 'unknown', audioDiagnostics: { chunkCount: -1 } })
+  assert.equal(h.logs.at(-1).fields.audioDiagnostics, undefined)
+  assert.equal(f.inputs.length, 0)
+  assert.equal(f.deliveries.length, 0)
+  assert.equal(JSON.stringify(h.logs).includes('secret-pcm'), false)
+  assert.equal(JSON.stringify(h.logs).includes('private-speech'), false)
+  f.diagnose({ event: 'realtime.audio.transport', inputChunks: 50 })
+  assert.equal(h.logs.at(-1).level, 'info', 'routine summaries are not warnings')
+})
+
 for (const sourceDoneFirst of [false, true]) {
   test(`tool output failure releases task delivery (source done first: ${sourceDoneFirst})`, async t => {
     const h = harness(t)
@@ -1001,6 +1029,7 @@ test('microphone mute and host suspension do not close the model or cancel work'
   h.runtime.applyInputSuspension({ suspended: false })
   h.send({ type: Input.AUDIO_APPEND, audio: 'resumed' })
   assert.deepEqual(f.audio, ['first', 'resumed'])
+  assert.deepEqual(f.mutes, [false, true, false, true, false])
   assert.equal(f.ready, true)
   assert.equal(h.manager.get(task.id).status, 'running')
   h.operations.cancel(task.id, { ownerId: h.ownerId })
@@ -1395,6 +1424,102 @@ test('client sleep actions retain the model session and wake without rebuilding 
   h.send({ type: Input.WAKE })
   assert.equal(h.runtime.status().state, 'connected')
   assert.equal(h.frontends.length, 1)
+  assert.deepEqual(f.mutes, [false], 'non-opted-in providers retain their existing sleep protocol')
+})
+
+test('opted-in sleep mutes the cloud once and tolerates either wake event ordering', async t => {
+  for (const inputFirst of [true, false]) {
+    const h = harness(t)
+    h.provider.capabilities.inputMuteOnSleep = true
+    const f = await h.connect()
+    h.runtime.updateClientPresence('sleeping')
+    h.runtime.updateClientPresence('sleeping')
+    assert.deepEqual(f.mutes, [false, true])
+    h.send({ type: Input.AUDIO_APPEND, audio: 'asleep' })
+    assert.deepEqual(f.audio, [])
+    assert.equal(f.ready, true)
+    if (inputFirst) h.send({ type: Input.INPUT_UNMUTE })
+    else h.runtime.updateClientPresence('active')
+    assert.deepEqual(f.mutes, [false, true], 'one input gate is still closed')
+    if (inputFirst) h.runtime.updateClientPresence('active')
+    else h.send({ type: Input.INPUT_UNMUTE })
+    assert.deepEqual(f.mutes, [false, true, false])
+    h.send({ type: Input.AUDIO_APPEND, audio: 'awake' })
+    assert.deepEqual(f.audio, ['awake'])
+    assert.equal(h.frontends.length, 1)
+  }
+})
+
+test('opted-in sleep action mutes before the client confirms hiding', async t => {
+  const h = harness(t)
+  h.provider.capabilities.inputMuteOnSleep = true
+  const f = await h.connect({}, {
+    capabilities: [clientActionCapabilities()[ClientActionName.ENTER_SLEEP]],
+  })
+  h.send({ type: Input.SLEEP })
+  await until(() => h.events.some(event => event.type === 'client.action.request'))
+  assert.deepEqual(f.mutes, [false, true])
+  const action = h.events.find(event => event.type === 'client.action.request')
+  h.runtime.receiveActionResult({type: 'client.action.result', event_id: 'sleep-confirmed',
+    request_event_id: action.event_id, name: action.name, status: 'completed', output: {}})
+  await until(() => h.runtime.status().state === 'sleeping')
+  assert.deepEqual(f.mutes, [false, true])
+  assert.equal(f.ready, true)
+})
+
+test('opted-in wake does not override manual mute or an active input suspension', async t => {
+  const h = harness(t)
+  h.provider.capabilities.inputMuteOnSleep = true
+  const f = await h.connect()
+  h.send({ type: Input.INPUT_MUTE })
+  h.runtime.updateClientPresence('sleeping')
+  h.runtime.updateClientPresence('active')
+  assert.deepEqual(f.mutes, [false, true])
+  h.runtime.applyInputSuspension({suspended: true, owner: 'recorder'})
+  h.send({ type: Input.INPUT_UNMUTE })
+  assert.deepEqual(f.mutes, [false, true])
+  h.runtime.updateClientPresence('sleeping')
+  h.send({ type: Input.INPUT_UNMUTE })
+  h.runtime.applyInputSuspension({suspended: false})
+  assert.deepEqual(f.mutes, [false, true], 'ending suspension must not bypass sleep')
+  h.runtime.updateClientPresence('active')
+  assert.deepEqual(f.mutes, [false, true, false])
+})
+
+test('opted-in sleeping reconnect restores mute without opening the microphone', async t => {
+  const h = harness(t)
+  h.provider.capabilities.inputMuteOnSleep = true
+  const f = await h.connect()
+  h.runtime.updateClientPresence('sleeping')
+  f.disconnect()
+  await until(() => h.frontends.length === 2 && h.frontends[1].ready)
+  const restored = h.frontends[1]
+  assert.equal(h.runtime.status().state, 'sleeping')
+  assert.deepEqual(restored.mutes, [true])
+  h.send({type: Input.AUDIO_APPEND, audio: 'asleep'})
+  assert.deepEqual(restored.audio, [])
+  h.runtime.updateClientPresence('active')
+  assert.deepEqual(restored.mutes, [true])
+  h.send({type: Input.INPUT_UNMUTE})
+  assert.deepEqual(restored.mutes, [true, false])
+})
+
+test('opted-in hidden startup connects only when woken even if unmute arrives first', async t => {
+  for (const inputEnabled of [false, true]) {
+    const h = harness(t)
+    h.provider.capabilities.inputMuteOnSleep = true
+    h.runtime.start()
+    h.send({type: Input.CONNECT, wakeWordOnly: true, inputEnabled, outputEnabled: true}, {
+      descriptor: {type: 'desktop', instanceId: 'hidden'}, capabilities: ['client.presence'],
+    })
+    await until(() => h.runtime.status().state === 'sleeping')
+    assert.equal(h.frontends.length, 0)
+    h.send({type: Input.INPUT_UNMUTE})
+    assert.equal(h.frontends.length, 0)
+    h.runtime.updateClientPresence('active')
+    await until(() => h.frontends[0]?.ready)
+    assert.deepEqual(h.frontends[0].mutes, [false])
+  }
 })
 
 test('client-owned sleep tool forwards once, records success silently, and presence gates input independently', async t => {
@@ -1432,6 +1557,7 @@ test('client-owned sleep tool forwards once, records success silently, and prese
   assert.equal(h.runtime.status().state, 'connected')
   assert.equal(h.frontends.length, 1)
   assert.equal(h.events.filter(event => event.type === 'client.action.request').length, 1)
+  assert.deepEqual(f.mutes, [false], 'presence changes do not add mute commands for other providers')
 })
 
 test('closing before tool discovery or inactivity timeout cannot start a new model or action', async t => {

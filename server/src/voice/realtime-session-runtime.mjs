@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { normalizeInputParts } from '../../../shared/input-parts.mjs'
 import { GatewayClientEvent, GatewayServerEvent } from '../../../shared/protocol/realtime-events.mjs'
 import { GatewayClientCapability } from '../../../shared/protocol/gateway-client-protocol.mjs'
+import { normalizeAudioPlaybackDiagnostics } from '../../../shared/protocol/gateway-events.mjs'
 import { AnnouncementWindow } from './announcement/announcement-window.mjs'
 import { normalizeClientContext } from '../conversation/frontend-agent-context.mjs'
 import { realtimeEventErrorMessage } from './realtime-provider.mjs'
@@ -35,6 +36,11 @@ const RESPONSE_START_WATCHDOG_MS = 12000
 const PERMISSION_RESPONSE_GRACE_MS = 800
 const RESPONSE_CONTEXT_CLEANUP_MS = 30000
 const REALTIME_STABLE_CONNECTION_MS = 10000
+
+function playbackDiagnosticFields(event) {
+  const audioDiagnostics = normalizeAudioPlaybackDiagnostics(event.audioDiagnostics)
+  return audioDiagnostics ? { audioDiagnostics } : {}
+}
 
 function gatewayTurnId() {
   return `gateway_${randomUUID().replaceAll('-', '')}`
@@ -134,6 +140,7 @@ export function createRealtimeSessionRuntime({
     beforeSleep: async () => {
       inputEnabled = false
       realtimeSession.clearPendingAudio()
+      syncProviderInputMute()
     },
     onSleeping: () => enterSleep(),
     onFailure: ({ error }) => connectionLogger.warn('presence.sleep_failed', {
@@ -150,6 +157,14 @@ export function createRealtimeSessionRuntime({
   const turnCitations = new TurnCitations()
   let realtimeSession
   let nativeDelegations
+  // Only opted-in protocols need a cloud mute for client sleep. Derive their
+  // state from all input gates so wake/unmute event ordering cannot reopen it.
+  const syncProviderInputMute = requestedMuted => {
+    const sleepAware = realtimeSession.provider()?.capabilities?.inputMuteOnSleep === true
+    if (!sleepAware && requestedMuted === undefined) return
+    const muted = sleepAware ? sleeping || inputSuspended || !inputEnabled : requestedMuted
+    if (!sleepAware || muted !== realtimeSession.inputMuted) realtimeSession.setInputMuted(muted)
+  }
   let visualInput
   const clearVisualInput = () => {
     realtimeSession?.clearPendingImage?.()
@@ -251,7 +266,7 @@ export function createRealtimeSessionRuntime({
         connectionLogger.debug(event, fields)
         return
       }
-      const informational = ['realtime.response_requested', 'realtime.response_started'].includes(event)
+      const informational = ['realtime.response_requested', 'realtime.response_started', 'realtime.audio.transport'].includes(event)
         || delegationUpdate
         || (event === 'realtime.transport_closed' && fields.code === 1000)
       if (informational) connectionLogger.info(event, fields)
@@ -357,7 +372,7 @@ export function createRealtimeSessionRuntime({
     if (suspend) {
       // Buffered audio predates the suspension and is no longer wanted.
       realtimeSession.clearPendingAudio()
-      realtimeSession.setInputMuted(true)
+      syncProviderInputMute(true)
       clearVisualInput()
       sleepController?.disable()
       realtimeSession.cancelResponse()
@@ -370,7 +385,7 @@ export function createRealtimeSessionRuntime({
       })
       return
     }
-    if (inputEnabled) realtimeSession.setInputMuted(false)
+    if (inputEnabled) syncProviderInputMute(false)
     emit({ type: GatewayServerEvent.INPUT_RESUME })
   }
   const deactivate = holder => {
@@ -909,6 +924,7 @@ export function createRealtimeSessionRuntime({
     clearVisualInput()
     sleeping = true
     waking = false
+    syncProviderInputMute()
     announcementWindow.reset()
     progressAnnouncements.clear()
     emit({
@@ -935,8 +951,12 @@ export function createRealtimeSessionRuntime({
     if (!sleeping || waking) return
     sleeping = false
     waking = false
+    syncProviderInputMute()
     presenceController.wake()
     sleepController.wake()
+    if (realtimeSession.provider()?.capabilities?.inputMuteOnSleep && (inputEnabled || outputEnabled)) {
+      realtimeSession.ensure().catch(reportFrontendError)
+    }
     emit({
       type: GatewayServerEvent.VOICE_SLEEP,
       state: 'awake',
@@ -1136,6 +1156,7 @@ export function createRealtimeSessionRuntime({
           if (negotiatedCapabilities.includes('client.presence')) enterSleep()
           else requestExplicitSleep()
         } else if (inputEnabled || outputEnabled) {
+          syncProviderInputMute()
           realtimeSession.ensure().catch(reportFrontendError)
         }
       }).catch(reportFrontendError)
@@ -1147,7 +1168,7 @@ export function createRealtimeSessionRuntime({
       } else {
         activateVoiceClient()
       }
-      realtimeSession.setInputMuted(false)
+      syncProviderInputMute(false)
       realtimeSession.ensure()
         .then(() => {
           taskCoordinator.announcePendingPermissions()
@@ -1165,7 +1186,7 @@ export function createRealtimeSessionRuntime({
       } else {
         activateVoiceClient()
       }
-      realtimeSession.setInputMuted(false)
+      syncProviderInputMute(false)
       if (sleeping) {
         return
       }
@@ -1253,6 +1274,7 @@ export function createRealtimeSessionRuntime({
           responseId: id,
           turnId: playbackContext?.turnId || '',
           origin: playbackContext?.origin || 'model',
+          ...playbackDiagnosticFields(event),
         })
         presentationRuntime.startPlayback(id)
       }
@@ -1263,7 +1285,7 @@ export function createRealtimeSessionRuntime({
         active: voiceAccess.isActive(),
         responseKnown: presentationRuntime.has(id),
       })
-      connectionLogger.info('realtime.playback.ended', { responseId: id, accepted })
+      connectionLogger.info('realtime.playback.ended', { responseId: id, accepted, ...playbackDiagnosticFields(event) })
       if (accepted) presentationRuntime.finishPlayback(id)
     } else if (event.type === GatewayClientEvent.PLAYBACK_CANCELLED) {
       const id = String(event.responseId || '')
@@ -1274,6 +1296,7 @@ export function createRealtimeSessionRuntime({
       })
       connectionLogger.info('realtime.playback.cancelled', {
         responseId: id, accepted, reason: String(event.reason || ''),
+        ...playbackDiagnosticFields(event),
       })
       if (accepted) {
         presentationRuntime.cancelPlayback(id, {
@@ -1294,7 +1317,7 @@ export function createRealtimeSessionRuntime({
     } else if (event.type === GatewayClientEvent.INPUT_MUTE) {
       inputEnabled = false
       realtimeSession.clearPendingAudio()
-      realtimeSession.setInputMuted(true)
+      syncProviderInputMute(true)
     } else if (event.type === GatewayClientEvent.SLEEP) {
       requestExplicitSleep('client')
     } else if (event.type === GatewayClientEvent.WAKE) {

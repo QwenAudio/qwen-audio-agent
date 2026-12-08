@@ -282,6 +282,7 @@ export function mergePcmPlaybackItems(items = []) {
 export function createPcmPlaybackQueue({
   remote = false,
   onFlush,
+  onUnderrun,
   initialBufferSeconds = 0.4,
   resumeBufferSeconds = 0.32,
   lowWaterSeconds = 0.12,
@@ -332,6 +333,11 @@ export function createPcmPlaybackQueue({
         buffering = true
         // An old batch deadline must not bypass underrun recovery.
         clearFlushTimer()
+        try {
+          onUnderrun?.(item.responseId)
+        } catch {
+          // Optional diagnostics must not affect PCM delivery.
+        }
       }
       pending.push(item)
       pendingSeconds += item.duration

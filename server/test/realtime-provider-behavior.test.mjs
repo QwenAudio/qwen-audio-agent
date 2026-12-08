@@ -115,6 +115,8 @@ async function service(t, key) {
         peer.send({ type: 'session.started', client_event_id: message.event_id, session: { id: 'live_native' } })
       } else if (['session.instructions.append', 'session.thinking.append', 'session.commentary.append'].includes(message.type)) {
         peer.send({ type: `${message.type}ed`, client_event_id: message.event_id })
+      } else if (key === 'dashscope-live' && message.type === 'session.input_audio.mute') {
+        peer.send({ type: 'session.input_audio.muted', client_event_id: message.event_id })
       } else if (key === 'dashscope-live' && message.type === 'session.instruction.append') {
         peer.send({ type: 'session.instructions.appended', client_event_id: message.event_id })
       } else if (['session.create', 'session.update'].includes(message.type)) {
@@ -232,7 +234,7 @@ for (const { key, model, provider } of cases) {
     }
 
     if (key === 'dashscope-live') {
-      await t.test('duplex setup accepts text automatically and microphone mute keeps only the silent media clock', async t => {
+      await t.test('confirmed Qwen mute stops all input PCM without blocking text, task receipts or output', async t => {
         const { frontend, peer, events, flush } = await connect(t, key)
         const setup = peer.messages.find(message => message.type === 'session.update').session
         assert.equal(setup.model, 'qwen-audio-4.0-realtime-preview')
@@ -247,19 +249,29 @@ for (const { key, model, provider } of cases) {
         await frontend.outputQueue
         assert.equal(await frontend.sendUserText('hello'), true)
         await waitFor(() => events.some(event => event.type === 'response.output_audio.delta'))
+        peer.nativeDelegate()
+        await waitFor(() => events.some(event => event.type === 'delegation.created'))
         frontend.setInputMuted(true)
         frontend.appendAudio(LIVE_PCM_REPLY)
         await flush()
         const muteIndex = peer.messages.findIndex(message => message.type === 'session.input_audio.mute')
         assert.ok(muteIndex >= 0)
-        await waitFor(() => peer.messages.slice(muteIndex).some(message => message.type === 'session.input_audio.append'))
-        for (const message of peer.messages.slice(muteIndex).filter(message => message.type === 'session.input_audio.append')) {
-          assert.deepEqual(Buffer.from(message.audio, 'base64'), Buffer.alloc(3200))
-        }
+        const audioCount = () => peer.messages.filter(message => message.type === 'session.input_audio.append').length
+        const mutedAudioCount = audioCount()
+        await delay(250)
+        await flush()
+        assert.equal(audioCount(), mutedAudioCount, 'no real or fallback PCM after the correlated mute acknowledgement')
+        const outputCount = events.filter(event => event.type === 'response.output_audio.delta').length
         assert.equal(await frontend.sendUserText('next text while muted'), true)
+        await waitFor(() => events.filter(event => event.type === 'response.output_audio.delta').length > outputCount)
+        assert.deepEqual(await frontend.sendDelegationUpdate({
+          delegationId: 'delegation_contract', kind: 'result', content: 'task_id: job_1\nstatus: completed\nDisk capacity checked.',
+        }), { accepted: true })
         await flush()
         assert.equal(peer.messages.filter(message => message.type === 'session.item.create').length, 2)
         assert.equal(peer.replies, 2)
+        assert.equal(peer.messages.filter(message => message.type === 'session.commentary.append').length, 1)
+        assert.equal(audioCount(), mutedAudioCount, 'text and task updates must not restart the muted input clock')
         assert.equal(peer.messages.some(message => message.type === 'session.input_audio.unmute'), false)
         frontend.setInputMuted(false)
         frontend.appendAudio(LIVE_PCM_REPLY)
@@ -371,7 +383,8 @@ for (const { key, model, provider } of cases) {
           request: { kind: 'permission', id: permission.id, prompt: permission.summary } })
         await flush()
         assert.deepEqual(receipt, { accepted: true })
-        const request = peer.messages.find(message => message.type === 'session.commentary.append')
+        const request = peer.messages.find(message => message.type === (key === 'dashscope-live'
+          ? 'session.thinking.append' : 'session.commentary.append'))
         assert.equal(request.delegation_id, delegationId)
         assert.match(request.content, /read system information/u)
         assert.match(request.content, key === 'dashscope-live'

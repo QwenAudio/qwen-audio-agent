@@ -21,6 +21,8 @@
 
 ## News
 
+- **2026-12-06 · [v2.2.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v2.2.0)**
+  🎙️ 接入 GPT Live 与 Qwen Audio 3.1 Live，原生任务委派复用后台 Agent；🚘 座舱示例新增四音区交互模拟；🎵 新增[音乐助手示例](https://github.com/QwenAudio/qwen-audio-agent/blob/main/examples/music-assistant/README_ZH.md)。
 - **2026-11-10 · [v2.1.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v2.1.0)**
   🎙️ 接入 Qwen Audio 3.1 Realtime，统一前台配置；🧩 支持执行中调整任务、完成后继续加工；🎭 新增可运行的[双连接数字人示例](https://github.com/QwenAudio/qwen-audio-agent/blob/main/examples/digital-human/README_ZH.md)，支持替换渲染服务；📷 WebUI 新增拍照输入。
 - **2026-09-23 · [v2.0.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v2.0.0)**

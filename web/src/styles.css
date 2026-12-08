@@ -783,6 +783,16 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
   --orb-halo: #8588912e;
   --orb-ring: #aaadb53d;
 }
+/* Microphone on (fluid skin): same tech-green cue as the goo skin above —
+   blobs shift to teal/emerald/lime and the halo/ring variables follow. */
+.desktop-orb-stage.enabled .fluid-orb {
+  --orb-halo: #10b9814d;
+  --orb-ring: #34d39971;
+}
+.desktop-orb-stage.enabled .fluid .b1 { background: radial-gradient(circle, #2dd4bf, transparent 68%); }
+.desktop-orb-stage.enabled .fluid .b2 { background: radial-gradient(circle, #34d399, transparent 68%); }
+.desktop-orb-stage.enabled .fluid .b3 { background: radial-gradient(circle, #a3e635, transparent 66%); }
+.desktop-orb-stage.enabled .fluid .b4 { background: radial-gradient(circle, #059669, transparent 66%); }
 .sprite-orb {
   display: grid;
   place-items: center;
@@ -926,6 +936,20 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
   position: absolute; inset: 0; pointer-events: none;
   background: radial-gradient(ellipse 60% 50% at 32% 26%, #ffffff4d 0%, transparent 55%);
   box-shadow: inset -8px -10px 26px #ffffff40, inset 8px 10px 22px #5a4fd026;
+}
+/* Microphone on: tint the orb tech-green (teal -> emerald -> lime) so the
+   listening state is recognizable at a glance. Only colors change; the
+   morph/fill animations are untouched. The working state's hue-rotate still
+   applies on top (shifts slightly toward cyan, still green). */
+.desktop-orb-stage.enabled .goo {
+  background: #34d399;
+  box-shadow: 0 16px 38px #10b9814d, 0 0 26px #34d39959;
+}
+.desktop-orb-stage.enabled .goo .fill {
+  background: linear-gradient(135deg, #2dd4bf, #34d399 48%, #a3e635);
+}
+.desktop-orb-stage.enabled .goo .shade {
+  box-shadow: inset -8px -10px 26px #ffffff40, inset 8px 10px 22px #065f4626;
 }
 .desktop-orb-stage.input-muted:not(.speaking) .goo,
 .desktop-orb-stage.input-muted:not(.speaking) .goo .fill {

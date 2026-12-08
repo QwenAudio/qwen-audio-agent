@@ -208,6 +208,43 @@ let gatewayAccessToken = String(
 let gatewayTransport = { fetchImpl: fetch, getTlsOptions: async () => ({}) }
 let pendingGatewayPairingCode = null
 
+// Global voice on/off shortcut: forwards an IPC message to the orb window so
+// the renderer toggles the microphone through the same state machine as
+// clicking the mic button (mute / enable / waiting-for-voice-release).
+let micToggleShortcut = ''
+let micToggleShortcutRegistered = false
+let micToggleShortcutPaused = false
+
+function registerMicToggleShortcut(accelerator) {
+  if (micToggleShortcut === accelerator && micToggleShortcutRegistered) return true
+  const registered = globalShortcut.register(accelerator, () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('qwen-audio-agent:mic-toggle')
+    }
+  })
+  if (!registered) return false
+  if (micToggleShortcut && micToggleShortcut !== accelerator) {
+    globalShortcut.unregister(micToggleShortcut)
+  }
+  micToggleShortcut = accelerator
+  micToggleShortcutRegistered = true
+  return true
+}
+
+function pauseMicToggleShortcut() {
+  if (micToggleShortcut && micToggleShortcutRegistered) {
+    globalShortcut.unregister(micToggleShortcut)
+  }
+  micToggleShortcutPaused = true
+  micToggleShortcutRegistered = false
+}
+
+function resumeMicToggleShortcut() {
+  micToggleShortcutPaused = false
+  micToggleShortcutRegistered = registerMicToggleShortcut(micToggleShortcut)
+  return micToggleShortcutRegistered
+}
+
 const desktopPresence = new DesktopPresence({
   getWindow: () => mainWindow,
   globalShortcut,
@@ -678,6 +715,7 @@ function createSettingsWindow() {
     if (settingsWindow === window) {
       settingsWindow = null
       if (desktopPresence.shortcutPaused) desktopPresence.resumeShortcut()
+      if (micToggleShortcutPaused) resumeMicToggleShortcut()
     }
   })
   void window.loadFile(settingsPage)
@@ -876,6 +914,21 @@ ipcMain.handle('qwen-audio-agent:wake-shortcut-resume', event => {
   return desktopPresence.resumeShortcut()
 })
 
+ipcMain.handle('qwen-audio-agent:mic-toggle-shortcut-pause', event => {
+  if (!settingsWindow || event.sender !== settingsWindow.webContents) {
+    throw new Error('无权修改语音开关快捷键')
+  }
+  pauseMicToggleShortcut()
+  return true
+})
+
+ipcMain.handle('qwen-audio-agent:mic-toggle-shortcut-resume', event => {
+  if (!settingsWindow || event.sender !== settingsWindow.webContents) {
+    throw new Error('无权修改语音开关快捷键')
+  }
+  return resumeMicToggleShortcut()
+})
+
 ipcMain.on('qwen-audio-agent:open-external', async (event, value) => {
   if (!settingsWindow || event.sender !== settingsWindow.webContents) return
   let target
@@ -928,6 +981,7 @@ ipcMain.handle('qwen-audio-agent:settings-load', async event => {
     firstRun: !configExistedAtLaunch,
     runtimeError: lastRuntimeError || null,
     wakeShortcutRegistered: desktopPresence.shortcutRegistered,
+    micToggleShortcutRegistered: micToggleShortcutRegistered,
     restartRequired: false,
   }
 })
@@ -1117,6 +1171,9 @@ async function applyDesktopSettings(settings) {
     previous.autoHideSeconds !== normalized.autoHideSeconds
   )
   const wakeShortcutChanged = previous.wakeShortcut !== normalized.wakeShortcut
+  const micToggleShortcutChanged = (
+    previous.micToggleShortcut !== normalized.micToggleShortcut
+  )
   const wakeWordChanged = (
     previous.wakeWordEnabled !== normalized.wakeWordEnabled
   )
@@ -1155,10 +1212,17 @@ async function applyDesktopSettings(settings) {
   ) {
     throw new Error('这个显示快捷键已被其他应用占用，请选择另一个')
   }
+  if (
+    micToggleShortcutChanged
+    && !registerMicToggleShortcut(normalized.micToggleShortcut)
+  ) {
+    throw new Error('这个语音开关快捷键已被其他应用占用，请选择另一个')
+  }
   try {
     desktopSettingsStore.save(settings)
   } catch (error) {
     if (wakeShortcutChanged) desktopPresence.registerShortcut(previous.wakeShortcut)
+    if (micToggleShortcutChanged) registerMicToggleShortcut(previous.micToggleShortcut)
     throw error
   }
   desktopLanguage = normalized.language
@@ -1182,6 +1246,7 @@ async function applyDesktopSettings(settings) {
       orbSkin: orbSkinChanged,
       autoHide: autoHideChanged,
       wakeShortcut: wakeShortcutChanged,
+      micToggleShortcut: micToggleShortcutChanged,
       wakeWord: wakeWordChanged,
       language: languageChanged,
     },
@@ -1243,6 +1308,7 @@ async function applyDesktopSettings(settings) {
     restartRequired: false,
     runtime,
     wakeShortcutRegistered: desktopPresence.shortcutRegistered,
+    micToggleShortcutRegistered: micToggleShortcutRegistered,
   }
 }
 
@@ -1361,6 +1427,11 @@ if (!app.requestSingleInstanceLock()) {
     if (!desktopPresence.registerShortcut(initialSettings.wakeShortcut)) {
       logger.warn('desktop.wake_shortcut_unavailable', {
         accelerator: initialSettings.wakeShortcut,
+      })
+    }
+    if (!registerMicToggleShortcut(initialSettings.micToggleShortcut)) {
+      logger.warn('desktop.mic_toggle_shortcut_unavailable', {
+        accelerator: initialSettings.micToggleShortcut,
       })
     }
     desktopUpdater = createDesktopUpdater({

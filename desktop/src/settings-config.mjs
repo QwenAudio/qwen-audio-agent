@@ -25,6 +25,7 @@ const DEFAULTS = {
   orbSkin: 'fluid',
   autoHideSeconds: 60,
   wakeShortcut: 'CommandOrControl+Shift+Space',
+  micToggleShortcut: 'CommandOrControl+Shift+M',
   wakeWordEnabled: false,
   ...realtimeSettingsValues(),
   agentProtocol: 'none',
@@ -42,6 +43,7 @@ const CLIENT_SETTING_KEYS = {
   orbSkin: 'QWEN_AUDIO_ORB_SKIN',
   autoHideSeconds: 'QWEN_AUDIO_DESKTOP_AUTO_HIDE_SECONDS',
   wakeShortcut: 'QWEN_AUDIO_DESKTOP_WAKE_SHORTCUT',
+  micToggleShortcut: 'QWEN_AUDIO_DESKTOP_MIC_TOGGLE_SHORTCUT',
   wakeWordEnabled: 'QWEN_AUDIO_WAKE_WORD_ENABLED',
   language: 'QWEN_AUDIO_DESKTOP_LANGUAGE',
 }
@@ -114,10 +116,10 @@ function cleanAutoHideSeconds(value) {
   return seconds
 }
 
-function cleanWakeShortcut(value) {
-  const shortcut = String(value || DEFAULTS.wakeShortcut).trim()
+function cleanShortcut(value, fallback) {
+  const shortcut = String(value || fallback).trim()
   if (shortcut === 'CommandOrControl+Space') {
-    return DEFAULTS.wakeShortcut
+    return fallback
   }
   const parts = shortcut.split('+')
   const key = parts.pop() || ''
@@ -136,7 +138,7 @@ function cleanWakeShortcut(value) {
     modifiers.has('CommandOrControl') || modifiers.has('Alt')
   )
   if (!validModifiers || !validKey || (!functionKey && !hasCommandModifier)) {
-    return DEFAULTS.wakeShortcut
+    return fallback
   }
   return [
     modifiers.has('CommandOrControl') ? 'CommandOrControl' : '',
@@ -144,6 +146,14 @@ function cleanWakeShortcut(value) {
     modifiers.has('Shift') ? 'Shift' : '',
     key,
   ].filter(Boolean).join('+')
+}
+
+function cleanWakeShortcut(value) {
+  return cleanShortcut(value, DEFAULTS.wakeShortcut)
+}
+
+function cleanMicToggleShortcut(value) {
+  return cleanShortcut(value, DEFAULTS.micToggleShortcut)
 }
 
 function encoded(value) {
@@ -258,6 +268,11 @@ export function parseSettings(content = '', fallback = {}) {
       'QWEN_AUDIO_DESKTOP_WAKE_SHORTCUT',
       fallback.QWEN_AUDIO_DESKTOP_WAKE_SHORTCUT ?? DEFAULTS.wakeShortcut,
     )),
+    micToggleShortcut: cleanMicToggleShortcut(configured(
+      values,
+      'QWEN_AUDIO_DESKTOP_MIC_TOGGLE_SHORTCUT',
+      fallback.QWEN_AUDIO_DESKTOP_MIC_TOGGLE_SHORTCUT ?? DEFAULTS.micToggleShortcut,
+    )),
     wakeWordEnabled: String(
       configured(
         values,
@@ -323,6 +338,9 @@ export function normalizeSettings(settings = {}) {
     ),
     wakeShortcut: cleanWakeShortcut(
       settings.wakeShortcut ?? DEFAULTS.wakeShortcut,
+    ),
+    micToggleShortcut: cleanMicToggleShortcut(
+      settings.micToggleShortcut ?? DEFAULTS.micToggleShortcut,
     ),
     wakeWordEnabled: Boolean(settings.wakeWordEnabled),
     ...normalizeRealtimeSettings(settings),

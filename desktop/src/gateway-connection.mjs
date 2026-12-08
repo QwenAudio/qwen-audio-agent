@@ -1,5 +1,6 @@
 import { pairGatewayConnectionCode } from '../../shared/gateway/access-client.mjs'
 import { readGatewayHealth } from '../../shared/gateway/http-client.mjs'
+import { createNodeGatewayTransport } from '../../shared/gateway/node-transport.mjs'
 import {
   decodeGatewayConnectionCode,
   gatewayOriginFromWebSocketUrl,
@@ -44,6 +45,16 @@ export async function desktopGatewayCredential(origin, profileStore, fallback = 
     : fallback).trim()
 }
 
+export async function desktopGatewayTransport(origin, profileStore, fetchImpl = globalThis.fetch) {
+  const resolved = await profileStore.resolve('desktop')
+  return createNodeGatewayTransport({
+    gatewayUrl: origin,
+    fingerprint: resolved?.profile?.gateway_url === origin
+      ? resolved.profile.fingerprint : undefined,
+    fetchImpl,
+  })
+}
+
 // Prepare the destination without mutating the active runtime. Credentials
 // stay in the profile store, never in settings or the renderer's URL field.
 export async function prepareDesktopGatewayConnection(target, {
@@ -54,6 +65,7 @@ export async function prepareDesktopGatewayConnection(target, {
   fetchImpl = globalThis.fetch,
 } = {}) {
   let paired = null
+  let transport
   if (target.directConnection) {
     const direct = target.directConnection
     paired = {
@@ -82,16 +94,24 @@ export async function prepareDesktopGatewayConnection(target, {
         },
       },
       fetchImpl,
+      createTransport: async options => {
+        transport = await createNodeGatewayTransport(options)
+        return transport
+      },
     })
   }
   const credential = paired?.credential
     || await desktopGatewayCredential(target.origin, profileStore, fallbackAccessToken)
+  transport ||= paired
+    ? await createNodeGatewayTransport({ gatewayUrl: target.origin, fetchImpl })
+    : await desktopGatewayTransport(target.origin, profileStore, fetchImpl)
   // A local URL may point at an already running Gateway. Connecting to it
   // does not require configuring or installing another backend on this client.
   if (!target.remote && !target.pairingCode && !target.directConnection) {
-    const health = await readGatewayHealth(target.origin, fetchImpl, { accessToken: credential })
+    const health = await readGatewayHealth(target.origin, transport.fetchImpl, { accessToken: credential })
     return {
       credential, connected: Boolean(health),
+      ...(transport.fingerprint ? { transport } : {}),
       ...(health?.realtimeConfigurationSignature
         ? { realtimeConfigurationSignature: health.realtimeConfigurationSignature } : {}),
     }
@@ -103,5 +123,8 @@ export async function prepareDesktopGatewayConnection(target, {
   // Remote Conversation Clients authenticate and operate on their single
   // WS/WSS channel. Connection failures are reported by GatewayClient instead
   // of requiring a separate HTTPS health preflight here.
-  return { credential, connected: true }
+  return {
+    credential, connected: true,
+    ...(transport.fingerprint ? { transport } : {}),
+  }
 }

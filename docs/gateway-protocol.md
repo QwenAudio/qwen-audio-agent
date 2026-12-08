@@ -40,8 +40,8 @@ model context, Task events, or logs.
 
 - Loopback access remains zero-config and the Gateway still binds to
   `127.0.0.1` by default.
-- Explicit `--lan` mode binds to `0.0.0.0` but advertises only the selected
-  physical-interface IPv4 `ws://` endpoint. It is for trusted LANs, never direct public exposure.
+- Explicit `--lan` mode opens an HTTPS/WSS listener on the selected LAN IPv4
+  address. The local HTTP control endpoint continues to use loopback.
 - Remote HTTP and WebSocket access requires either a configured access token or
   a revocable device token issued by the Gateway host.
 - A native Client sends `Authorization: Bearer <token>` in the WebSocket handshake.
@@ -54,12 +54,13 @@ model context, Task events, or logs.
   independent owners without changing GCP.
 
 The local operator can run `qwenaudio gateway pair` against a running Gateway.
-It directly creates one short, browser-compatible connection code containing the exact Gateway
+In LAN mode this issues an expiring, single-use ticket. The mobile app verifies
+the certificate fingerprint from the scanned QR for pairing and subsequent connections.
+For Tailnet and custom endpoints the command creates a browser-compatible connection code containing the exact Gateway
 endpoint and a revocable device token; the same code opens the WebUI. Device tokens are persisted
 only as SHA-256 hashes and plaintext credentials are shown once; a native remote Client does not need
 an HTTPS token exchange. The browser shell exchanges its fragment token for an HttpOnly cookie.
-Local management endpoints list and revoke devices. The one-time pairing endpoints remain as a
-compatibility path.
+Local management endpoints list and revoke devices.
 
 Host-management requests, including endpoint publication, device credential
 creation, and device administration, are outside the interactive GCP Session.

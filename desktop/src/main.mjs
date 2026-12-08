@@ -39,6 +39,7 @@ import { readGatewayHealth } from '../../shared/gateway/http-client.mjs'
 import { GatewayConnectionProfileStore } from '../../shared/gateway/connection-profiles.mjs'
 import {
   desktopGatewayCredential,
+  desktopGatewayTransport,
   parseDesktopGatewayInput,
   prepareDesktopGatewayConnection,
 } from './gateway-connection.mjs'
@@ -200,6 +201,7 @@ let gatewayAccessToken = String(
   || process.env.QWEN_AUDIO_AGENT_ACCESS_TOKEN
   || '',
 ).trim()
+let gatewayTransport = { fetchImpl: fetch, getTlsOptions: async () => ({}) }
 let pendingGatewayPairingCode = null
 
 const desktopPresence = new DesktopPresence({
@@ -240,6 +242,7 @@ function configuredOrigin() {
 }
 
 async function selectDesktopGatewayCredential(origin) {
+  gatewayTransport = await desktopGatewayTransport(origin, desktopGatewayProfiles)
   gatewayAccessToken = await desktopGatewayCredential(
     origin, desktopGatewayProfiles, process.env.QWEN_AUDIO_GATEWAY_CLIENT_TOKEN || '',
   )
@@ -247,7 +250,7 @@ async function selectDesktopGatewayCredential(origin) {
 }
 
 function readDesktopGatewayHealth(origin) {
-  return readGatewayHealth(origin, fetch, { accessToken: gatewayAccessToken })
+  return readGatewayHealth(origin, gatewayTransport.fetchImpl, { accessToken: gatewayAccessToken })
 }
 
 function configuredGatewayEnvironment() {
@@ -382,6 +385,7 @@ async function ensureDesktopUi() {
       target: () => appOrigin,
       skinsRoot,
       accessToken: () => gatewayAccessToken,
+      tlsOptions: () => gatewayTransport.getTlsOptions(),
     })
   }
   if (!mainWindow || mainWindow.isDestroyed()) {
@@ -1162,6 +1166,7 @@ async function applyDesktopSettings(settings) {
   setupRequired = false
   lastRuntimeError = ''
   gatewayAccessToken = connection.credential
+  gatewayTransport = connection.transport || { fetchImpl: fetch, getTlsOptions: async () => ({}) }
   process.env.QWEN_AUDIO_AGENT_URL = appOrigin
   process.env.QWEN_AUDIO_ORB_STYLE = normalized.orbStyle
   process.env.QWEN_AUDIO_ORB_SKIN = normalized.orbSkin

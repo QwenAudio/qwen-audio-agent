@@ -6,7 +6,8 @@ import {
   CapacitorBarcodeScannerScanOrientation,
   CapacitorBarcodeScannerTypeHint,
 } from '@capacitor/barcode-scanner'
-import { CapacitorHttp } from '@capacitor/core'
+import { CapacitorHttp, registerPlugin } from '@capacitor/core'
+import { pinnedTransport } from './pinned-transport.js'
 import { Preferences } from '@capacitor/preferences'
 import {
   MOBILE_DEVICE_ID_KEY,
@@ -16,7 +17,11 @@ import {
 import { randomUUID } from '../../shared/runtime-crypto.mjs'
 
 export async function loadMobileGatewayProfile() {
-  return parseMobileGatewayProfile(await SecureStorage.get(MOBILE_GATEWAY_PROFILE_KEY))
+  const saved = await SecureStorage.get(MOBILE_GATEWAY_PROFILE_KEY)
+  if (saved?.gatewayUrl?.startsWith('http://')) {
+    throw new Error('旧局域网配置需要升级，请重新扫描电脑上的 HTTPS 连接码')
+  }
+  return parseMobileGatewayProfile(saved)
 }
 
 export async function saveMobileGatewayProfile(profile) {
@@ -35,7 +40,20 @@ export async function mobileDeviceId() {
   return value
 }
 
-export async function mobilePairingRequest(url, data) {
+const lanTls = registerPlugin('LanTls')
+
+export function mobilePinnedTransport(profile) {
+  return pinnedTransport(lanTls, profile)
+}
+
+export async function mobilePairingRequest(url, data, fingerprint) {
+  if (fingerprint) {
+    const result = await lanTls.request({
+      url, fingerprint, method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    })
+    return { status: result.status, data: JSON.parse(result.body || '{}') }
+  }
   return CapacitorHttp.post({
     url,
     data,

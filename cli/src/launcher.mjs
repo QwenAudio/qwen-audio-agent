@@ -51,6 +51,7 @@ import {
   encodeGatewayPairingCode,
 } from '../../shared/gateway/remote-access.mjs'
 import { GatewayConnectionProfileStore } from '../../shared/gateway/connection-profiles.mjs'
+import { createNodeGatewayTransport } from '../../shared/gateway/node-transport.mjs'
 import { createPrivateFileGatewayCredentialStore } from '../../shared/gateway/file-credential-store.mjs'
 import { launchWebUi } from './webui.mjs'
 import { acquireCliInstance } from './instance-lock.mjs'
@@ -79,6 +80,7 @@ async function runMinimal(options) {
   await runTui({
     url: options.url,
     accessToken: options.accessToken,
+    gatewayTransport: options.gatewayTransport,
     sessionId: options.sessionId,
     audioMode: options.audioMode,
     takeover: options.takeover,
@@ -125,7 +127,7 @@ function applyGatewayOptions(env, options) {
     env.QWEN_AUDIO_GATEWAY_TAILNET = '1'
     delete env.QWEN_AUDIO_GATEWAY_LAN
   }
-  if (options.lan) options.listenHost = '0.0.0.0'
+  if (options.lan) options.listenHost = '127.0.0.1'
 }
 
 function gatewaySummary(health) {
@@ -173,7 +175,7 @@ function gatewayServiceEnvironment(url, options = {}) {
     throw new Error('Gateway 后台服务只支持本机 HTTP 地址')
   }
   const serviceEnvironment = {
-    HOST: options.lan ? '0.0.0.0' : options.listenHost || target.hostname.replace(/^\[(.*)\]$/, '$1'),
+    HOST: options.lan ? '127.0.0.1' : options.listenHost || target.hostname.replace(/^\[(.*)\]$/, '$1'),
     PORT: target.port || '80',
   }
   if (options.lan) serviceEnvironment.QWEN_AUDIO_GATEWAY_LAN = '1'
@@ -263,16 +265,16 @@ export async function main(argv, {
   prepareRuntime = options => ensureRuntime(options, { root, env }),
   checkWebRtcDependencies = requireWebRtcDependencies,
   inspectWebRtc = (url, accessToken) => readWebRtcConfiguration(url, { accessToken }),
-  inspectGateway = (url, accessToken = '') => readGatewayHealth(
+  inspectGateway = (url, accessToken = '', fetchImpl = fetch) => readGatewayHealth(
     url,
-    fetch,
+    fetchImpl,
     { accessToken },
   ),
   issueDeviceCredential = (url, label, endpoint) => issueGatewayDevice(url, {
     device: { type: 'client', label: label || 'Conversation client' },
     endpoint,
   }),
-  createPairingTicket = url => createGatewayPairingTicket(url),
+  createPairingTicket = (url, label) => createGatewayPairingTicket(url, fetch, label),
   listPairedDevices = url => listGatewayDevices(url),
   revokePairedDevice = (url, id) => revokeGatewayDevice(url, id),
   waitForEndpoint = url => waitForPublicEndpoint(url, { inspectGateway }),
@@ -292,6 +294,7 @@ export async function main(argv, {
     }),
   }),
   pairConnectionCode = pairGatewayConnectionCode,
+  createGatewayTransport = createNodeGatewayTransport,
   saveDirectConnection = saveGatewayDirectConnection,
   renderPairingQr = value => QRCode.toString(value, {
     type: 'terminal',
@@ -318,6 +321,7 @@ export async function main(argv, {
     if (saved?.credential) {
       options.url = saved.profile.gateway_url
       options.accessToken = saved.credential
+      options.fingerprint = saved.profile.fingerprint
     }
   }
   if (
@@ -347,6 +351,7 @@ export async function main(argv, {
         profileId: 'cli-default',
         label: 'Remote Gateway',
         profileStore: connectionProfiles,
+        createTransport: createGatewayTransport,
     }
     const paired = decoded.kind === 'direct'
       ? await saveDirectConnection(decoded.connection, connectionOptions)
@@ -469,12 +474,15 @@ export async function main(argv, {
   }
 
   if (options.command === 'gateway' && options.gatewayAction === 'pair') {
-    if (options.legacyPairing) {
-      const ticket = await createPairingTicket(options.url)
+    const lanPairing = !options.endpoint && !options.legacyPairing
+      && (await inspectGateway(options.url))?.publicEndpoint?.endpoint?.fingerprint
+    if (options.legacyPairing || lanPairing) {
+      const ticket = await createPairingTicket(options.url, options.deviceLabel)
       const pairingCode = createGatewayPairingCode({
         gatewayUrl: ticket.gatewayUrl,
         pairingCode: ticket.code,
         expiresAt: ticket.expiresAt,
+        fingerprint: ticket.fingerprint,
       })
       const appUrl = encodeGatewayPairingCode(pairingCode)
       const browserUrl = encodeGatewayBrowserPairingCode(pairingCode)
@@ -482,15 +490,15 @@ export async function main(argv, {
         stdout.write(`${JSON.stringify({
           ...pairingCode,
           app_url: appUrl,
-          browser_url: browserUrl,
+          ...(ticket.fingerprint ? { connection_code: appUrl } : { browser_url: browserUrl }),
         }, null, 2)}\n`)
       } else {
-        const qrCode = await renderPairingQr(browserUrl)
+        const qrCode = await renderPairingQr(ticket.fingerprint ? appUrl : browserUrl)
         stdout.write(
-          '旧版客户端扫码配对：\n'
+          (ticket.fingerprint ? '手机 App 扫码连接局域网 HTTPS Gateway：\n' : '旧版客户端扫码配对：\n')
           + `${qrCode}\n`
           + `临时连接码：\n${appUrl}\n`
-          + `浏览器访问：\n${browserUrl}\n`
+          + (ticket.fingerprint ? '' : `浏览器访问：\n${browserUrl}\n`)
           + `有效期至：${new Date(pairingCode.expires_at).toLocaleString()}\n`,
         )
       }
@@ -697,7 +705,12 @@ export async function main(argv, {
     }
   }
 
-  const health = await inspectGateway(options.url, options.accessToken)
+  options.gatewayTransport = await createGatewayTransport({
+    gatewayUrl: options.url,
+    fingerprint: options.fingerprint,
+  })
+  await options.gatewayTransport.getTlsOptions()
+  const health = await inspectGateway(options.url, options.accessToken, options.gatewayTransport.fetchImpl)
   if (!health) {
     throw new Error(
       `Gateway 未运行：${options.url}。请先执行 qwenaudio gateway`,

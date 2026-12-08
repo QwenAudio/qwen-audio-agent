@@ -19,11 +19,11 @@ export async function readGatewayHealth(
   }
 }
 
-export async function createGatewayPairingTicket(baseUrl, fetchImpl = fetch) {
+export async function createGatewayPairingTicket(baseUrl, fetchImpl = fetch, label = '') {
   const response = await fetchImpl(`${baseUrl}/api/access/pairing-tickets`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: '{}',
+    body: JSON.stringify(label ? { label } : {}),
     signal: AbortSignal.timeout(3000),
   })
   const payload = await response.json().catch(() => ({}))

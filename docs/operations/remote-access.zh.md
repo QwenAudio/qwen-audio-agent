@@ -6,11 +6,11 @@
 
 | 场景 | 网络准备 | 启动方式 |
 | --- | --- | --- |
-| 同一可信局域网 | 允许设备访问电脑端口；Gateway 使用普通 HTTP | `qwenaudio gateway --lan` |
+| 同一可信局域网 | 允许设备访问电脑端口；Gateway 提供 HTTPS/WSS | `qwenaudio gateway --lan` |
 | 个人电脑跨网络访问 | 两端安装官方 Tailscale，加入同一 Tailnet | `qwenaudio gateway --tailnet` |
 | 自有 HTTPS 服务器 | 可信证书与支持 WebSocket 的反向代理 | 启动普通 Gateway，代理转发至它 |
 
-浏览器远程收音需要可信 HTTPS。移动端也需要 HTTPS，因为它使用设备凭据认证 WebSocket；移动端会拒绝直接使用局域网 HTTP 连接码。移动访问请使用 Tailnet 或可信 HTTPS 反向代理。Gateway 主机需保持开机且不休眠。
+浏览器远程收音需要可信 HTTPS。原生移动端可以用电脑显示的二维码验证局域网 Gateway。Gateway 主机需保持开机且不休眠。
 
 ### 局域网
 
@@ -18,14 +18,15 @@
 qwenaudio gateway --lan
 ```
 
-Gateway 监听 `0.0.0.0`，连接码使用自动选择的物理网卡 IPv4。多网卡选错时，在 `config.env` 指定：
+Gateway 在选定的局域网 IPv4 地址提供 HTTPS/WSS，在回环地址保留本机 HTTP。多网卡选错时，在 `config.env` 指定：
 
 ```dotenv
 QWEN_AUDIO_GATEWAY_LAN_HOST=192.168.1.20
 ```
 
-替换为本机实际地址。不要把这个 HTTP 入口转发到公网。
-移动端不能使用此普通 HTTP 入口传递设备凭据；移动访问请改用下方的 Tailnet 或 HTTPS 方式。
+在另一个终端运行 `qwenaudio gateway pair`，用新版手机 App 扫码。App 用二维码内的 SHA-256 指纹验证 Gateway 证书，通过 HTTPS 兑换一次性配对码。后续请求和 WSS 重连都会校验证书。Gateway 在状态目录保存证书，重启后可继续使用；地址或证书变更、旧 HTTP 配置升级时，重新扫码即可。
+
+替换为本机实际地址。不要把这个局域网入口转发到公网。
 
 ### Tailnet
 
@@ -41,7 +42,7 @@ Gateway 调用系统 `tailscale serve` 发布私有 HTTPS 地址，退出时停�
 
 ### 自有 HTTPS 入口
 
-代理与 Gateway 同机时，用默认的 `qwenaudio gateway`，转发到 `127.0.0.1:3101`。代理在另一台机器时，用 `--lan`，并用防火墙限制访问。
+代理与 Gateway 同机时，用默认的 `qwenaudio gateway`，转发到 `127.0.0.1:3101`。代理在另一台机器时，局域网上游使用 HTTPS，代理需要信任 Gateway 证书。
 
 - 代理需支持 WebSocket，并保留公开 `Host`。
 - 建议保留 `Forwarded` 或 `X-Forwarded-For`。不要同时抹掉公开 `Host` 和所有转发头，否则网关无法区分代理请求与本机请求。
@@ -64,7 +65,7 @@ qwenaudio gateway pair --endpoint https://voice.example.com --name "My phone"
 
 Endpoint 只能包含协议、主机和可选端口，不加路径或查询参数。
 
-命令输出二维码和同一个连接链接，形如 `https://主机/c#凭据`（LAN 为 `http://IP:端口/c#凭据`）。连接码包含设备凭据，只显示一次。**每台设备分别生成，不要公开分享或贴进日志。**
+局域网扫码使用有时效的 `qwaudio://connect` 配对链接。同一格式也适用于桌面版现有的连接码导入和 TUI `connect` 命令，客户端会保存并校验证书指纹。Tailnet 和自有 HTTPS 入口使用 `https://主机/c#凭据` 直连链接。每台设备分别生成连接码并妥善保管。浏览器 WebUI 仍需受信任的 HTTPS 入口。
 
 ## 3. 连接客户端
 

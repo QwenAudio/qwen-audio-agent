@@ -162,3 +162,29 @@ test('does not activate an existing credentialed LAN profile over plaintext WebS
     error => error.code === 'mobile_gateway_requires_https',
   )
 })
+
+test('keeps the scanned LAN certificate fingerprint through pairing and profile reload', async () => {
+  const fingerprint = 'ab'.repeat(32)
+  const code = encodeGatewayPairingCode({
+    version: 1,
+    gateway_url: 'https://192.168.10.22:3101',
+    pairing_code: 'single-use-lan-code',
+    expires_at: Date.now() + 60_000,
+    fingerprint,
+  })
+  const profile = await pairMobileGateway(code, {
+    deviceId: 'lan-phone',
+    clientInstanceId: 'lan-client',
+    request: async (url, body, pin) => {
+      assert.equal(url, 'https://192.168.10.22:3101/api/access/pair')
+      assert.equal(body.code, 'single-use-lan-code')
+      assert.equal(pin, fingerprint)
+      return { status: 200, data: { access_token: 'qwa_lan-device-token', device: { id: 'lan-phone' } } }
+    },
+  })
+  assert.equal(profile.fingerprint, fingerprint)
+  assert.deepEqual(parseMobileGatewayProfile(JSON.parse(JSON.stringify(profile))), profile)
+  assert.equal(mobileGatewayTransport(profile).gatewayUrl, profile.gatewayUrl)
+  assert.equal(parseMobileGatewayProfile({ ...profile, fingerprint: 'invalid' }), null)
+  assert.equal(parseMobileGatewayProfile({ ...profile, gatewayUrl: 'http://192.168.10.22:3101' }), null)
+})

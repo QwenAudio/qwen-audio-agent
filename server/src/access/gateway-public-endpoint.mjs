@@ -41,12 +41,12 @@ export function selectLanAddress(interfaces = networkInterfaces()) {
 function lanGatewayOrigin(localGatewayUrl, configuredHost, interfaces) {
   const local = new URL(localGatewayUrl)
   const host = String(configuredHost || '').trim() || selectLanAddress(interfaces)
-  if (isIP(host) !== 4) {
+  if (isIP(host) !== 4 || host === '0.0.0.0' || host.startsWith('127.')) {
     const error = new Error('未找到可用的局域网 IPv4 地址')
     error.code = 'gateway_lan_address_unavailable'
     throw error
   }
-  return new URL(`http://${host}:${local.port || '80'}`).origin
+  return new URL(`https://${host}:${local.port || '80'}`).origin
 }
 
 // Gateway-facing endpoint abstraction. LAN derives a directly reachable URL;
@@ -56,6 +56,7 @@ export class GatewayPublicEndpointService {
   constructor({
     lan = false,
     lanHost = '',
+    listenLan,
     tailnet = false,
     publisher = null,
     logger = null,
@@ -67,6 +68,7 @@ export class GatewayPublicEndpointService {
     this.mode = lan ? 'lan' : tailnet ? 'tailnet' : 'none'
     this.endpoint = null
     this.lanHost = lanHost
+    this.listenLan = listenLan
     this.interfaces = interfaces
     this.publisher = publisher || (tailnet
       ? new TailscaleServePublisher({ logger })
@@ -97,6 +99,7 @@ export class GatewayPublicEndpointService {
       endpoint: this.endpoint ? {
         url: this.endpoint,
         secure: this.endpoint.startsWith('https://'),
+        ...(this.lanListener ? { fingerprint: this.lanListener.fingerprint } : {}),
       } : null,
       error: this.error,
     }
@@ -104,21 +107,33 @@ export class GatewayPublicEndpointService {
 
   async start(localGatewayUrl) {
     if (this.mode === 'lan') {
+      if (this.state === 'starting' || this.state === 'ready') return this.status()
+      const generation = ++this.generation
+      this.state = 'starting'
       try {
-        this.endpoint = lanGatewayOrigin(
+        const origin = lanGatewayOrigin(
           localGatewayUrl,
           this.lanHost,
           this.interfaces,
         )
+        const url = new URL(origin)
+        this.pendingLan = this.listenLan(url.hostname, Number(url.port || 443))
+        const listener = await this.pendingLan
+        if (generation !== this.generation) return this.status()
+        this.lanListener = listener
+        this.endpoint = origin
         this.state = 'ready'
         this.error = null
       } catch (error) {
+        if (generation !== this.generation) return this.status()
         this.endpoint = null
         this.state = 'error'
         this.error = {
           code: clean(error?.code || 'gateway_lan_address_unavailable', 100),
           message: clean(error?.message || error, 1_000),
         }
+      } finally {
+        this.pendingLan = null
       }
       return this.status()
     }
@@ -146,6 +161,13 @@ export class GatewayPublicEndpointService {
 
   async close() {
     this.generation += 1
+    if (this.mode === 'lan') {
+      this.endpoint = null
+      this.state = 'stopped'
+      const listener = this.lanListener || await this.pendingLan?.catch(() => null)
+      await listener?.close()
+      this.lanListener = null
+    }
     if (this.mode === 'tailnet') {
       this.endpoint = null
       this.state = 'stopped'

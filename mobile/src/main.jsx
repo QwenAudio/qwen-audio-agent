@@ -9,6 +9,7 @@ import {
   mobileDeviceId,
   mobileLaunchUrl,
   mobilePairingRequest,
+  mobilePinnedTransport,
   onMobileUrlOpen,
   removeMobileGatewayProfile,
   saveMobileGatewayProfile,
@@ -24,15 +25,23 @@ function MobileApp() {
   const pairing = useRef(false)
 
   const activateProfile = useCallback(async next => {
-    configureGatewayTransport(mobileGatewayTransport(next))
+    configureGatewayTransport({
+      ...mobileGatewayTransport(next),
+      nativeTransport: next.fingerprint ? mobilePinnedTransport(next) : undefined,
+    })
     const module = await import('../../web/src/App.jsx')
     setProfile(next)
     setWebApp(() => module.default)
     setStatus('')
   }, [])
 
-  const pair = useCallback(async value => {
+  const pair = useCallback(async (value, fromExternalLink = false) => {
     if (!String(value || '').trim() || pairing.current) return
+    if (fromExternalLink && new URL(value).searchParams.has('fp')) {
+      setPairingCode(value)
+      setStatus('请确认这是电脑上显示的局域网连接码，然后点击连接')
+      return
+    }
     pairing.current = true
     setBusy(true)
     setStatus('正在安全配对…')
@@ -65,12 +74,12 @@ function MobileApp() {
         if (!active) return
         if (next) return activateProfile(next)
         return mobileLaunchUrl().then(url => {
-          if (url) return pair(url)
+          if (url) return pair(url, true)
           setStatus('请扫描 Gateway CLI 输出的连接码')
         })
       })
       .catch(error => active && setStatus(error.message || '无法读取连接配置'))
-    const removeListener = onMobileUrlOpen(url => void pair(url))
+    const removeListener = onMobileUrlOpen(url => void pair(url, true))
     return () => {
       active = false
       removeListener()
@@ -81,7 +90,10 @@ function MobileApp() {
     setBusy(true)
     try {
       const value = await scanGatewayPairingCode()
-      if (value) await pair(value)
+      if (value) {
+        setPairingCode(value)
+        await pair(value)
+      }
     } catch (error) {
       setStatus(error.message || '没有读到配对码')
     } finally {

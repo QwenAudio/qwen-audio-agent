@@ -3,6 +3,7 @@ import { optionalModuleFactories } from './optional-modules.mjs'
 import { OperationAudit } from '../core/operation-audit.mjs'
 import express from 'express'
 import { createServer } from 'http'
+import { listenLanTls } from '../access/lan-tls.mjs'
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'path'
 import { agent as defaultAgent } from '../backend/adapters/agent-client.mjs'
@@ -350,6 +351,10 @@ const publicEndpointRuntime = publicEndpoint === undefined
   ? new GatewayPublicEndpointService({
       lan: config.lan,
       lanHost: config.gatewayLanHost,
+      listenLan: (host, port) => listenLanTls({
+        host, port, directory: config.stateDirectory, app,
+        onUpgrade: (...args) => server.emit('upgrade', ...args),
+      }),
       tailnet: config.tailnet,
       logger,
     })
@@ -450,6 +455,8 @@ realtimeGateway = attachGatewayClientTransport(server, {
 })
 const start = ({ host = config.host, port = config.port } = {}) => {
   if (server.listening) return server
+  // Local CLI and desktop clients use HTTP. Only the TLS listener is exposed on Wi-Fi.
+  if (config.lan) host = '127.0.0.1'
   server.listen(port, host, () => {
     const address = server.address()
     const boundPort = address && typeof address === 'object' ? address.port : port

@@ -58,16 +58,31 @@ function gatewayHeaders(headers, target, accessToken) {
   }
 }
 
-function proxyHttp(request, response, target, accessToken) {
+async function connectionTlsOptions(tlsOptions) {
+  const options = await (typeof tlsOptions === 'function' ? tlsOptions() : tlsOptions)
+  return { ...options, ...(options?.ca ? { agent: false } : {}) }
+}
+
+async function proxyHttp(request, response, target, accessToken, tlsOptions) {
   const url = targetUrl(target)
+  const headers = gatewayHeaders(request.headers, url, accessToken)
+  let connectionOptions
+  try {
+    connectionOptions = await connectionTlsOptions(tlsOptions)
+  } catch {
+    sendError(response, 502, 'Gateway is unavailable')
+    return
+  }
+  if (request.aborted || response.destroyed) return
   const requestImpl = url.protocol === 'https:' ? httpsRequest : httpRequest
   const upstream = requestImpl({
+    ...connectionOptions,
     protocol: url.protocol,
     hostname: url.hostname,
     port: url.port || undefined,
     method: request.method,
     path: request.url,
-    headers: gatewayHeaders(request.headers, url, accessToken),
+    headers,
   }, upstreamResponse => {
     response.writeHead(
       upstreamResponse.statusCode || 502,
@@ -100,21 +115,36 @@ function relayClose(destination, code, reason) {
   destination.close(validCode, reason)
 }
 
-function relayWebSocket({
+async function relayWebSocket({
   localSockets,
   request,
   socket,
   head,
   target,
   accessToken,
+  tlsOptions,
 }) {
+  const origin = targetUrl(target).origin
+  const gatewayUrl = gatewayWebSocketUrl(origin, request.url)
+  const credential = accessTokenValue(accessToken)
+  let connectionOptions
+  const onPendingSocketError = () => socket.destroy()
+  socket.on('error', onPendingSocketError)
+  try {
+    connectionOptions = await connectionTlsOptions(tlsOptions)
+  } catch {
+    socket.destroy()
+    return
+  } finally {
+    socket.off('error', onPendingSocketError)
+  }
+  if (socket.destroyed) return
   localSockets.handleUpgrade(request, socket, head, client => {
-    const gatewayUrl = gatewayWebSocketUrl(target, request.url)
-    const credential = accessTokenValue(accessToken)
     const upstream = new WebSocket(gatewayUrl, {
+      ...connectionOptions,
       headers: {
         ...(request.headers.cookie ? { cookie: request.headers.cookie } : {}),
-        origin: targetUrl(target).origin,
+        origin,
         ...(credential ? { authorization: `Bearer ${credential}` } : {}),
         ...(request.headers['user-agent']
           ? { 'user-agent': request.headers['user-agent'] }
@@ -269,6 +299,7 @@ export async function startDesktopRendererServer({
   skinsRoot = '',
   token = randomBytes(24).toString('hex'),
   accessToken = '',
+  tlsOptions = {},
 } = {}) {
   if (!webRoot) throw new Error('desktop renderer web root is required')
   targetUrl(target)
@@ -277,6 +308,7 @@ export async function startDesktopRendererServer({
     noServer: true,
     maxPayload: REALTIME_MAX_PAYLOAD_BYTES,
   })
+  const pendingUpgrades = new Set()
   let origin = ''
   const server = createServer((request, response) => {
     const url = new URL(request.url || '/', 'http://127.0.0.1')
@@ -291,7 +323,7 @@ export async function startDesktopRendererServer({
         return
       }
       request.url = `/${pathname}${url.search}`
-      proxyHttp(request, response, target, accessToken)
+      proxyHttp(request, response, target, accessToken, tlsOptions)
       return
     }
     if (pathname.startsWith('skins/')) {
@@ -318,14 +350,16 @@ export async function startDesktopRendererServer({
       return
     }
     request.url = `/api/realtime${url.search}`
-    relayWebSocket({
+    pendingUpgrades.add(socket)
+    void relayWebSocket({
       localSockets,
       request,
       socket,
       head,
       target,
       accessToken,
-    })
+      tlsOptions,
+    }).catch(() => socket.destroy()).finally(() => pendingUpgrades.delete(socket))
   })
 
   await new Promise((resolveListen, rejectListen) => {
@@ -348,6 +382,8 @@ export async function startDesktopRendererServer({
     async close() {
       if (closed) return
       closed = true
+      for (const socket of pendingUpgrades) socket.destroy()
+      pendingUpgrades.clear()
       for (const client of localSockets.clients) client.terminate()
       localSockets.close()
       await new Promise(resolveClose => server.close(resolveClose))

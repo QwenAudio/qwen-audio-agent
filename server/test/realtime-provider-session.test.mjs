@@ -67,6 +67,7 @@ function harness({
         })
       },
       appendAudio: audio => calls.push(['appendAudio', audio]),
+      setInputMuted: value => calls.push(['setInputMuted', value]),
       appendImage: image => calls.push(['appendImage', image]),
       clearPendingImage: () => calls.push(['clearPendingImage']),
       cancel: () => calls.push(['cancel']),
@@ -117,6 +118,44 @@ function harness({
   })
   return { runtime, calls, frontends }
 }
+
+test('connection recovery reports bounded input buffering without exposing or changing PCM', async () => {
+  const { runtime, frontends, calls } = harness({ maxPendingAudioChunks: 2 })
+  const audio = Buffer.alloc(3200, 1).toString('base64')
+  runtime.appendAudio(audio)
+  runtime.appendAudio(audio)
+  runtime.appendAudio(audio)
+  frontends[0].resolveConnect()
+  await runtime.ensure()
+  const [, , fields] = calls.find(([, event]) => event === 'realtime.audio.input_buffer_flushed')
+  assert.equal(fields.retainedChunks, 2)
+  assert.equal(fields.droppedChunks, 1)
+  assert.equal(fields.retainedPcmDurationMs, 200)
+  assert.ok(fields.bufferingMs >= 0)
+  assert.equal(JSON.stringify(fields).includes(audio), false)
+  assert.deepEqual(calls.filter(([name]) => name === 'appendAudio'), [['appendAudio', audio], ['appendAudio', audio]])
+  assert.equal(runtime.pendingAudioDropped, 0)
+  assert.equal(runtime.pendingAudioSince, null)
+  runtime.close()
+})
+
+test('sleep-aware providers restore mute before pending audio on a new connection', async () => {
+  const { runtime, frontends, calls } = harness()
+  runtime.provider().capabilities = {inputMuteOnSleep: true}
+  runtime.appendAudio('queued-before-sleep')
+  runtime.setInputMuted(true)
+  calls.length = 0
+  frontends[0].resolveConnect()
+  await runtime.ensure()
+  assert.deepEqual(calls.filter(([name]) => ['setInputMuted', 'appendAudio'].includes(name)), [['setInputMuted', true]])
+  assert.equal(runtime.pendingAudio.length, 0)
+  runtime.detach()
+  const reconnect = runtime.ensure()
+  frontends[1].resolveConnect()
+  await reconnect
+  assert.deepEqual(calls.filter(([name]) => name === 'setInputMuted'), [['setInputMuted', true], ['setInputMuted', true]])
+  runtime.close()
+})
 
 test('SDK sessions retain an adapter lookup key without requiring its public provider alias', async () => {
   const registry = createRealtimeProviderRegistry({ providers: [openaiLiveProvider], defaultProvider: 'openai-live' })

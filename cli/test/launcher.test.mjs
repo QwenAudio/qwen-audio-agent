@@ -432,6 +432,25 @@ test('creates one portable Gateway connection code and QR', async () => {
   assert.equal(json.device.id, 'device-one')
 })
 
+test('renders the authenticated LAN pairing link as the default mobile QR', async () => {
+  const target = harness()
+  const fingerprint = 'ab'.repeat(32)
+  target.dependencies.inspectGateway = async () => ({ publicEndpoint: { endpoint: { fingerprint } } })
+  target.dependencies.createPairingTicket = async (_url, label) => {
+    assert.equal(label, 'My phone')
+    return { gatewayUrl: 'https://192.168.1.3:3101', code: 'once', expiresAt: Date.now() + 10000, fingerprint }
+  }
+  target.dependencies.renderPairingQr = async value => {
+    const link = new URL(value)
+    assert.equal(link.protocol, 'qwaudio:')
+    assert.equal(link.searchParams.get('fp'), fingerprint)
+    assert.equal(link.searchParams.get('code'), 'once')
+    return '[LAN QR]'
+  }
+  await main(['gateway', 'pair', '--name', 'My phone'], target.dependencies)
+  assert.match(target.calls.at(-1)[1], /\[LAN QR\]/u)
+})
+
 test('keeps the temporary v1 pairing code behind an explicit compatibility flag', async () => {
   const target = harness()
   target.dependencies.renderPairingQr = async () => '[legacy QR]'
@@ -627,7 +646,7 @@ test('persists LAN publication and binds the Gateway to all interfaces', async (
   const install = target.calls.find(call => (
     call[0] === 'service' && call[1] === 'install'
   ))
-  assert.equal(install[2].serviceEnvironment.HOST, '0.0.0.0')
+  assert.equal(install[2].serviceEnvironment.HOST, '127.0.0.1')
   assert.equal(install[2].serviceEnvironment.QWEN_AUDIO_GATEWAY_LAN, '1')
   assert.equal(install[2].serviceMetadata.lan, true)
 })

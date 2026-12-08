@@ -60,6 +60,8 @@ export class RealtimeProviderSession {
     this.frontend = null
     this.connectPromise = null
     this.pendingAudio = []
+    this.pendingAudioSince = null
+    this.pendingAudioDropped = 0
     this.pendingImage = null
     this.scheduledReconnect = null
     this.connectedAt = 0
@@ -124,6 +126,8 @@ export class RealtimeProviderSession {
 
   clearPendingAudio() {
     this.pendingAudio = []
+    this.pendingAudioSince = null
+    this.pendingAudioDropped = 0
   }
 
   clearPendingImage() {
@@ -153,8 +157,10 @@ export class RealtimeProviderSession {
       this.frontend.appendAudio(audio)
       return
     }
+    if (this.pendingAudioSince === null) this.pendingAudioSince = performance.now()
     this.pendingAudio.push(audio)
     if (this.pendingAudio.length > this.maxPendingAudioChunks) {
+      this.pendingAudioDropped += this.pendingAudio.length - this.maxPendingAudioChunks
       this.pendingAudio.splice(
         0,
         this.pendingAudio.length - this.maxPendingAudioChunks,
@@ -230,11 +236,37 @@ export class RealtimeProviderSession {
           provider: createdFrontend.provider.provider || createdFrontend.provider.key,
         })
         this.onConnected(createdFrontend)
+        // Opted-in sleep protocols must restore mute before any buffered input.
+        // Other providers keep their existing connect/flush ordering.
+        const muteBeforeAudio = this.inputMuted && createdFrontend.provider.capabilities?.inputMuteOnSleep === true
+        if (muteBeforeAudio) {
+          createdFrontend.setInputMuted?.(true)
+          this.clearPendingAudio()
+        }
+        if (this.pendingAudio.length) {
+          // Describe the bounded reconnect buffer, never the audio itself.
+          // This is the buffering window, not the age of the oldest retained
+          // frame: overflow may already have discarded earlier frames.
+          try {
+            const sampleRate = createdFrontend.provider.inputSampleRate
+            this.logger.info('realtime.audio.input_buffer_flushed', {
+              provider: createdFrontend.provider.provider || createdFrontend.provider.key,
+              adapter: createdFrontend.provider.key,
+              retainedChunks: this.pendingAudio.length,
+              droppedChunks: this.pendingAudioDropped,
+              bufferingMs: this.pendingAudioSince === null ? 0 : Math.round(performance.now() - this.pendingAudioSince),
+              ...(Number.isFinite(sampleRate) && sampleRate > 0 ? {
+                retainedPcmDurationMs: Math.round(this.pendingAudio.reduce((bytes, audio) =>
+                  bytes + Buffer.byteLength(audio, 'base64'), 0) / (sampleRate * 2) * 1000),
+              } : {}),
+            })
+          } catch { /* Diagnostics must not interrupt audio recovery. */ }
+        }
         this.pendingAudio.forEach(audio => createdFrontend.appendAudio(audio))
-        this.pendingAudio = []
+        this.clearPendingAudio()
         if (this.pendingImage) createdFrontend.appendImage(this.pendingImage)
         this.pendingImage = null
-        createdFrontend.setInputMuted?.(this.inputMuted)
+        if (!muteBeforeAudio) createdFrontend.setInputMuted?.(this.inputMuted)
         this.onReady(createdFrontend)
       })
       .catch(error => {

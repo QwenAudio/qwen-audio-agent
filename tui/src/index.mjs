@@ -153,7 +153,9 @@ export async function runTui(options = parseArguments(process.argv.slice(2))) {
   assertInteractiveTerminal()
   const { cookie, health } = await readTuiHealth(options.url, {
     accessToken: options.accessToken,
+    fetchImpl: options.gatewayTransport?.fetchImpl,
   })
+  const tlsOptions = await options.gatewayTransport?.getTlsOptions() || {}
 
   let headers = cookie ? { Cookie: cookie } : {}
   let inputSampleRate = health.realtimeInputSampleRate || 16000
@@ -568,6 +570,8 @@ export async function runTui(options = parseArguments(process.argv.slice(2))) {
     const nextClient = new GatewayClient({
       url: websocketUrl(options.url, options.sessionId),
       createSocket: (url, socketOptions = {}) => new WebSocket(url, {
+        ...tlsOptions,
+        ...(tlsOptions.ca ? { agent: false } : {}),
         headers: { ...headers, ...socketOptions.headers },
       }),
       accessToken: options.accessToken,
@@ -658,6 +662,7 @@ export async function runTui(options = parseArguments(process.argv.slice(2))) {
       try {
         const refreshed = await readTuiHealth(options.url, {
           accessToken: options.accessToken,
+          fetchImpl: options.gatewayTransport?.fetchImpl,
         })
         const nextRate = Number(
           refreshed.health.realtimeInputSampleRate,

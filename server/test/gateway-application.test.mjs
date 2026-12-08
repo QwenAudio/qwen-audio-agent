@@ -2,6 +2,13 @@ import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
+import { request as httpsRequest } from 'node:https'
+import { checkServerIdentity } from 'node:tls'
+import { setTimeout as delay } from 'node:timers/promises'
+import { selectLanAddress } from '../src/access/gateway-public-endpoint.mjs'
+import { createGatewayPairingCode, encodeGatewayPairingCode } from '../../shared/gateway/remote-access.mjs'
+import { gatewayWebSocketProtocols } from '../../shared/gateway/websocket-auth.mjs'
+import { pairMobileGateway, parseMobileGatewayProfile } from '../../mobile/src/mobile-profile.js'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
@@ -161,6 +168,78 @@ function customTaskAnnouncementRuntime() {
     progress: methods(['offer', 'remove', 'clear', 'flush', 'close']),
   }
 }
+
+test('LAN scan redeems once over HTTPS and the saved device reconnects over WSS', {
+  skip: process.env.QWA_TEST_LAN_TLS !== '1', timeout: 15000,
+}, async t => {
+  const host = selectLanAddress()
+  assert.ok(host, 'LAN TLS integration requires a reachable IPv4 interface')
+  const directory = mkdtempSync(join(tmpdir(), 'qwa-lan-scan-'))
+  const application = createTestGatewayApplication({
+    config: {
+      ...config, lan: true, tailnet: false, gatewayLanHost: host, port: 0,
+      stateDirectory: directory, dataDirectory: directory,
+      gatewayDeviceStatePath: join(directory, 'devices.json'),
+      gatewayAccessToken: '', gatewayAccessKeys: '',
+    },
+    parentPort: null, autoStart: false, publicEndpoint: undefined,
+    frontendMcp: null, frontendOpenApi: null,
+  })
+  t.after(async () => {
+    await application.close()
+    rmSync(directory, { recursive: true, force: true })
+  })
+  application.start()
+  if (!application.server.listening) await once(application.server, 'listening')
+  const { address, port } = application.server.address()
+  assert.equal(address, '127.0.0.1')
+  const publisher = application.services.publicEndpoint
+  while (publisher.status().state === 'starting') await delay(10)
+  assert.equal(publisher.status().state, 'ready', publisher.status().error?.message)
+  const ticket = await requestJson({ port, path: '/api/access/pairing-tickets', method: 'POST' })
+  assert.equal(ticket.status, 201)
+  const { gatewayUrl, code, expiresAt, fingerprint } = ticket.body
+  assert.equal(gatewayUrl, `https://${host}:${port}`)
+  assert.match(fingerprint, /^[0-9a-f]{64}$/u)
+  const scan = encodeGatewayPairingCode(createGatewayPairingCode({
+    gatewayUrl, pairingCode: code, expiresAt, fingerprint,
+  }))
+  const { cert: ca } = JSON.parse(readFileSync(join(directory, `lan-tls-${host}.json`)))
+  const tlsOptions = pin => ({
+    ca, agent: false,
+    checkServerIdentity: (name, cert) => checkServerIdentity(name, cert)
+      || (cert.fingerprint256.replaceAll(':', '').toLowerCase() === pin
+        ? undefined : new Error('Gateway fingerprint mismatch')),
+  })
+  const request = (url, body, pin, headers = {}) => new Promise((resolve, reject) => {
+    const req = httpsRequest(url, {
+      ...tlsOptions(pin), method: 'POST', headers: { 'content-type': 'application/json', ...headers },
+    }, res => {
+      let json = ''
+      res.on('data', chunk => { json += chunk })
+      res.on('end', () => resolve({ status: res.statusCode, data: JSON.parse(json) }))
+    })
+    req.on('error', reject)
+    req.end(JSON.stringify(body))
+  })
+  await assert.rejects(pairMobileGateway(scan.replace(fingerprint, '0'.repeat(64)), { request }),
+    /fingerprint mismatch/u)
+  const profile = await pairMobileGateway(scan, { request })
+  await assert.rejects(pairMobileGateway(scan, { request }), { code: 'pairing_invalid' })
+  const management = await request(`${gatewayUrl}/api/access/pairing-tickets`, {}, fingerprint, {
+    authorization: `Bearer ${profile.accessToken}`, host: `127.0.0.1:${port}`,
+  })
+  assert.equal(management.status, 403, 'TLS clients must not acquire local management access')
+  const saved = parseMobileGatewayProfile(JSON.parse(JSON.stringify(profile)))
+  for (const current of [profile, saved]) {
+    const ws = new WebSocket(`wss://${host}:${port}/api/realtime?sessionId=lan-test`,
+      gatewayWebSocketProtocols(current.accessToken), tlsOptions(current.fingerprint))
+    await once(ws, 'open')
+    assert.equal(ws.protocol, 'qwaudio.gcp.v6')
+    ws.close()
+    await once(ws, 'close')
+  }
+})
 
 test('protects remote HTTP access and completes one-time device pairing', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'qwa-app-access-'))

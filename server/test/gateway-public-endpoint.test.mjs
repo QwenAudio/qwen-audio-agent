@@ -232,9 +232,10 @@ test('selects a physical private IPv4 address ahead of virtual interfaces', () =
   }), '192.168.10.22')
 })
 
-test('publishes an insecure direct endpoint only in explicit LAN mode', async () => {
+test('publishes the verified TLS listener in explicit LAN mode', async () => {
   const endpoint = new GatewayPublicEndpointService({
     lan: true,
+    listenLan: async () => ({ fingerprint: 'a'.repeat(64) }),
     interfaces: {
       en0: [{ address: '192.168.10.22', family: 'IPv4', internal: false }],
     },
@@ -242,7 +243,7 @@ test('publishes an insecure direct endpoint only in explicit LAN mode', async ()
   assert.deepEqual(await endpoint.start('http://127.0.0.1:3101'), {
     mode: 'lan',
     state: 'ready',
-    endpoint: { url: 'http://192.168.10.22:3101', secure: false },
+    endpoint: { url: 'https://192.168.10.22:3101', secure: true, fingerprint: 'a'.repeat(64) },
     error: null,
   })
 })

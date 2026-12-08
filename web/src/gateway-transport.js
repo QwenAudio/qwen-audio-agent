@@ -29,6 +29,7 @@ export function configureGatewayTransport(options = {}) {
     clientType: String(options.clientType || '').trim(),
     clientLabel: String(options.clientLabel || '').trim(),
     clientInstanceId: String(options.clientInstanceId || '').trim(),
+    ...(options.nativeTransport ? { nativeTransport: options.nativeTransport } : {}),
   })
   return runtime
 }
@@ -67,7 +68,7 @@ export function gatewayHttpUrl(path) {
 export function gatewayFetch(path, init = {}, fetchImpl = globalThis.fetch) {
   const headers = new Headers(init.headers || {})
   if (runtime.accessToken) headers.set('Authorization', `Bearer ${runtime.accessToken}`)
-  return fetchImpl(gatewayHttpUrl(path), {
+  return (runtime.nativeTransport?.fetch || fetchImpl)(gatewayHttpUrl(path), {
     ...init,
     headers,
     credentials: 'include',
@@ -92,6 +93,7 @@ export function createGatewayWebSocket(url, _options = {}, WebSocketImpl = globa
   if (protocols.length && new URL(url).protocol !== 'wss:') {
     throw new Error('Remote Gateway credentials require a secure WebSocket endpoint')
   }
+  if (runtime.nativeTransport) return runtime.nativeTransport.socket(url, protocols)
   return protocols.length
     ? new WebSocketImpl(url, protocols)
     : new WebSocketImpl(url)

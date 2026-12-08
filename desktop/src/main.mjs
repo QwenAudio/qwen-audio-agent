@@ -39,6 +39,7 @@ import { readGatewayHealth } from '../../shared/gateway/http-client.mjs'
 import { GatewayConnectionProfileStore } from '../../shared/gateway/connection-profiles.mjs'
 import {
   desktopGatewayCredential,
+  desktopGatewayTransport,
   parseDesktopGatewayInput,
   prepareDesktopGatewayConnection,
 } from './gateway-connection.mjs'
@@ -187,11 +188,10 @@ let rendererServer = null
 let desktopTaskCount = 0
 let desktopTaskPlacement = 'below'
 let desktopOrbOffsetX = 0
-// The orb's actual screen position, remembered so collapsing the panel returns
-// the orb to exactly where the user left it. Deriving it from the panel bounds
-// is lossy: once the panel was clamped to the work area, the original orb
-// position is gone and the orb would jump.
+// Panel expansion can clamp away the orb's original position. Restore that
+// anchor on collapse unless the panel has since moved.
 let desktopOrbAnchor = null
+let desktopPanelBounds = null
 let desktopSurfaceMode = 'orb'
 let reconnectTimer = null
 let embeddedGateway = null
@@ -205,6 +205,7 @@ let gatewayAccessToken = String(
   || process.env.QWEN_AUDIO_AGENT_ACCESS_TOKEN
   || '',
 ).trim()
+let gatewayTransport = { fetchImpl: fetch, getTlsOptions: async () => ({}) }
 let pendingGatewayPairingCode = null
 
 const desktopPresence = new DesktopPresence({
@@ -245,6 +246,7 @@ function configuredOrigin() {
 }
 
 async function selectDesktopGatewayCredential(origin) {
+  gatewayTransport = await desktopGatewayTransport(origin, desktopGatewayProfiles)
   gatewayAccessToken = await desktopGatewayCredential(
     origin, desktopGatewayProfiles, process.env.QWEN_AUDIO_GATEWAY_CLIENT_TOKEN || '',
   )
@@ -252,7 +254,7 @@ async function selectDesktopGatewayCredential(origin) {
 }
 
 function readDesktopGatewayHealth(origin) {
-  return readGatewayHealth(origin, fetch, { accessToken: gatewayAccessToken })
+  return readGatewayHealth(origin, gatewayTransport.fetchImpl, { accessToken: gatewayAccessToken })
 }
 
 function configuredGatewayEnvironment() {
@@ -387,6 +389,7 @@ async function ensureDesktopUi() {
       target: () => appOrigin,
       skinsRoot,
       accessToken: () => gatewayAccessToken,
+      tlsOptions: () => gatewayTransport.getTlsOptions(),
     })
   }
   if (!mainWindow || mainWindow.isDestroyed()) {
@@ -631,6 +634,7 @@ function createWindow() {
       desktopOrbOffsetX = 0
       desktopSurfaceMode = 'orb'
       desktopOrbAnchor = null
+      desktopPanelBounds = null
     }
   })
 
@@ -747,8 +751,7 @@ function setDesktopSurfaceMode(requestedMode) {
       orbOffsetX: desktopOrbOffsetX,
     })
     const workArea = screen.getDisplayMatching(orbBounds).workArea
-    // Remember the orb's position now, before the window is resized into the
-    // panel; collapsing restores exactly this point.
+    // Capture the orb before panel expansion can clamp its position.
     desktopOrbAnchor = { x: orbBounds.x, y: orbBounds.y }
     desktopSurfaceMode = 'panel'
     orbShell.cancelDrag()
@@ -760,19 +763,23 @@ function setDesktopSurfaceMode(requestedMode) {
       orbBounds,
       workArea,
     }), false)
+    // Use the actual bounds: the window manager may adjust the requested size
+    // or position. A later native panel drag should follow its new position.
+    desktopPanelBounds = mainWindow.getBounds()
     mainWindow.show()
     mainWindow.focus()
     return desktopSurfaceMode
   }
 
-  // Restore the orb to the exact position it had before the panel opened.
-  // desktopOrbAnchorFromPanel re-derives the orb from the panel bounds, which
-  // is lossy: once the panel was clamped to the work area the original orb
-  // position is unrecoverable and the orb jumps. Only fall back to it when no
-  // anchor is remembered (e.g. first collapse of a freshly created window).
+  // A stationary panel restores the original orb, even if expansion was
+  // clamped at an edge. A moved panel keeps the existing follow-position behavior.
   let orbAnchor = null
   let anchorWorkArea = null
-  if (desktopOrbAnchor) {
+  if (
+    desktopOrbAnchor
+    && desktopPanelBounds?.x === bounds.x
+    && desktopPanelBounds?.y === bounds.y
+  ) {
     const anchorDisplay = orbPlacement.displayForPosition(desktopOrbAnchor)
     if (anchorDisplay) {
       const clamped = orbPlacement.clampToDisplay(desktopOrbAnchor, anchorDisplay)
@@ -791,6 +798,7 @@ function setDesktopSurfaceMode(requestedMode) {
     anchorWorkArea = workArea
   }
   desktopSurfaceMode = 'orb'
+  desktopPanelBounds = null
   mainWindow.setSkipTaskbar(true)
   mainWindow.setHasShadow(false)
   configureOrbWindow(mainWindow)
@@ -1202,6 +1210,7 @@ async function applyDesktopSettings(settings) {
   setupRequired = false
   lastRuntimeError = ''
   gatewayAccessToken = connection.credential
+  gatewayTransport = connection.transport || { fetchImpl: fetch, getTlsOptions: async () => ({}) }
   process.env.QWEN_AUDIO_AGENT_URL = appOrigin
   process.env.QWEN_AUDIO_ORB_STYLE = normalized.orbStyle
   process.env.QWEN_AUDIO_ORB_SKIN = normalized.orbSkin

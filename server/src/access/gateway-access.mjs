@@ -66,6 +66,7 @@ function secureRequest(req) {
 }
 
 export function isLoopbackRequest(req = {}) {
+  if (req.socket?.encrypted) return false
   // A loopback peer can be a reverse proxy. Forwarding metadata may only
   // remove the local exemption, never grant an identity or trusted origin.
   if (Object.keys(req.headers || {}).some(name => (
@@ -315,10 +316,11 @@ export class GatewayAccessManager {
     return configured || this.deviceRegistry.findToken(token)
   }
 
-  createPairingTicket({ ownerId = this.personalOwnerId } = {}) {
+  createPairingTicket({ ownerId = this.personalOwnerId, label } = {}) {
     const code = randomBytes(10).toString('base64url')
     const record = {
       codeHash: digest(code),
+      label: clean(label),
       ownerId: normalizeOwnerId(ownerId),
       expiresAt: this.now() + this.pairingTtlMs,
     }
@@ -340,7 +342,10 @@ export class GatewayAccessManager {
     const record = this.pairingTickets.get(codeHash)
     if (!record || record.expiresAt <= this.now()) return null
     this.pairingTickets.delete(codeHash)
-    return this.deviceRegistry.create({ ownerId: record.ownerId, device })
+    return this.deviceRegistry.create({
+      ownerId: record.ownerId,
+      device: record.label ? { ...device, label: record.label } : device,
+    })
   }
 
   issueCookie(res, identity, req) {

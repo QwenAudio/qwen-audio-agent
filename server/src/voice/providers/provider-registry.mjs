@@ -50,6 +50,7 @@ const CAPABILITY_FLAGS = [
   'toolOutputsBeforeResponse',
   'interruptionPlaysOut',
   'pacedOutputAudio',
+  'inputMuteOnSleep',
 ]
 
 const MODEL_CAPABILITY_FLAGS = [

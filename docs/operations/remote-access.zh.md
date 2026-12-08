@@ -6,11 +6,11 @@
 
 | 场景 | 网络准备 | 启动方式 |
 | --- | --- | --- |
-| 同一可信局域网 | 允许设备访问电脑端口；适合原生客户端 | `qwenaudio gateway --lan` |
+| 同一可信局域网 | 允许设备访问电脑端口；Gateway 使用普通 HTTP | `qwenaudio gateway --lan` |
 | 个人电脑跨网络访问 | 两端安装官方 Tailscale，加入同一 Tailnet | `qwenaudio gateway --tailnet` |
 | 自有 HTTPS 服务器 | 可信证书与支持 WebSocket 的反向代理 | 启动普通 Gateway，代理转发至它 |
 
-浏览器远程收音需要可信 HTTPS。普通局域网 HTTP 地址不能保证 WebUI 的麦克风可用；原生移动端可使用显式 LAN 连接。Gateway 主机需保持开机且不休眠。
+浏览器远程收音需要可信 HTTPS。移动端也需要 HTTPS，因为它使用设备凭据认证 WebSocket；移动端会拒绝直接使用局域网 HTTP 连接码。移动访问请使用 Tailnet 或可信 HTTPS 反向代理。Gateway 主机需保持开机且不休眠。
 
 ### 局域网
 
@@ -25,6 +25,7 @@ QWEN_AUDIO_GATEWAY_LAN_HOST=192.168.1.20
 ```
 
 替换为本机实际地址。不要把这个 HTTP 入口转发到公网。
+移动端不能使用此普通 HTTP 入口传递设备凭据；移动访问请改用下方的 Tailnet 或 HTTPS 方式。
 
 ### Tailnet
 

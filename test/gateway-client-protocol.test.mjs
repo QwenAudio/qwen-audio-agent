@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { GatewayServerEvent } from '../shared/protocol/realtime-events.mjs'
+import { GatewayClientEvent, GatewayServerEvent } from '../shared/protocol/realtime-events.mjs'
+import { normalizeAudioPlaybackDiagnostics } from '../shared/protocol/gateway-events.mjs'
 import {
   GATEWAY_CLIENT_IMPLEMENTED_CAPABILITIES,
   GATEWAY_CLIENT_KNOWN_CAPABILITIES,
@@ -24,6 +25,30 @@ function ids() {
   let value = 0
   return () => `evt_gateway_${++value}`
 }
+
+test('playback receipts carry optional numeric diagnostics without changing their lifecycle', () => {
+  for (const type of [GatewayClientEvent.PLAYBACK_STARTED, GatewayClientEvent.PLAYBACK_ENDED, GatewayClientEvent.PLAYBACK_CANCELLED]) {
+    const receipt = { type, event_id: 'receipt-1', responseId: 'response-1' }
+    assert.equal(normalizeGatewayClientProtocolMessage(receipt).responseId, 'response-1')
+    const parsed = normalizeGatewayClientProtocolMessage({ ...receipt, audioDiagnostics: {
+      chunkCount: 10, pcmDurationMs: 200, maxReceiveGapMs: 24,
+      startDelayMs: 405, maxScheduledAheadMs: 420, scheduleGapCount: 3,
+      maxScheduleGapMs: 4, contextSuspensionCount: 0, underrunCount: 0,
+      audio: 'must-not-reach-logs', transcript: 'must-not-reach-logs',
+    } })
+    const logFields = normalizeAudioPlaybackDiagnostics(parsed.audioDiagnostics)
+    assert.equal(logFields.chunkCount, 10)
+    assert.equal(Object.hasOwn(logFields, 'audio'), false)
+    assert.equal(Object.hasOwn(logFields, 'transcript'), false)
+    for (const audioDiagnostics of [null, 'invalid', { chunkCount: -1 }, { chunkCount: 1.5 },
+      { pcmDurationMs: Infinity }, { maxReceiveGapMs: NaN }, { chunkCount: 1e30 }]) {
+      const sanitized = normalizeGatewayClientProtocolMessage({ ...receipt, audioDiagnostics })
+      assert.equal(sanitized.responseId, receipt.responseId)
+      assert.equal(normalizeAudioPlaybackDiagnostics(sanitized.audioDiagnostics), undefined,
+        'invalid telemetry is omitted from logs without dropping a receipt')
+    }
+  }
+})
 
 test('publishes a frozen capability vocabulary and only advertises implemented stages', () => {
   assert.equal(GATEWAY_CLIENT_PROTOCOL_VERSION, '7.0.0')

@@ -440,6 +440,42 @@ test('state remains current when a bound request resolves without completing its
   assert.equal(h.task().status, 'running')
 })
 
+for (const status of ['approved', 'denied', 'cancelled']) {
+  test(`resolved permission reports ${status} as progress on the original delegation`, async t => {
+    const h = harness(t)
+    h.delegate()
+    await tick()
+    const task = h.task()
+    request(h, task.id, true)
+    await until(() => h.presented.length === 1)
+    const question = h.frontend.sends.at(-1)
+
+    h.runs.get(task.id).onEvent({ type: 'backend.permission.resolved', permission: { id: 'request-1', status } })
+    await tick()
+    const update = h.frontend.sends.at(-1)
+    assert.equal(update.kind, 'progress')
+    assert.equal(update.delegationId, question.delegationId)
+    assert.equal(update.taskId, task.id)
+    assert.equal(update.providerSessionId, 'cloud-session')
+    assert.equal(update.content, `task_id: ${task.id}\nstatus: running\npending_permission: false\npending_input: false\npermission_status: ${status}`)
+    assert.equal(h.task().status, 'running', 'resolving a permission is not task completion')
+    assert.equal(h.task().authorization, null)
+    assert.equal(h.frontend.sends.some(item => item.kind === 'result'), false)
+    assert.deepEqual(h.permissions, [], 'reporting a resolved permission cannot grant authorization')
+    assert.deepEqual(h.recorded, [])
+
+    h.runs.get(task.id).resolve({ content: 'The actual task result', continuation })
+    await h.manager.wait(task.id)
+    await until(() => h.frontend.sends.some(item => item.kind === 'result'))
+    const results = h.frontend.sends.filter(item => item.kind === 'result')
+    assert.equal(results.length, 1)
+    assert.equal(results[0].delegationId, question.delegationId)
+    assert.equal(results[0].taskId, task.id)
+    assert.match(results[0].content, /The actual task result/u)
+    assert.equal(h.recorded.length, 1)
+  })
+}
+
 test('resuming a completed task refreshes queued state before its next execution starts', async t => {
   const h = harness(t)
   h.runtime.syncTaskState()

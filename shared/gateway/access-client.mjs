@@ -41,11 +41,23 @@ export async function pairGatewayConnectionCode(pairingCode, {
   label = device?.label,
   profileStore,
   fetchImpl = globalThis.fetch,
+  createTransport,
   now = Date.now(),
 } = {}) {
   const active = assertGatewayPairingCodeActive(pairingCode, now)
   if (!profileStore?.save) {
     throw new TypeError('pairGatewayConnectionCode requires a connection profile store')
+  }
+  if (active.fingerprint) {
+    if (!createTransport) {
+      throw new Error('Pinned Gateway pairing requires a certificate-verifying transport')
+    }
+    const transport = await createTransport({
+      gatewayUrl: active.gateway_url,
+      fingerprint: active.fingerprint,
+      fetchImpl,
+    })
+    fetchImpl = transport.fetchImpl
   }
   const paired = await pairGatewayDevice(active.gateway_url, {
     code: active.pairing_code,
@@ -57,6 +69,7 @@ export async function pairGatewayConnectionCode(pairingCode, {
     device_id: paired.device.id,
     credential_ref: `gateway/${paired.device.id}`,
     client_instance_id: clientInstanceId,
+    ...(active.fingerprint ? { fingerprint: active.fingerprint } : {}),
     ...(label ? { label } : {}),
   }, paired.access_token)
   return { profile, owner_id: paired.owner_id }

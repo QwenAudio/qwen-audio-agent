@@ -77,11 +77,18 @@ final class LanTlsPlugin: CAPPlugin, CAPBridgedPlugin {
         return (url, LanSessionDelegate(host: host, fingerprint: fp))
     }
 
-    private func session(_ delegate: LanSessionDelegate) -> URLSession {
+    private func session(_ delegate: LanSessionDelegate, httpRequest: Bool = false) -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.urlCache = nil
         config.urlCredentialStorage = nil
+        if httpRequest {
+            // The first LAN request must survive the local-network permission
+            // prompt, but denying/ignoring it must not leave pairing busy forever.
+            config.waitsForConnectivity = true
+            config.timeoutIntervalForRequest = 10
+            config.timeoutIntervalForResource = 30
+        }
         return URLSession(configuration: config, delegate: delegate, delegateQueue: .main)
     }
 
@@ -91,11 +98,15 @@ final class LanTlsPlugin: CAPPlugin, CAPBridgedPlugin {
         request.httpMethod = call.getString("method") ?? "GET"
         request.allHTTPHeaderFields = call.getObject("headers") as? [String: String]
         request.httpBody = call.getString("body")?.data(using: .utf8)
-        let client = session(delegate)
+        let client = session(delegate, httpRequest: true)
         client.dataTask(with: request) { data, response, error in
             defer { client.finishTasksAndInvalidate() }
             guard error == nil, let response = response as? HTTPURLResponse else {
-                call.reject("LAN HTTPS connection failed", nil, error)
+                let code = (error as? URLError)?.code
+                let message = code == .timedOut || code == .notConnectedToInternet
+                    ? "无法连接局域网 Gateway，请允许本地网络访问并确认电脑在线，然后重试连接"
+                    : "LAN HTTPS connection failed"
+                call.reject(message, nil, error)
                 return
             }
             call.resolve(["status": response.statusCode,

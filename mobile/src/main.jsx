@@ -90,7 +90,10 @@ function MobileApp() {
     setBusy(true)
     try {
       const value = await scanGatewayPairingCode()
-      if (value) await pair(value)
+      if (value) {
+        setPairingCode(value)
+        await pair(value)
+      }
     } catch (error) {
       setStatus(error.message || '没有读到配对码')
     } finally {

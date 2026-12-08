@@ -112,8 +112,19 @@ public class LanTlsPlugin extends Plugin {
 
     @PluginMethod public void send(PluginCall call) {
         WebSocket ws = sockets.get(call.getString("id"));
-        if (ws != null && ws.send(call.getString("text"))) call.resolve();
+        // OkHttp acknowledges enqueueing, not transmission. Include its queue
+        // so the existing JS microphone backpressure also sees native writes.
+        if (ws != null && ws.send(call.getString("text"))) {
+            call.resolve(new JSObject().put("bufferedAmount", ws.queueSize()));
+        }
         else call.reject("LAN socket is closed");
+    }
+
+    @PluginMethod public void getBufferedAmount(PluginCall call) {
+        WebSocket ws = sockets.get(call.getString("id"));
+        // A close event may still be crossing the bridge after map removal.
+        // Let that event preserve the server's close code instead of failing a poll.
+        call.resolve(new JSObject().put("bufferedAmount", ws == null ? 0 : ws.queueSize()));
     }
 
     @PluginMethod public void close(PluginCall call) {

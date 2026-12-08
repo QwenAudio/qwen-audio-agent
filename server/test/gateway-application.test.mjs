@@ -170,10 +170,11 @@ function customTaskAnnouncementRuntime() {
 }
 
 test('LAN scan redeems once over HTTPS and the saved device reconnects over WSS', {
-  skip: process.env.QWA_TEST_LAN_TLS !== '1' || !selectLanAddress(), timeout: 15000,
+  skip: process.env.QWA_TEST_LAN_TLS !== '1', timeout: 15000,
 }, async t => {
-  const directory = mkdtempSync(join(tmpdir(), 'qwa-lan-scan-'))
   const host = selectLanAddress()
+  assert.ok(host, 'LAN TLS integration requires a reachable IPv4 interface')
+  const directory = mkdtempSync(join(tmpdir(), 'qwa-lan-scan-'))
   const application = createTestGatewayApplication({
     config: {
       ...config, lan: true, tailnet: false, gatewayLanHost: host, port: 0,
@@ -210,9 +211,9 @@ test('LAN scan redeems once over HTTPS and the saved device reconnects over WSS'
       || (cert.fingerprint256.replaceAll(':', '').toLowerCase() === pin
         ? undefined : new Error('Gateway fingerprint mismatch')),
   })
-  const request = (url, body, pin) => new Promise((resolve, reject) => {
+  const request = (url, body, pin, headers = {}) => new Promise((resolve, reject) => {
     const req = httpsRequest(url, {
-      ...tlsOptions(pin), method: 'POST', headers: { 'content-type': 'application/json' },
+      ...tlsOptions(pin), method: 'POST', headers: { 'content-type': 'application/json', ...headers },
     }, res => {
       let json = ''
       res.on('data', chunk => { json += chunk })
@@ -225,6 +226,10 @@ test('LAN scan redeems once over HTTPS and the saved device reconnects over WSS'
     /fingerprint mismatch/u)
   const profile = await pairMobileGateway(scan, { request })
   await assert.rejects(pairMobileGateway(scan, { request }), { code: 'pairing_invalid' })
+  const management = await request(`${gatewayUrl}/api/access/pairing-tickets`, {}, fingerprint, {
+    authorization: `Bearer ${profile.accessToken}`, host: `127.0.0.1:${port}`,
+  })
+  assert.equal(management.status, 403, 'TLS clients must not acquire local management access')
   const saved = parseMobileGatewayProfile(JSON.parse(JSON.stringify(profile)))
   for (const current of [profile, saved]) {
     const ws = new WebSocket(`wss://${host}:${port}/api/realtime?sessionId=lan-test`,

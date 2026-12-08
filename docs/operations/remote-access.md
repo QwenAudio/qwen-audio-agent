@@ -6,7 +6,7 @@ Remote clients handle input and output; the Gateway and Backend Agent run on the
 
 | Scenario | Network setup | Gateway command |
 | --- | --- | --- |
-| Same trusted LAN | Allow devices to reach the computer's port; suitable for native clients | `qwenaudio gateway --lan` |
+| Same trusted LAN | Allow devices to reach the computer's port; the Gateway provides HTTPS/WSS | `qwenaudio gateway --lan` |
 | Personal computer across networks | Install official Tailscale on both ends and join the same Tailnet | `qwenaudio gateway --tailnet` |
 | Your HTTPS server | Trusted certificate and a WebSocket-capable reverse proxy | Start a regular Gateway and proxy requests to it |
 
@@ -25,6 +25,8 @@ QWEN_AUDIO_GATEWAY_LAN_HOST=192.168.1.20
 ```
 
 Run `qwenaudio gateway pair` in a second terminal and scan the code in the updated mobile app. The app checks the Gateway certificate against the SHA-256 fingerprint in the QR before exchanging its single-use pairing code over HTTPS. It checks the certificate again for HTTP requests and realtime WSS connections. The Gateway keeps its certificate in its state directory across restarts. Scan a fresh code after an address or certificate change, or when upgrading an old HTTP profile.
+
+Use your actual local address. Do not forward the LAN endpoint to the public internet.
 
 ### Tailnet
 
@@ -63,7 +65,7 @@ qwenaudio gateway pair --endpoint https://voice.example.com --name "My phone"
 
 The endpoint contains only a scheme, host, and optional port—no path or query.
 
-For mobile LAN access, the QR contains an expiring `qwaudio://connect` pairing link. Tailnet and custom HTTPS endpoints use a direct `https://host/c#credential` link. Generate one code per device and keep it private. Browsers and clients that use the system trust store need a trusted HTTPS endpoint.
+For LAN access, the QR contains an expiring `qwaudio://connect` pairing link. The same link works with the existing Desktop import and TUI `connect` command; these clients save and verify its certificate fingerprint as well. Tailnet and custom HTTPS endpoints use a direct `https://host/c#credential` link. Generate one code per device and keep it private. WebUI in a browser still needs a trusted HTTPS endpoint.
 
 ## 3. Connect a Client
 

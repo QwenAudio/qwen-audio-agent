@@ -8,6 +8,13 @@ import {
 export const MOBILE_GATEWAY_PROFILE_KEY = 'mobile-gateway-profile'
 export const MOBILE_DEVICE_ID_KEY = 'mobile-device-id'
 
+function assertSecureMobileGatewayUrl(gatewayUrl) {
+  if (new URL(gatewayUrl).protocol === 'https:') return
+  const error = new Error('移动端连接需要可信的 HTTPS Gateway；请使用安全连接码重新配对')
+  error.code = 'mobile_gateway_requires_https'
+  throw error
+}
+
 export function parseMobileGatewayProfile(value) {
   if (!value || typeof value !== 'object') return null
   const gatewayUrl = String(value.gatewayUrl || '').trim()
@@ -36,6 +43,7 @@ export function parseMobileGatewayProfile(value) {
 }
 
 export function mobileGatewayTransport(profile) {
+  if (profile?.gatewayUrl) assertSecureMobileGatewayUrl(profile.gatewayUrl)
   const parsed = parseMobileGatewayProfile(profile)
   if (!parsed) throw new TypeError('complete mobile Gateway profile is required')
   return {
@@ -57,11 +65,7 @@ export async function pairMobileGateway(pairingUrl, {
   if (decoded.kind === 'direct') {
     const direct = decoded.connection
     const gatewayUrl = gatewayOriginFromWebSocketUrl(direct.websocket_url)
-    if (!gatewayUrl.startsWith('https://')) {
-      const error = new Error('请重新扫描电脑上生成的 HTTPS 局域网连接码')
-      error.code = 'mobile_gateway_endpoint_unsafe'
-      throw error
-    }
+    assertSecureMobileGatewayUrl(gatewayUrl)
     return parseMobileGatewayProfile({
       gatewayUrl,
       accessToken: direct.access_token,
@@ -73,11 +77,7 @@ export async function pairMobileGateway(pairingUrl, {
   if (typeof request !== 'function') throw new TypeError('pairing request is required')
   const pairingCode = assertGatewayPairingCodeActive(decoded.connection)
   const gateway = new URL(pairingCode.gateway_url)
-  if (gateway.protocol !== 'https:') {
-    const error = new Error('移动端只连接 HTTPS Gateway，请先在电脑上开启远程访问')
-    error.code = 'mobile_gateway_requires_https'
-    throw error
-  }
+  assertSecureMobileGatewayUrl(gateway.href)
   const id = String(deviceId || '').trim() || `mobile_${randomUUID()}`
   const response = await request(`${gateway.origin}/api/access/pair`, {
     code: pairingCode.pairing_code,

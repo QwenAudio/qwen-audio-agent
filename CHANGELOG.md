@@ -4,7 +4,14 @@
 
 ### 新增功能
 
-- 手机与电脑连接同一 Wi-Fi 时，`qwenaudio gateway --lan` 支持扫码通过 HTTPS 配对并通过 WSS 重连。升级旧 HTTP 配置时，用新版 App 重新扫码一次。
+- 新增可选的 `specstream` Web Search 预设：以 fast 档调用 SpecStream MCP 的 `search_web` 工具，需配置 `SPECSTREAM_API_KEY`，
+  未配置时不发出请求；预设不读取自定义 MCP 的地址、Token 和工具名，默认 360 搜索不变。MCP 搜索结果另识别 `sources`
+  数组、`site` 站点名与 `num` 数量参数。
+
+### 修复与改进
+
+- 修复手机与电脑连接同一 Wi-Fi 时的局域网扫码连接：`qwenaudio gateway --lan` 自动提供
+  HTTPS/WSS，客户端根据连接码校验证书并完成配对；旧 HTTP 配置需用新版客户端重新配对。
 
 ## 2.2.0
 

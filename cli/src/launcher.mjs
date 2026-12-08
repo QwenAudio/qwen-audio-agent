@@ -51,6 +51,7 @@ import {
   encodeGatewayPairingCode,
 } from '../../shared/gateway/remote-access.mjs'
 import { GatewayConnectionProfileStore } from '../../shared/gateway/connection-profiles.mjs'
+import { createNodeGatewayTransport } from '../../shared/gateway/node-transport.mjs'
 import { createPrivateFileGatewayCredentialStore } from '../../shared/gateway/file-credential-store.mjs'
 import { launchWebUi } from './webui.mjs'
 import { acquireCliInstance } from './instance-lock.mjs'
@@ -79,6 +80,7 @@ async function runMinimal(options) {
   await runTui({
     url: options.url,
     accessToken: options.accessToken,
+    gatewayTransport: options.gatewayTransport,
     sessionId: options.sessionId,
     audioMode: options.audioMode,
     takeover: options.takeover,
@@ -263,9 +265,9 @@ export async function main(argv, {
   prepareRuntime = options => ensureRuntime(options, { root, env }),
   checkWebRtcDependencies = requireWebRtcDependencies,
   inspectWebRtc = (url, accessToken) => readWebRtcConfiguration(url, { accessToken }),
-  inspectGateway = (url, accessToken = '') => readGatewayHealth(
+  inspectGateway = (url, accessToken = '', fetchImpl = fetch) => readGatewayHealth(
     url,
-    fetch,
+    fetchImpl,
     { accessToken },
   ),
   issueDeviceCredential = (url, label, endpoint) => issueGatewayDevice(url, {
@@ -292,6 +294,7 @@ export async function main(argv, {
     }),
   }),
   pairConnectionCode = pairGatewayConnectionCode,
+  createGatewayTransport = createNodeGatewayTransport,
   saveDirectConnection = saveGatewayDirectConnection,
   renderPairingQr = value => QRCode.toString(value, {
     type: 'terminal',
@@ -318,6 +321,7 @@ export async function main(argv, {
     if (saved?.credential) {
       options.url = saved.profile.gateway_url
       options.accessToken = saved.credential
+      options.fingerprint = saved.profile.fingerprint
     }
   }
   if (
@@ -347,6 +351,7 @@ export async function main(argv, {
         profileId: 'cli-default',
         label: 'Remote Gateway',
         profileStore: connectionProfiles,
+        createTransport: createGatewayTransport,
     }
     const paired = decoded.kind === 'direct'
       ? await saveDirectConnection(decoded.connection, connectionOptions)
@@ -700,7 +705,12 @@ export async function main(argv, {
     }
   }
 
-  const health = await inspectGateway(options.url, options.accessToken)
+  options.gatewayTransport = await createGatewayTransport({
+    gatewayUrl: options.url,
+    fingerprint: options.fingerprint,
+  })
+  await options.gatewayTransport.getTlsOptions()
+  const health = await inspectGateway(options.url, options.accessToken, options.gatewayTransport.fetchImpl)
   if (!health) {
     throw new Error(
       `Gateway 未运行：${options.url}。请先执行 qwenaudio gateway`,

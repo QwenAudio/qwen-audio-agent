@@ -55,6 +55,7 @@ export const GatewayConnectionProfileSchema = z.object({
   device_id: IdentifierSchema,
   credential_ref: IdentifierSchema,
   client_instance_id: IdentifierSchema,
+  fingerprint: z.string().regex(/^[0-9a-f]{64}$/u).optional(),
   label: z.string().trim().min(1).max(128).optional(),
 }).strict()
 

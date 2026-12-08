@@ -196,3 +196,18 @@ test('uses the larger side and caps the stack when neither side fits', () => {
   assert.equal(result.bounds.y, 0)
   assert.equal(result.bounds.height, 554)
 })
+
+test('re-deriving the orb from a clamped panel is lossy near the left edge', () => {
+  // The panel grows leftwards from the orb's right edge and is clamped to the
+  // work area. When the orb sits near the left edge the panel is pushed back
+  // to workArea.x, so desktopOrbAnchorFromPanel can no longer recover the true
+  // orb position -- this is why setDesktopSurfaceMode must remember the anchor
+  // before expanding instead of deriving it back from the panel bounds.
+  const orbBounds = { x: 40, y: 120, width: DESKTOP_ORB_WIDTH, height: DESKTOP_ORB_HEIGHT }
+  const panel = desktopConversationPanelBounds({ orbBounds, workArea })
+  assert.equal(panel.x, workArea.x, 'panel is clamped to the left work-area edge')
+  const recovered = desktopOrbAnchorFromPanel({ bounds: panel, workArea })
+  assert.notEqual(recovered.x, orbBounds.x, 'orb position is not recoverable from the panel')
+  assert.equal(recovered.x, workArea.x + DESKTOP_PANEL_WIDTH - DESKTOP_ORB_WIDTH,
+    'recovered orb jumps to the right edge of the clamped panel')
+})

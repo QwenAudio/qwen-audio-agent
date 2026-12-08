@@ -73,6 +73,8 @@ const ENGLISH = {
   '显示快捷键': 'Show shortcut',
   '点击后按下新的快捷键': 'Click, then press a new shortcut',
   '恢复默认快捷键': 'Restore default shortcut',
+  '语音开关快捷键': 'Voice toggle shortcut',
+  '全局生效，随时开/关麦克风监听': 'Works globally: turn microphone listening on/off anytime',
   '语言': 'Language',
   '跟随系统': 'System default',
   '中文': '中文',
@@ -127,6 +129,7 @@ const ENGLISH = {
   '配置已应用，Gateway 已启动。': 'Settings applied. Gateway started.',
   '请按快捷键…': 'Press a shortcut…',
   '这个显示快捷键已被其他应用占用，点击重新设置': 'This shortcut is used by another app. Click to change it.',
+  '这个语音开关快捷键已被其他应用占用，点击重新设置': 'This voice toggle shortcut is used by another app. Click to change it.',
   '该后台需要通过官方脚本安装，执行前会再次确认': 'This backend uses its official install script and will ask for confirmation.',
   '一键安装到本机': 'Install on this computer',
   '打开该 Agent 自己提供的配置入口': 'Open the configuration provided by this Agent',
@@ -143,6 +146,7 @@ const ENGLISH = {
   '读取设置失败': 'Failed to load settings',
   '无法打开配置入口': 'Could not open configuration',
   '无法开始录制显示快捷键': 'Could not start shortcut recording',
+  '无法开始录制语音开关快捷键': 'Could not start voice toggle shortcut recording',
   '请使用 Command/Ctrl 或 Alt 组合键，也可以直接使用 F1–F24。': 'Use a Command/Ctrl or Alt shortcut, or press F1–F24 directly.',
   '步骤': 'Step',
   '完成': 'complete',
@@ -204,6 +208,7 @@ export function localizeDesktopError(value, translate) {
     [/^Invalid Gateway pairing payload$/, 'Invalid Gateway connection code'],
     [/^Gateway pairing code has expired$/, 'Gateway connection code has expired'],
     [/^这个显示快捷键已被其他应用占用，请选择另一个$/, 'This shortcut is used by another app. Choose another one.'],
+    [/^这个语音开关快捷键已被其他应用占用，请选择另一个$/, 'This voice toggle shortcut is used by another app. Choose another one.'],
     [/^请填写外部后台服务地址$/, 'Enter the external backend service URL'],
   ]
   if (translate('设置') === '设置') return text

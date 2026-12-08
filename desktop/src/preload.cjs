@@ -56,6 +56,21 @@ contextBridge.exposeInMainWorld('qwenAudioAgentDesktop', {
   resumeWakeShortcut: () => ipcRenderer.invoke(
     'qwen-audio-agent:wake-shortcut-resume',
   ),
+  pauseMicToggleShortcut: () => ipcRenderer.invoke(
+    'qwen-audio-agent:mic-toggle-shortcut-pause',
+  ),
+  resumeMicToggleShortcut: () => ipcRenderer.invoke(
+    'qwen-audio-agent:mic-toggle-shortcut-resume',
+  ),
+  onMicToggle: callback => {
+    if (typeof callback !== 'function') return () => {}
+    const listener = () => callback()
+    ipcRenderer.on('qwen-audio-agent:mic-toggle', listener)
+    return () => ipcRenderer.removeListener(
+      'qwen-audio-agent:mic-toggle',
+      listener,
+    )
+  },
   onLifecycle: callback => {
     if (typeof callback !== 'function') return () => {}
     const listener = (_event, lifecycle) => callback(lifecycle)

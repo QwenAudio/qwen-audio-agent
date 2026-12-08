@@ -9,6 +9,7 @@ import { createOrbPlacement } from '../src/orb-placement.mjs'
 // algorithm. BrowserWindow and screen are stubs: these are main-process policy
 // regressions, not native-window/UI tests.
 const mainSource = readFileSync(new URL('../src/main.mjs', import.meta.url), 'utf8')
+  .replace(/\r\n/g, '\n')
 
 function sourceBetween(startMarker, endMarker) {
   const start = mainSource.indexOf(startMarker)

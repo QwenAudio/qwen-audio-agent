@@ -15,6 +15,32 @@ export const GatewayEventEnvelopeSchema = z.object({
   type: z.string().min(1),
 }).passthrough()
 
+// Optional, numeric-only client observations. Invalid diagnostics must not
+// invalidate a real playback receipt or leak arbitrary client data into logs.
+const AudioDiagnosticNumber = z.number().finite().nonnegative().max(Number.MAX_SAFE_INTEGER)
+const AudioDiagnosticCount = AudioDiagnosticNumber.int()
+export const GatewayAudioPlaybackDiagnosticsSchema = z.object({
+  chunkCount: AudioDiagnosticCount.optional(),
+  pcmDurationMs: AudioDiagnosticNumber.optional(),
+  maxReceiveGapMs: AudioDiagnosticNumber.optional(),
+  startDelayMs: AudioDiagnosticNumber.optional(),
+  maxScheduledAheadMs: AudioDiagnosticNumber.optional(),
+  scheduleGapCount: AudioDiagnosticCount.optional(),
+  maxScheduleGapMs: AudioDiagnosticNumber.optional(),
+  contextSuspensionCount: AudioDiagnosticCount.optional(),
+  underrunCount: AudioDiagnosticCount.optional(),
+})
+
+export function normalizeAudioPlaybackDiagnostics(value) {
+  const parsed = GatewayAudioPlaybackDiagnosticsSchema.safeParse(value)
+  return parsed.success && Object.keys(parsed.data).length ? parsed.data : undefined
+}
+
+const OptionalAudioDiagnosticsSchema = z.preprocess(
+  normalizeAudioPlaybackDiagnostics,
+  GatewayAudioPlaybackDiagnosticsSchema.optional(),
+)
+
 export const GatewayArtifactPartSchema = z.union([
   z.object({
     text: z.string(),
@@ -218,13 +244,16 @@ const GatewayClientPayloadSchemas = Object.freeze({
   [GatewayClientEvent.INPUT_MESSAGE]: GatewayInputMessagePayloadSchema,
   [GatewayClientEvent.PLAYBACK_STARTED]: z.object({
     responseId: z.string().min(1),
+    audioDiagnostics: OptionalAudioDiagnosticsSchema,
   }).passthrough(),
   [GatewayClientEvent.PLAYBACK_ENDED]: z.object({
     responseId: z.string().min(1),
+    audioDiagnostics: OptionalAudioDiagnosticsSchema,
   }).passthrough(),
   [GatewayClientEvent.PLAYBACK_CANCELLED]: z.object({
     responseId: z.string().min(1),
     reason: z.string().optional(),
+    audioDiagnostics: OptionalAudioDiagnosticsSchema,
   }).passthrough(),
 })
 

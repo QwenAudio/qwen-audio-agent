@@ -77,7 +77,7 @@ export class SessionTaskCoordinator {
   canDeliver() {
     const state = this.presentation.state()
     return !this.closed && state.ready && state.outputEnabled
-      && !state.sleeping && !state.waking
+      && !state.sleeping && !state.waking && state.nativeTaskDelivery !== true
   }
 
   scheduleRetry() {
@@ -183,6 +183,9 @@ export class SessionTaskCoordinator {
     if (task.sessionId !== this.sessionId) return
     this.onTaskEvent(event)
     const state = this.presentation.state()
+    // Native delegation delivers task facts through its provider protocol.
+    // Keep the same UI events, but do not enqueue a second Realtime announcement.
+    if (state.nativeTaskDelivery === true) return
     if (event.type === TaskDomainEvent.UPDATED && event.message
       && task.authorization?.status !== 'pending' && task.inputRequest?.status !== 'pending'
       && state.outputEnabled && !state.sleeping && !state.waking) {

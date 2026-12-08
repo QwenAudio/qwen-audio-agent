@@ -21,7 +21,7 @@ export function phaseForTask(task) {
 }
 
 export function taskIsActive(task) {
-  return ['submitted', 'working', 'auth_required', 'active']
+  return ['submitted', 'working', 'auth_required', 'input_required', 'active']
     .includes(task?.workState)
 }
 
@@ -51,6 +51,24 @@ export function taskDeliverySettled(task) {
   )
 }
 
+// A completed status card need not wait for a local speech receipt when no
+// local notification was scheduled (e.g. native Live delegation). This is only
+// presentation policy, not evidence that the result was spoken or heard.
+export function taskCanAutoDismiss(task) {
+  return (task?.status ?? task?.phase) === 'completed'
+    && task.notificationStatus === 'none'
+    && !taskHasArtifacts(task)
+}
+
+export function removeAutoDismissedTask(tasks, completed) {
+  return tasks.filter(task => (
+    task.id !== completed.id
+    || !taskCanAutoDismiss(task)
+    || (task.revision || 0) !== (completed.revision || 0)
+    || (task.completedAt ?? null) !== (completed.completedAt ?? null)
+  ))
+}
+
 export function removeTaskInPhase(tasks, taskId, phase) {
   return tasks.filter(task => (
     task.id !== taskId || task.phase !== phase
@@ -58,7 +76,9 @@ export function removeTaskInPhase(tasks, taskId, phase) {
 }
 
 export function taskLabel(task) {
+  if (task.phase === 'cancelling') return t('正在取消')
   if (task.authorization?.status === 'pending') return t('等待你的确认')
+  if (task.inputRequest?.status === 'pending' || task.workState === 'input_required') return t('等待你的回答')
   if (task.phase === 'scheduled') return t('已安排')
   if (task.phase === 'failed') return t('处理失败')
   if (task.phase === 'cancelled') return t('已取消')
@@ -66,7 +86,6 @@ export function taskLabel(task) {
   if (task.phase === 'queued') return t('排队中')
   if (task.phase === 'delegated') return t('进行中')
   if (task.phase === 'finalizing') return t('正在整理结果')
-  if (task.phase === 'cancelling') return t('正在取消')
   if (task.phase === 'completed') return t('处理完成')
   if (task.phase === 'responding') return t('正在回复')
   return t('进行中')
@@ -92,15 +111,21 @@ function latestVisibleActivity(activity = []) {
 }
 
 export function taskDetail(task) {
+  if (task.cancelError) return task.cancelError
+  if (task.phase === 'cancelling') return t('正在等待后台确认停止')
   if (task.authorization?.status === 'pending') {
     return task.authorization.summary || t('后台正在请求执行权限')
+  }
+  if (task.inputRequest?.status === 'pending') {
+    const fields = Object.values(task.inputRequest.schema?.properties || {})
+      .map(field => field?.title || field?.description).filter(Boolean)
+    return fields.join('；') || task.inputRequest.prompt || t('后台需要补充信息')
   }
   if (task.phase === 'scheduled') return taskScheduleDetail(task)
   if (task.error) return task.error
   if (task.phase === 'cancelled') return t('这项工作已停止')
   if (task.phase === 'queued') return task.objective
   if (task.phase === 'finalizing') return t('项目结果已返回，协调 Agent 正在整理')
-  if (task.phase === 'cancelling') return t('正在等待后台确认停止')
   if (task.phase === 'responding') return t('结果已经返回，正在准备语音回复')
   if (task.phase === 'completed') return task.result || t('结果已经发送')
   if (task.phase === 'disconnected') return t('正在等待与后台重新连接')
@@ -212,6 +237,9 @@ export function taskView(task, previous = {}) {
     ),
     elapsedMs: task.elapsedMs || 0,
     phase: phaseForTask(task),
+    ...Object.fromEntries(['revision', 'completedAt', 'notificationStatus', 'workState', 'inputRequest']
+      .filter(key => Object.hasOwn(task, key) || Object.hasOwn(previous, key))
+      .map(key => [key, Object.hasOwn(task, key) ? task[key] : previous[key]])),
     turnId: task.turnId,
     ...(
       Object.hasOwn(task, 'schedule') || Object.hasOwn(previous, 'schedule')

@@ -45,9 +45,8 @@ QWEN_AUDIO_WEB_SEARCH_PROVIDER=parallel
 配置地址与 Token。
 
 内置的 [SpecStream](https://specstream.ai/docs) 预设连接 SpecStream MCP 服务
-（`https://api.specstream.ai/mcp`），以 fast 档调用其 `search_web` 工具，约一秒返回
-结果。该预设需要 API Key；新账号自带 10 美元额度，一次不超过 10 条结果的 fast 搜索
-费用为 0.001 美元：
+（`https://api.specstream.ai/mcp`），以 fast 档调用其 `search_web` 工具。该预设需要
+API Key，当前计费与使用限制请以[官方服务文档](https://specstream.ai/docs/search-api)为准：
 
 ```dotenv
 QWEN_AUDIO_WEB_SEARCH_PROVIDER=specstream

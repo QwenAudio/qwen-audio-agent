@@ -1,103 +1,114 @@
 # GPT-Live 1（OpenAI Live API）
 
-qwen-audio-agent 可以把 OpenAI 的 GPT-Live 1 作为云端语音前台。它是走 Live API 的全双工语音模型，
-与 `gpt-live` 使用的 Realtime API 是两套协议：边听边说，把推理和工具调用委托给一个 Responses 模型。
-Gateway 仍负责前台工具、记忆、提醒、任务委派和后台 Agent 编排。
+GPT-Live 1 负责全双工语音对话。本集成采用 **Client 委派模式**：Gateway 把委派请求交给已配置的后台 Agent，
+再把进度、追问和结果回传给 Live 会话，不使用 OpenAI 托管的 Responses 委派。
 
 ## 配置
 
 编辑 `qwenaudio config` 显示的用户配置文件：
 
 ```dotenv
-QWEN_AUDIO_REALTIME_PROVIDER=gpt-live-1
+QWEN_AUDIO_REALTIME_PROVIDER=openai
 QWEN_AUDIO_REALTIME_API_KEY=your-openai-key
 QWEN_AUDIO_REALTIME_MODEL=gpt-live-1
 QWEN_AUDIO_REALTIME_URL=
 QWEN_AUDIO_REALTIME_VOICE=
+
+# 示例：选择已经安装并完成登录的后台 Agent。
+AGENT_PROTOCOL=qoder
+QWEN_AUDIO_AGENT_BACKEND_PERMISSION_MODE=native
 ```
+
+先选择并配置一个[后台 Agent](../backends/overview.zh.md)。执行委派任务需要后台可用；选择 `none` 时，
+仅保留 Live 模型自身的对话能力，不会自动切换为云端后台执行。
 
 | 可选配置 | 默认值 | 说明 |
 | --- | --- | --- |
 | `QWEN_AUDIO_REALTIME_URL` | `wss://api.openai.com/v1/live/sessions` | Live API WebSocket 端点 |
-| `QWEN_AUDIO_REALTIME_MODEL` | `gpt-live-1` | 语音模型；从框架[受支持模型](../configuration/frontend.zh.md#选择受支持模型)中选择 |
-| `QWEN_AUDIO_REALTIME_VOICE` | 空 | 使用服务默认音色（`marin`），或填写模型支持的音色 |
-| `GPT_LIVE_1_DELEGATION_MODEL` | `gpt-6-luna` | 负责推理并调用 Gateway 工具的 Responses 模型 |
+| `QWEN_AUDIO_REALTIME_VOICE` | 空 | 使用服务默认音色，或填写支持的音色 |
 
-Live API 不标出轮次和 response 边界，Adapter 按下列时间参数划分。默认值是依据真实会话定的暂定值，
-可按部署调整。单位为毫秒，取值限制在 100–10,000；非数字的值会被忽略。
+必须显式选择 `gpt-live-1`，因为 `openai` 的默认模型是 `gpt-realtime-2.1`。
+模型定义会选择内部 `openai-live` Adapter，用户无需另行配置协议。
+手动编辑文件从 Realtime 切换时，应清空或替换地址和音色覆盖。
+原有的 `GPT_LIVE_1_DELEGATION_MODEL` 配置不再使用。
 
-| 时间参数 | 默认值 | 说明 |
-| --- | --- | --- |
-| `GPT_LIVE_1_OUTPUT_IDLE_MS` | `1500` | 模型的语音和文字安静多久算一段回答说完 |
-| `GPT_LIVE_1_WORD_GAP_MS` | `600` | 打断后，模型的字之间隔多久算开始下一段回答 |
-| `GPT_LIVE_1_INPUT_SEGMENT_GAP_MS` | `1200` | 用户语音间隔超过它，后面的话算新的一句 |
-| `GPT_LIVE_1_INPUT_IDLE_MS` | `2000` | 安静多久算用户这句话说完 |
-
-桌面端在 **语音前台 → GPT-Live 1** 下暴露服务地址、API Key、模型、音色四个字段。
+桌面端选择 **语音前台 → OpenAI → GPT-Live 1** 即可配置。
 终端 Gateway 修改文件后需重启；若是已安装的后台服务，执行 `qwenaudio gateway restart`。
 
-## 集成边界
+### 可选时间参数
 
-- Adapter 经 WebSocket 使用 Live API：先发 `session.start`，Bearer 认证，单声道 24 kHz PCM16。
-  按 OpenAI Live 提示指南的建议，语音模型拿简短人设和 policy，被委托模型拿前台指令和 Gateway 工具。
-  近期文字历史以 `session.input` 注入。不协商实时视觉帧。
-- 工具结果用 `response.item.create` 回传，发起调用的 response 在之后的 `response.create` 上续一次。
-  执行失败的调用或被拒收的结果，以失败输出作答。
-- 简短播报经 `session.commentary.append` 说出；任务结果、权限请求和文字输入送到被委托模型。
-- 回答和用户轮次按上面的时间参数分组，用户第一个字转写出来才开新一轮。
-- 语音边说边发，客户端先缓冲再播放，连本机 Gateway（例如桌面版）时也一样。
-- 打断不切断播放：OpenAI 的服务端控制指南把是否拦截模型音频交给应用决定，本 Adapter 不拦截。插话、打字或点停止后，
-  模型已经生成的语音继续播完，模型随即停下，后端工作照常进行。
-  模型说话时打字、或点停止，模型听不到，因此还会发 `session.instructions.append` 让它停止说话。
-- 是否回复某一轮由语音模型决定；没有得到回复的轮次在回复超时后释放，不报错。权限请求和后台追问
-  只能由 Gateway 询问之后才开始的轮次回答。权限决定在转写到达后再次检查；用户开始新一轮或明确停止时，
-  旧轮次的决定失效。
-- 被打断的回答，字幕随它播完继续补全。用户字幕定稿后才到的字不再显示。提问的字晚于它的回答开始才到时，
-  这一轮从那里开始，回答的其余部分作为它的回复。
-- 点停止后，回答播放到模型安静为止。之后模型说的内容不播放，直到用户开口或打字，或 Gateway 有新内容要说；
-  这时模型若还在说，就从当前位置接着播，按被打断的回答处理。
-- 握手返回 429 或达到并发会话上限按容量繁忙处理；Key 无效或找不到模型时语音连接被阻断。服务端
-  因内容关闭会话后，Gateway 重连并把这一轮排除出历史；其他错误只让当前这一轮失败。
+Live 连续传输音频与转写片段，不提供 Realtime 风格的轮次边界。这些参数控制本地字幕和播放分段，
+不用于判断后台任务是否完成。单位为毫秒，限制在 100–10,000；非数字的值会被忽略。
 
-## 语言
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `GPT_LIVE_1_OUTPUT_IDLE_MS` | `1500` | 输出安静多久后结束一段展示中的回答 |
+| `GPT_LIVE_1_WORD_GAP_MS` | `600` | 打断后用于区分新回答的文字间隔 |
+| `GPT_LIVE_1_INPUT_SEGMENT_GAP_MS` | `1200` | 用于区分用户语句的语音间隔 |
+| `GPT_LIVE_1_INPUT_IDLE_MS` | `2000` | 输入安静多久后结束当前用户语句 |
 
-GPT-Live 1 倾向于说指令所用的语言；OpenAI 的 Live 提示词指南要求用希望助手说的语言来写提示词。
-共享的前台提示词、人设和 Gateway 工具描述都是中文，所以助手默认说中文，用户说英文时也是如此。
-要面向英文用户，需要把它们全部翻译成英文：
+## 任务执行与授权
 
-- 前台提示词和人设（`config/frontend-agent/PROMPT.md`、`ASSISTANT.md`）；
-- `server/src/frontend/tools/`、`server/src/memory/tools.mjs` 和 `server/src/knowledge/tools.mjs`
-  中的工具描述；
-- 模型收到的 Gateway 文本，例如任务和播报文本；
-- 并把客户端 locale 设为 `en-US`。
+```text
+语音请求 → GPT-Live 原生委派
+         → Gateway 任务 → 已配置的后台 Agent
+         ← 进度 / 权限请求 / 结果
+         → Live 上下文更新或语音播报
+```
 
-以上全部换成英文后，用英文语音提问，语音回答和后端回答都是英文。
+- **原生委派替代此模型的 `spawn_thinking` 入口。**云端委派事件只有标识和时间位置，不包含任务正文；
+  Gateway 根据转写与对话上下文组织后台请求。缺失或不完整的输入不能成为授权依据。
+- **Gateway 仍管理任务。**任务状态、取消、授权和持久化结果继续使用现有任务系统。
+  打断语音不等于取消后台执行。
+- **通过客户端控件明确授权。**在桌面端或 WebUI 的权限卡片中操作，或在 TUI 使用
+  `/approve [permission_id]`、`/reject [permission_id]`。有多个待确认请求时需填写展示的权限 ID；
+  `/approve` 仅授权所选任务，不授予整个会话权限。决定直接交给 Gateway 和等待中的后台，
+  无需再次调用模型。本版说出或输入“同意”均不会批准权限请求。
+  切换到 GPT-Live 不会开启自动授权，也不会改变已配置的后台权限策略。
+- **等待追问不等于执行完成。**桌面悬浮卡会显示“等待你的回答”，点击“回答问题”打开
+  对话面板填写；WebUI 可直接在任务下填写。停止工作使用“取消任务”，口头表达不会自动取消后台执行。
+- **不向 GPT-Live 注册前台工具。**后台使用自己的工具及已配置的能力；Gateway 原有的前台搜索、
+  记忆、提醒、MCP/OpenAPI 和客户端操作工具不会自动转移到后台。
+  任务管理使用客户端控件，本集成不承诺对这些前台专属功能的语音控制。
 
-## 已知限制
+卡片操作参见[任务与权限](../guides/tasks.zh.md)，现有权限策略参见[后台权限模式](../configuration/backend.zh.md#后台权限模式)。
 
-- **插话延迟。**用户第一个字转写出来才能得知插话，比开口晚约 1 秒；在此之前上一段回答会继续播放。
-- **停止依赖模型配合。**点停止会让模型停止说话；被停的回答播放到模型安静为止，所以模型如果继续说下去，
-  在它停顿之前都会听到。
-- **打断后播完。**模型停下前已经生成的语音（一两秒）仍会播出：插话时与用户的话重叠，打字或点停止时
-  在其后播出。用户只插一句很短的话时，说完后可能还会听到一点。
-- **语音触发的桌面操作。**语音模型手里没有工具，由它决定是否交给后台。用语音要求桌面操作（例如休眠），它可能只口头答应而不执行，
-  在它说话时尤其如此。直接说出要做什么（如"把悬浮球关掉""隐藏一下"）比"你可以退下了"更容易生效，但不保证每次都行；
-  用文字输入则会调用对应工具。
-- **后台一次只答一件。**后台回答进行中时，打字输入和播报要等它完成才发出；Live API 也逐个执行委派，
-  所以在一段很长的后台回答期间提的问题，即使先点了停止，也要等它结束才得到回答。
-- **开麦前打字。**Live API 需要持续的输入音频。麦克风还没发出过任何音频时（例如一打开就闭麦）打字提问，闭麦期间不会说出回答，
-  开麦后一般几秒内说出来；只要之前有过麦克风音频，闭麦时打字会立即回答。
-- **播报送达。**播报在收到确认或后端 response 完成时算送达；Live API 没有更晚的信号与这段语音对应。
-- **空闲会话。**Live API 按秒计费直到会话关闭，后端用量另计。闭麦和休眠不会关闭会话，关闭页面或
-  应用才会。空闲会话自动关闭是后续工作。
+## 提示词结构
 
-## 验证边界
+Live 的精简规则保存在 `config/frontend-agent/LIVE_PROMPT.md`，与工具调用式前台的
+`PROMPT.md` 分开维护；两者复用相同的人设、已提供的记忆上下文和运行环境上下文。
+Live 不包含调用其无法使用的前台工具的指令。需要自定义时，在
+`QWEN_AUDIO_AGENT_FRONTEND_PROMPT_DIR` 下放置 `LIVE_PROMPT.md`；缺少此文件时使用内置
+Live 规则，已存在但为空或不可读的文件则报错。
 
-本地测试用注入时钟驱动 Adapter；共享行为测试用原生 Live fixture 运行它，合成的用户轮次也经真实的
-输入运行时验证。线上模型行为、音色、延迟、配额及地域可用性以 OpenAI 当前 Live API 文档为准。
+## 输入与结果回传
+
+- **语音：**WebSocket 使用 Bearer 认证，上下行均为单声道 24 kHz PCM16。
+  近期文字历史在会话启动时传入。
+- **文字和文件：**文字请求直接交给已配置的后台，简短文本摘要同步到 Live 上下文。
+  请把问题和相关图片、文件同次提交；附件按后台支持的能力传递，不走 GPT-Live 图像输入接口。
+  本集成暂不支持后续语音引用历史附件，Gateway 不会自动把全部历史文件交给后台。
+- **进度与结果：**无需立即播报的进度使用 `session.thinking.append`，需要自然表达的内容使用
+  `session.commentary.append`。云端发起的任务保留对应委派 ID；本地发起的工作使用空委派 ID。
+  收到 append 回执只代表上下文被接收，不代表用户已经听到结果。
+  每次回传材料按上游长度限制做保守截断；完整结果保留在本地任务记录中。
+- **自然插话：**Live 模型控制连续语音输出，已经生成的音频继续播放，不套用 Realtime 的语音起始清空逻辑。
+  文字输入和明确的停止操作可以要求模型停播，但不取消后台任务。
+
+## 限制与验证边界
+
+- 尚未实现口头授权。后台可能请求权限时，应使用具备权限确认控件的客户端。
+- TUI 暂不支持后台结构化追问的表单答复，请在桌面端或 WebUI 任务卡片中填写。
+- GPT-Live 不直接接收图片，本集成不协商实时视觉帧；后台能否理解图片取决于所选 Agent。
+- 音频与转写时序受上游服务影响。本地轮次分段不是“用户已听到”或“操作已完成”的协议保证。
+- Live 连接保持打开时，即使麦克风静音也可能产生服务费用；后台用量另计。
+
+本地测试覆盖 Client 会话配置、委派与回传事件、任务隔离、明确授权，以及原有 Realtime 行为不受影响。
+测试不替代账号可用性、模型行为、延迟与音色的线上验证。上游协议参见 OpenAI 的
+[委派说明](https://developers.openai.com/api/docs/guides/live-delegation)。
 
 ## 继续阅读
 
-- [GPT-Live / OpenAI Realtime](gpt-live.zh.md)
+- [OpenAI Realtime](openai-realtime.zh.md)
 - [前台配置参考](../configuration/frontend.zh.md)
 - [自定义 Provider](custom-provider.zh.md)

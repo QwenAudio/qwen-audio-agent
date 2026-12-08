@@ -34,7 +34,11 @@ export class RealtimeProviderSession {
     reconnectBackoff = new ReconnectBackoff(),
   }) {
     this.providerRegistry = providerRegistry
-    this.providerKey = providerRegistry.resolve(defaultProvider).key
+    const initialProvider = providerRegistry.resolve(defaultProvider)
+    // Registry keys identify adapters; public supplier IDs need not be aliases
+    // in an SDK registry, and can be shared by several different adapters.
+    this.adapterKey = initialProvider.key
+    this.providerKey = initialProvider.provider || initialProvider.key
     this.getAgentContext = getAgentContext
     this.getSessionOptions = getSessionOptions
     this.shouldReconnect = shouldReconnect
@@ -56,6 +60,8 @@ export class RealtimeProviderSession {
     this.frontend = null
     this.connectPromise = null
     this.pendingAudio = []
+    this.pendingAudioSince = null
+    this.pendingAudioDropped = 0
     this.pendingImage = null
     this.scheduledReconnect = null
     this.connectedAt = 0
@@ -88,7 +94,7 @@ export class RealtimeProviderSession {
 
   provider() {
     return this.frontend?.provider
-      ?? this.providerRegistry.resolve(this.providerKey)
+      ?? this.providerRegistry.resolve(this.adapterKey)
   }
 
   classifyError(message) {
@@ -97,8 +103,9 @@ export class RealtimeProviderSession {
 
   switchProvider(providerName) {
     const requested = this.providerRegistry.resolve(providerName)
-    if (requested.key === this.providerKey) return false
-    this.providerKey = requested.key
+    if (requested.key === this.adapterKey) return false
+    this.adapterKey = requested.key
+    this.providerKey = requested.provider || requested.key
     this.blockedError = ''
     this.detach({ clearAudio: false })
     return true
@@ -119,6 +126,8 @@ export class RealtimeProviderSession {
 
   clearPendingAudio() {
     this.pendingAudio = []
+    this.pendingAudioSince = null
+    this.pendingAudioDropped = 0
   }
 
   clearPendingImage() {
@@ -148,8 +157,10 @@ export class RealtimeProviderSession {
       this.frontend.appendAudio(audio)
       return
     }
+    if (this.pendingAudioSince === null) this.pendingAudioSince = performance.now()
     this.pendingAudio.push(audio)
     if (this.pendingAudio.length > this.maxPendingAudioChunks) {
+      this.pendingAudioDropped += this.pendingAudio.length - this.maxPendingAudioChunks
       this.pendingAudio.splice(
         0,
         this.pendingAudio.length - this.maxPendingAudioChunks,
@@ -182,15 +193,19 @@ export class RealtimeProviderSession {
     if (this.blockedError) return Promise.reject(new Error(this.blockedError))
     if (this.ready) return Promise.resolve()
     if (this.connectPromise) return this.connectPromise
+    // Built-in registries may resolve a different adapter after a model change.
+    const selected = this.providerRegistry.resolve(this.adapterKey)
+    this.adapterKey = selected.key
+    this.providerKey = selected.provider || selected.key
     this.onConnectionState({
       state: 'connecting',
       provider: this.providerKey,
     })
     const connectStartedAt = Date.now()
-    this.logger.info('realtime.connecting', { provider: this.providerKey })
+    this.logger.info('realtime.connecting', { provider: this.providerKey, adapter: this.adapterKey })
     let createdFrontend
     createdFrontend = this.createFrontend({
-      providerName: this.providerKey,
+      providerName: this.adapterKey,
       providerRegistry: this.providerRegistry,
       agentContext: this.getAgentContext(),
       sessionOptions: this.getSessionOptions(),
@@ -212,25 +227,53 @@ export class RealtimeProviderSession {
         this.blockedError = ''
         this.connectedAt = Date.now()
         this.logger.info('realtime.connected', {
-          provider: createdFrontend.provider.key,
+          provider: createdFrontend.provider.provider || createdFrontend.provider.key,
+          adapter: createdFrontend.provider.key,
           durationMs: this.connectedAt - connectStartedAt,
         })
         this.onConnectionState({
           state: 'connected',
-          provider: createdFrontend.provider.key,
+          provider: createdFrontend.provider.provider || createdFrontend.provider.key,
         })
         this.onConnected(createdFrontend)
+        // Opted-in sleep protocols must restore mute before any buffered input.
+        // Other providers keep their existing connect/flush ordering.
+        const muteBeforeAudio = this.inputMuted && createdFrontend.provider.capabilities?.inputMuteOnSleep === true
+        if (muteBeforeAudio) {
+          createdFrontend.setInputMuted?.(true)
+          this.clearPendingAudio()
+        }
+        if (this.pendingAudio.length) {
+          // Describe the bounded reconnect buffer, never the audio itself.
+          // This is the buffering window, not the age of the oldest retained
+          // frame: overflow may already have discarded earlier frames.
+          try {
+            const sampleRate = createdFrontend.provider.inputSampleRate
+            this.logger.info('realtime.audio.input_buffer_flushed', {
+              provider: createdFrontend.provider.provider || createdFrontend.provider.key,
+              adapter: createdFrontend.provider.key,
+              retainedChunks: this.pendingAudio.length,
+              droppedChunks: this.pendingAudioDropped,
+              bufferingMs: this.pendingAudioSince === null ? 0 : Math.round(performance.now() - this.pendingAudioSince),
+              ...(Number.isFinite(sampleRate) && sampleRate > 0 ? {
+                retainedPcmDurationMs: Math.round(this.pendingAudio.reduce((bytes, audio) =>
+                  bytes + Buffer.byteLength(audio, 'base64'), 0) / (sampleRate * 2) * 1000),
+              } : {}),
+            })
+          } catch { /* Diagnostics must not interrupt audio recovery. */ }
+        }
         this.pendingAudio.forEach(audio => createdFrontend.appendAudio(audio))
-        this.pendingAudio = []
+        this.clearPendingAudio()
         if (this.pendingImage) createdFrontend.appendImage(this.pendingImage)
         this.pendingImage = null
-        createdFrontend.setInputMuted?.(this.inputMuted)
+        if (!muteBeforeAudio) createdFrontend.setInputMuted?.(this.inputMuted)
         this.onReady(createdFrontend)
       })
       .catch(error => {
         if (this.frontend !== createdFrontend) return
         this.logger.error('realtime.connect_failed', {
-          provider: createdFrontend.provider.key,
+          provider: createdFrontend.provider.provider || createdFrontend.provider.key,
+          adapter: createdFrontend.provider.key,
           durationMs: Date.now() - connectStartedAt,
           error,
         })
@@ -245,7 +288,7 @@ export class RealtimeProviderSession {
         if (classification !== 'capacity_busy') {
           this.onConnectionState({
             state: 'unavailable',
-            provider: createdFrontend.provider.key,
+            provider: createdFrontend.provider.provider || createdFrontend.provider.key,
             message: error.message,
           })
         }
@@ -275,7 +318,8 @@ export class RealtimeProviderSession {
     }
     if (classification !== 'inactivity') {
       this.logger.warn('realtime.provider_error', {
-        provider: createdFrontend.provider.key,
+        provider: createdFrontend.provider.provider || createdFrontend.provider.key,
+        adapter: createdFrontend.provider.key,
         classification,
         error,
       })
@@ -295,7 +339,8 @@ export class RealtimeProviderSession {
     if (this.frontend !== createdFrontend) return
     const connectedMs = this.connectedAt ? Date.now() - this.connectedAt : 0
     this.logger.warn('realtime.closed', {
-      provider: createdFrontend.provider.key,
+      provider: createdFrontend.provider.provider || createdFrontend.provider.key,
+      adapter: createdFrontend.provider.key,
       connectedMs,
       blocked: Boolean(this.blockedError),
     })

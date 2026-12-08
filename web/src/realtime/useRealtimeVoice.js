@@ -26,6 +26,7 @@ import {
   pcmBase64,
 } from './audio.js'
 import { createMicrophoneAudioWorkletNode } from './microphone-audio-worklet.js'
+import { createPlaybackAudioDiagnostics } from './audio-diagnostics.js'
 import {
   createMicrophoneCaptureLifecycle,
   microphoneErrorKind,
@@ -295,6 +296,8 @@ export default function useRealtimeVoice({
   const manualInputPendingRef = useRef(false)
   const manualInputTurnRef = useRef('')
   const manualInputTimerRef = useRef(null)
+  const playbackDiagnosticsRef = useRef(null)
+  if (!playbackDiagnosticsRef.current) playbackDiagnosticsRef.current = createPlaybackAudioDiagnostics()
   const playbackRef = useRef({
     cursor: 0,
     sources: [],
@@ -338,6 +341,7 @@ export default function useRealtimeVoice({
     }
     if (!audioRef.current || audioRef.current.state === 'closed') {
       audioRef.current = new AudioContext()
+      playbackDiagnosticsRef.current.setContext(audioRef.current)
     }
     audioRef.current.resume().catch(reason => {
       setError(reason?.message || t('语音播放没有成功启用，请再点一次开启语音'))
@@ -395,10 +399,15 @@ export default function useRealtimeVoice({
 
   const sendPlaybackEvent = useCallback((type, responseId, reason = '') => {
     if (responseId) {
+      const audioDiagnostics = playbackDiagnosticsRef.current.snapshot(responseId, {
+        started: type === GatewayClientEvent.PLAYBACK_STARTED,
+        complete: type === GatewayClientEvent.PLAYBACK_ENDED || type === GatewayClientEvent.PLAYBACK_CANCELLED,
+      })
       sendSocketEvent({
         type,
         responseId,
         ...(reason ? { reason } : {}),
+        ...(audioDiagnostics ? { audioDiagnostics } : {}),
       })
     }
   }, [sendSocketEvent])
@@ -429,6 +438,7 @@ export default function useRealtimeVoice({
       }
     })
     playback.queue?.reset?.()
+    playbackDiagnosticsRef.current.reset()
     playbackRef.current = {
       cursor: 0,
       sources: [],
@@ -627,6 +637,11 @@ export default function useRealtimeVoice({
     }
     try {
       source.start(start)
+      playbackDiagnosticsRef.current.scheduled(responseId, {
+        start,
+        end: playback.cursor,
+        currentTime: context.currentTime,
+      })
     } catch (reason) {
       playback.sources = playback.sources.filter(item => item !== source)
       failPlayback(responseId, reason)
@@ -653,10 +668,13 @@ export default function useRealtimeVoice({
       return
     }
     const playback = playbackRef.current
+    playbackDiagnosticsRef.current.setContext(context)
+    playbackDiagnosticsRef.current.receive(responseId, item.duration)
     if (!playback.queue) {
       playback.queue = createPcmPlaybackQueue({
         remote: buffersPlayback(gatewayTransportIsRemote(), pacedOutputAudioRef.current),
         onFlush: items => items.forEach(scheduleAudioItem),
+        onUnderrun: id => playbackDiagnosticsRef.current.underrun(id),
       })
     }
     playback.queue.push(item, {
@@ -1102,10 +1120,12 @@ export default function useRealtimeVoice({
     if (!suspended) return
     const audio = audioRef.current
     audioRef.current = null
+    playbackDiagnosticsRef.current.reset()
     audio?.close()
   }, [suspended])
 
   useEffect(() => () => {
+    playbackDiagnosticsRef.current.reset()
     audioRef.current?.close()
     audioRef.current = null
   }, [])
@@ -1147,6 +1167,10 @@ export default function useRealtimeVoice({
     GatewayClientProtocolEvent.PERMISSION_RESPOND,
     { permission_id: permissionId, decision },
   ).then(result => result.permission), [requestGateway])
+  const respondToInput = useCallback((taskId, inputRequestId, response) => requestGateway(
+    GatewayClientProtocolEvent.INPUT_RESPOND,
+    { task_id: taskId, input_request_id: inputRequestId, ...response },
+  ).then(result => result.input), [requestGateway])
   const conversationHistory = useCallback(() => requestGateway(
     GatewayClientProtocolEvent.CONVERSATION_HISTORY,
   ).then(result => result.messages), [requestGateway])
@@ -1217,6 +1241,7 @@ export default function useRealtimeVoice({
     getTask,
     cancelTask,
     respondPermission,
+    respondToInput,
     conversationHistory,
   }
 }

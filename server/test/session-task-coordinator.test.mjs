@@ -24,6 +24,27 @@ function input(run, id = 'input_1') {
   } })
 }
 
+test('native delivery retains UI task events without duplicate Realtime permission or result announcements', async t => {
+  const h = harness(t)
+  h.state.nativeTaskDelivery = true
+  const run = await startTask(h)
+  permission(run)
+  input(run)
+  h.coordinator.announcePendingPermissions()
+  h.coordinator.announcePendingInputs()
+  await flush()
+  assert.equal(h.coordinator.hasPendingPermission(), true)
+  assert.equal(h.coordinator.hasPendingInput(), true)
+  assert.ok(h.events.some(event => event.type === 'task.permission.requested'))
+  assert.equal(h.injectCalls.length, 0)
+  assert.deepEqual(h.order, [])
+  run.complete({ content: 'verified result' })
+  await h.taskManager.wait(run.task.id)
+  await flush()
+  assert.equal(h.injectCalls.length, 0)
+  assert.ok(h.events.some(event => event.type === 'task.completed'))
+})
+
 test('permission delivery exposes the tool first, deduplicates, then resolves through the same Task', async t => {
   const h = harness(t)
   const run = await startTask(h)

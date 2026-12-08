@@ -78,16 +78,16 @@ test('StepFun requires its own key and reports the correct settings field', () =
   assert.equal(gatewaySetupStatus({ ...env, STEPFUN_API_KEY: 'test' }).ready, true)
 })
 
-test('GPT-Live and Google Live require their provider-specific keys', () => {
+test('OpenAI Realtime and Google Live require their provider-specific keys', () => {
   const gpt = gatewaySetupStatus({
-    QWEN_AUDIO_REALTIME_PROVIDER: 'gpt-live',
+    QWEN_AUDIO_REALTIME_PROVIDER: 'openai',
     DASHSCOPE_API_KEY: 'unrelated',
   })
   assert.equal(gpt.ready, false)
   assert.equal(gpt.missing[0].field, 'realtimeApiKey')
   assert.equal(gpt.missing[0].key, 'QWEN_AUDIO_REALTIME_API_KEY')
   assert.equal(gatewaySetupStatus({
-    QWEN_AUDIO_REALTIME_PROVIDER: 'gpt-live',
+    QWEN_AUDIO_REALTIME_PROVIDER: 'openai',
     OPENAI_API_KEY: 'test',
   }).ready, true)
 

@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   DASHSCOPE_AUDIO_31_REALTIME_MODEL,
   DASHSCOPE_AUDIO_31_FLASH_REALTIME_MODEL,
+  DASHSCOPE_AUDIO_31_LIVE_MODEL,
   DASHSCOPE_REALTIME_MODEL_PROFILES,
   DEFAULT_DASHSCOPE_REALTIME_MODEL,
   DEFAULT_DASHSCOPE_REALTIME_VOICE,
@@ -46,45 +47,48 @@ test('resolves one provider-neutral active realtime profile', () => {
   assert.equal(resolveRealtimeModelProfile('stepaudio-future', 'stepfun').family, 'unknown')
 })
 
-test('GPT-Live and Google Live resolve independent credentials and models', () => {
+test('OpenAI Realtime and Google Live resolve independent credentials and models', () => {
   const gpt = resolveRealtimeFrontendConfiguration({
     QWEN_AUDIO_REALTIME_PROVIDER: 'openai',
     OPENAI_API_KEY: 'openai-test',
     GPT_LIVE_REALTIME_URL: 'wss://api.openai.com/v1/realtime?region=test',
   })
-  assert.equal(gpt.active.provider, 'gpt-live')
+  assert.equal(gpt.active.provider, 'openai')
+  assert.equal(gpt.active.adapter, 'openai-realtime')
   assert.equal(gpt.active.configured, true)
   assert.equal(gpt.active.model, 'gpt-realtime-2.1')
   assert.equal(gpt.active.endpoint, 'wss://api.openai.com/v1/realtime?region=test')
-  assert.equal(resolveRealtimeModelProfile(gpt.active.model, 'gpt-live').family, 'gpt-live')
+  assert.equal(resolveRealtimeModelProfile(gpt.active.model, 'openai').family, 'openai-realtime')
 
   const google = resolveRealtimeFrontendConfiguration({
     QWEN_AUDIO_REALTIME_PROVIDER: 'gemini-live',
     GEMINI_API_KEY: 'google-test',
     GEMINI_LIVE_REALTIME_MODEL: 'gemini-3.8-live',
   })
-  assert.equal(google.active.provider, 'google-live')
+  assert.equal(google.active.provider, 'google')
+  assert.equal(google.active.adapter, 'google-live')
   assert.equal(google.active.configured, true)
   assert.equal(google.credential, 'google-test')
   assert.equal(google.active.model, 'gemini-3.8-live')
-  assert.equal(resolveRealtimeModelProfile(google.active.model, 'google-live').family, 'google-live')
+  assert.equal(resolveRealtimeModelProfile(google.active.model, 'google').family, 'google-live')
 })
 
-test('GPT-Live 1 resolves its code-owned model without borrowing Realtime connection settings', () => {
+test('GPT-Live 1 shares the OpenAI key without borrowing Realtime endpoint or model settings', () => {
   const env = {
     QWEN_AUDIO_REALTIME_PROVIDER: 'openai-live',
-    OPENAI_API_KEY: 'realtime-key', DASHSCOPE_API_KEY: 'dash-key',
+    OPENAI_API_KEY: 'openai-key', DASHSCOPE_API_KEY: 'dash-key',
     GPT_LIVE_REALTIME_MODEL: 'gpt-realtime-2.1',
     GPT_LIVE_REALTIME_URL: 'wss://realtime.example/v1/realtime',
   }
-  const unconfigured = resolveRealtimeFrontendConfiguration(env)
-  assert.equal(unconfigured.active.provider, 'gpt-live-1')
-  assert.equal(unconfigured.active.model, 'gpt-live-1')
-  assert.equal(unconfigured.active.endpoint, 'wss://api.openai.com/v1/live/sessions')
-  assert.equal(unconfigured.active.modelProfile.family, 'gpt-live-1')
-  assert.equal(unconfigured.active.modelProfile.sessionDefaults.turnDetection, null)
-  assert.equal(unconfigured.credential, '')
-  assert.equal(unconfigured.active.configured, false)
+  const inherited = resolveRealtimeFrontendConfiguration(env)
+  assert.equal(inherited.active.provider, 'openai')
+  assert.equal(inherited.active.adapter, 'openai-live')
+  assert.equal(inherited.active.model, 'gpt-live-1')
+  assert.equal(inherited.active.endpoint, 'wss://api.openai.com/v1/live/sessions')
+  assert.equal(inherited.active.modelProfile.family, 'openai-live')
+  assert.equal(inherited.active.modelProfile.sessionDefaults.turnDetection, null)
+  assert.equal(inherited.credential, 'openai-key')
+  assert.equal(inherited.active.configured, true)
 
   const configured = resolveRealtimeFrontendConfiguration({ ...env, QWEN_AUDIO_REALTIME_API_KEY: 'live-key' })
   assert.equal(configured.credential, 'live-key')
@@ -98,7 +102,8 @@ test('Doubao Seeduplex resolves aliases, endpoint, model and voice independently
     DOUBAO_API_KEY: 'doubao-test',
   })
 
-  assert.equal(configuration.active.provider, 'doubao-seeduplex')
+  assert.equal(configuration.active.provider, 'volcengine')
+  assert.equal(configuration.active.adapter, 'doubao-seeduplex')
   assert.equal(configuration.active.configured, true)
   assert.equal(configuration.credential, 'doubao-test')
   assert.equal(configuration.active.model, DEFAULT_DOUBAO_SEEDUPLEX_REALTIME_MODEL)
@@ -106,10 +111,10 @@ test('Doubao Seeduplex resolves aliases, endpoint, model and voice independently
   assert.equal(configuration.active.modelProfile.sessionDefaults.voice, 'zh_female_vv_jupiter_bigtts')
   assert.equal(resolveRealtimeModelProfile(
     configuration.active.model,
-    'doubao-seeduplex',
+    'volcengine',
   ).family, 'doubao-seeduplex')
   assert.equal(
-    resolveRealtimeModelProfile('1.2.6.2', 'doubao-seeduplex').family,
+    resolveRealtimeModelProfile('1.2.6.2', 'volcengine').family,
     'unknown',
   )
 })
@@ -172,6 +177,21 @@ test('lists the exact DashScope realtime model catalog in product order', () => 
       sessionDefaults: omniSessionDefaults,
       modelCapabilities: omniModelCapabilities,
       transportCapabilities: omniTransportCapabilities,
+    },
+    {
+      id: DASHSCOPE_AUDIO_31_LIVE_MODEL,
+      api: 'live',
+      sessionConstraints: { workspaceEndpoint: true },
+      label: 'Qwen Audio 3.1 Live',
+      family: 'dashscope-live',
+      sessionDefaults: { voice: 'yunshu', turnDetection: { type: 'duplex' } },
+      modelCapabilities: {
+        textInput: true, audioInput: true, imageInput: false, videoInput: false,
+        textOutput: true, audioOutput: true, functionCalling: false,
+      },
+      transportCapabilities: {
+        textInput: true, audioInput: true, imageInput: false, imageBufferInput: false,
+      },
     },
     {
       id: AUDIO_31_PLUS_ID,
@@ -271,7 +291,7 @@ test('lists the exact DashScope realtime model catalog in product order', () => 
         imageBufferInput: false,
       },
     },
-  ])
+  ].map(profile => ({ ...profile, adapter: profile.api === 'live' ? 'dashscope-live' : 'dashscope', endpoint: null })))
 })
 
 test('resolves Omni and Audio Flash and Plus profiles by exact model id', () => {
@@ -279,6 +299,7 @@ test('resolves Omni and Audio Flash and Plus profiles by exact model id', () => 
     OMNI_38_FLASH_ID,
     OMNI_FLASH_ID,
     OMNI_PLUS_ID,
+    DASHSCOPE_AUDIO_31_LIVE_MODEL,
     AUDIO_31_PLUS_ID,
     AUDIO_31_FLASH_ID,
     AUDIO_PLUS_ID,

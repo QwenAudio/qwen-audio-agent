@@ -15,6 +15,7 @@ import { frontendInputProjection } from '../../../shared/input-parts.mjs'
 import { RealtimeConfigurationError } from './realtime-errors.mjs'
 import { RealtimeResponseSlot } from './realtime-response-slot.mjs'
 import { sendBoundedWebSocket } from '../core/websocket-send.mjs'
+import { createAudioStreamDiagnostics } from './audio-stream-diagnostics.mjs'
 
 // Re-export provider-agnostic tools and instructions so existing callers
 // (tests, tool-call-handler, bootstrap) continue to work without changes.
@@ -109,11 +110,19 @@ const DEFAULT_CAPABILITIES = Object.freeze({
   restoreConversationContext: true,
   // Accepts conversation.item.create and acknowledges created items.
   conversationItems: true,
+  // User items can be appended without starting a new interaction.
+  contextOnlyItems: true,
   // Tool receipts resume the service's current interaction without an explicit
   // response request. They must be sent even while that interaction is active.
   automaticToolResponses: false,
+  // A real user item starts native generation without response.create.
+  automaticUserResponses: false,
   // Accepts response.create and response.cancel initiated by the client.
   clientResponses: true,
+  // Native work requests and updates run independently of voice responses.
+  nativeDelegation: false,
+  // Native updates may carry session-wide state without a delegation ID.
+  nativeSessionContext: false,
   // Allows session instructions to be refreshed after initial setup.
   mutableSession: true,
   // Requires an audio timeline before accepting the first visual frame.
@@ -126,8 +135,13 @@ const DEFAULT_CAPABILITIES = Object.freeze({
   interruptionPlaysOut: false,
   // Output audio arrives at playback speed, with no lead: clients buffer it even from a local Gateway.
   pacedOutputAudio: false,
+  // Explicit input mute keeps the service running without client audio during sleep.
+  inputMuteOnSleep: false,
 })
 const DEFAULT_RESPONSE_CANCEL_GRACE_MS = 1_000
+const DEFAULT_DELEGATION_UPDATE_TIMEOUT_MS = 5_000
+const MAX_PENDING_DELEGATION_UPDATES = 64
+const DELEGATION_UPDATE_REQUEST_PREFIX = 'delegation_update_'
 const MAX_PENDING_FINAL_RESPONSES = 100
 const FINAL_TEXT_EVENTS = new Set([
   'response.audio_transcript.done',
@@ -150,6 +164,7 @@ export class RealtimeFrontend {
     responseInactivityTimeoutMs,
     responseCompletionTimeoutMs,
     responseCancelGraceMs = DEFAULT_RESPONSE_CANCEL_GRACE_MS,
+    delegationUpdateTimeoutMs = DEFAULT_DELEGATION_UPDATE_TIMEOUT_MS,
   } = {}) {
     this.provider = validateRealtimeProvider(provider)
     this.connectionId = randomUUID()
@@ -197,6 +212,9 @@ export class RealtimeFrontend {
     this.retryingResponses = new Set()
     this.responseWaiters = new Map()
     this.conversationItemWaiters = new Map()
+    this.delegationUpdateWaiters = new Map()
+    this.delegationUpdateTimeoutMs = Number.isFinite(delegationUpdateTimeoutMs) && delegationUpdateTimeoutMs > 0
+      ? delegationUpdateTimeoutMs : DEFAULT_DELEGATION_UPDATE_TIMEOUT_MS
     this.conversationItemQueue = Promise.resolve()
     this.conversationItemGeneration = 0
     this.idleWaiters = []
@@ -229,6 +247,15 @@ export class RealtimeFrontend {
         event: 'realtime.response_slot_recovery', provider: this.provider.key, phase,
       }),
     })
+    this.audioDiagnostics = this.capabilities.pacedOutputAudio && typeof onDiagnostic === 'function'
+      ? createAudioStreamDiagnostics({
+          inputSampleRate: this.provider.inputSampleRate,
+          outputSampleRate: this.provider.outputSampleRate,
+          getBufferedAmount: () => this.ws?.bufferedAmount || 0,
+          onReport: fields => this.diagnose({ event: 'realtime.audio.transport',
+            provider: this.provider.key, connectionId: this.connectionId, ...fields }),
+        })
+      : null
   }
 
   diagnose(event) {
@@ -269,6 +296,7 @@ export class RealtimeFrontend {
         else resolve()
       }
       ws.on('open', () => {
+        this.audioDiagnostics?.start()
         try {
           const messages = normalizedEvents(
             this.protocol.connectionMessages?.({
@@ -297,6 +325,7 @@ export class RealtimeFrontend {
         finish(error)
       })
       ws.on('close', (code, reason) => {
+        this.audioDiagnostics?.stop()
         this.diagnose({
           event: 'realtime.transport_closed',
           provider: this.provider.key,
@@ -304,6 +333,7 @@ export class RealtimeFrontend {
           reason: reason?.toString().slice(0, 512) || '',
         })
         this.ready = false
+        this.protocol.sessionClose?.('transport_closed')
         this.sessionConfigured = false
         this.recentContextInjected = false
         this.resetResponses()
@@ -347,6 +377,10 @@ export class RealtimeFrontend {
   handleProviderEvent(providerEvent, { onSessionReady, onSessionError } = {}) {
     const events = []
     for (const event of normalizedEvents(this.protocol.normalizeIncoming(providerEvent))) {
+      if (event.type === 'response.audio.delta' || event.type === 'response.output_audio.delta') {
+        this.audioDiagnostics?.output(event.delta)
+      }
+      if (this.handleDelegationUpdateEvent(event)) continue
       // Some providers replay early output after their formal response start.
       // Late final text belongs to presentation, not to a new active response.
       if (
@@ -449,7 +483,8 @@ export class RealtimeFrontend {
   }
 
   appendAudio(audio) {
-    this.send(this.protocol.audioAppend(audio), { audio: true })
+    const sent = this.send(this.protocol.audioAppend(audio), { audio: true })
+    if (sent) this.audioDiagnostics?.clientInput(audio)
     this.audioInputStarted = true
   }
 
@@ -481,17 +516,7 @@ export class RealtimeFrontend {
   sendUserText(text, context = {}, { modalities } = {}) {
     const content = String(text || '').trim()
     if (!content) return Promise.resolve()
-    if (!this.capabilities.conversationItems || !this.capabilities.clientResponses) {
-      return Promise.reject(new Error(
-        `${this.provider.label} 不支持文本输入`,
-      ))
-    }
-    return this.enqueueResponse('model', context, async () => {
-      await this.createConversationItem(this.protocol.userTextItem(content), { contextOnly: false })
-      return this.sendResponse(
-        modalities ? { modalities } : undefined,
-      )
-    })
+    return this.sendUserInput([{ type: 'text', text: content }], context, { modalities })
   }
 
   projectUserInput(parts, options = {}) {
@@ -509,6 +534,75 @@ export class RealtimeFrontend {
       : null
   }
 
+  // A receipt confirms service acceptance, not speech or client playback.
+  // Never queue these updates behind a voice response or a waiting tool call.
+  async sendDelegationUpdate(update) {
+    if (!this.capabilities.nativeDelegation || typeof this.protocol.delegationUpdate !== 'function') {
+      throw new Error(`${this.provider.label} 不支持原生任务更新`)
+    }
+    if (!this.ready || this.ws?.readyState !== WebSocket.OPEN) {
+      throw new Error(`${this.provider.label} 连接未就绪，无法回传任务更新`)
+    }
+    if (this.delegationUpdateWaiters.size >= MAX_PENDING_DELEGATION_UPDATES) {
+      throw new Error('待确认的原生任务更新过多')
+    }
+    const payload = this.protocol.delegationUpdate(update)
+    if (!payload) throw new Error('Provider 未生成原生任务更新')
+    const requestId = `${DELEGATION_UPDATE_REQUEST_PREFIX}${randomUUID()}`
+    const startedAt = Date.now()
+    const fields = { provider: this.provider.key, connectionId: this.connectionId,
+      providerSessionId: update.providerSessionId ?? null, taskId: update.taskId ?? null,
+      delegationId: update.delegationId ?? null, updateKind: update.kind,
+      taskRequestId: update.request?.id ?? null, requestKind: update.request?.kind ?? null,
+      requestId, eventType: payload.type }
+    return new Promise((resolve, reject) => {
+      const settle = error => {
+        const waiter = this.delegationUpdateWaiters.get(requestId)
+        if (!waiter) return
+        clearTimeout(waiter.timer)
+        this.delegationUpdateWaiters.delete(requestId)
+        const elapsedMs = Math.max(0, Date.now() - startedAt)
+        if (error) {
+          // Preserve only locally generated receipt correlation on the error.
+          error.requestId = requestId
+          error.eventType = payload.type
+          error.elapsedMs = elapsedMs
+          reject(error)
+        } else {
+          this.diagnose({ event: 'realtime.delegation.update_acknowledged', ...fields, elapsedMs })
+          resolve({ accepted: true })
+        }
+      }
+      const timer = setTimeout(() => settle(new Error('原生任务更新确认超时')), this.delegationUpdateTimeoutMs)
+      this.delegationUpdateWaiters.set(requestId, { timer, settle })
+      try {
+        if (!this.send({ ...payload, event_id: requestId }, { correlate: false })) {
+          settle(new Error('原生任务更新发送失败'))
+        } else {
+          this.diagnose({ event: 'realtime.delegation.update_sent', ...fields })
+        }
+      } catch (error) {
+        settle(error)
+      }
+    })
+  }
+
+  handleDelegationUpdateEvent(event) {
+    if (!this.capabilities.nativeDelegation) return false
+    if (event.type === 'delegation.update.acknowledged') {
+      this.delegationUpdateWaiters.get(event.requestId)?.settle()
+      return true
+    }
+    const requestId = event.type === 'error' ? event.requestId : null
+    if (typeof requestId !== 'string' || !requestId.startsWith(DELEGATION_UPDATE_REQUEST_PREFIX)) return false
+    const error = new Error(realtimeEventErrorMessage(event, '原生任务更新被拒绝'))
+    if (typeof event.error?.code === 'string') error.code = event.error.code
+    error.realtimeEvent = true
+    this.delegationUpdateWaiters.get(requestId)?.settle(error)
+    // Late errors for expired updates must not fail an unrelated voice turn.
+    return true
+  }
+
   async applyUserInput(parts, options = {}) {
     const projection = this.projectUserInput(parts, options)
     if (!projection) return false
@@ -523,10 +617,17 @@ export class RealtimeFrontend {
   }
 
   sendUserInput(parts, context = {}, { modalities } = {}) {
-    if (!this.capabilities.conversationItems || !this.capabilities.clientResponses) {
+    if (!this.capabilities.conversationItems
+      || (!this.capabilities.clientResponses && !this.capabilities.automaticUserResponses)) {
       return Promise.reject(new Error(
         `${this.provider.label} 不支持离散文本或文件输入`,
       ))
+    }
+    if (this.capabilities.automaticUserResponses) {
+      // Native services own response scheduling; do not wait for an idle
+      // Realtime slot or create another response after accepting the input.
+      if (!this.ready) return Promise.reject(new Error(`${this.provider.label} 连接未就绪`))
+      return this.applyUserInput(parts, { contextOnly: false })
     }
     return this.enqueueResponse('model', context, async () => {
       if (!await this.applyUserInput(parts, { contextOnly: false })) return false
@@ -537,14 +638,14 @@ export class RealtimeFrontend {
   }
 
   appendUserInputContext(parts, options = {}) {
-    if (!this.capabilities.conversationItems) return Promise.resolve(false)
+    if (!this.capabilities.conversationItems || !this.capabilities.contextOnlyItems) return Promise.resolve(false)
     return this.enqueueAction(() => this.applyUserInput(parts, options))
   }
 
   appendUserContext(text) {
     const content = String(text || '').trim()
     if (!content) return Promise.resolve()
-    if (!this.capabilities.conversationItems) return Promise.resolve(false)
+    if (!this.capabilities.conversationItems || !this.capabilities.contextOnlyItems) return Promise.resolve(false)
     return this.enqueueAction(() => this.createConversationItem(
       this.protocol.userTextItem(content),
     ))
@@ -579,7 +680,8 @@ export class RealtimeFrontend {
     response,
     shouldRespond,
   } = {}) {
-    if (!this.capabilities.conversationItems) {
+    if (!this.capabilities.conversationItems
+      || (!this.capabilities.clientResponses && !this.capabilities.automaticToolResponses)) {
       return Promise.reject(new Error(
         `${this.provider.label} 不支持 Function Call 结果回注`,
       ))
@@ -631,6 +733,9 @@ export class RealtimeFrontend {
       return Promise.reject(new Error(
         `${this.provider.label} 不支持创建对话项`,
       ))
+    }
+    if (contextOnly && !this.capabilities.contextOnlyItems && item?.type === 'message') {
+      return Promise.reject(new Error(`${this.provider.label} 不支持静默写入对话项`))
     }
     if (this.capabilities.conversationItemIdEcho) return this.sendConversationItem(item, { contextOnly })
     // Without echoed IDs, only one client-created item may await a receipt.
@@ -1379,6 +1484,7 @@ export class RealtimeFrontend {
   }
 
   resetResponses() {
+    for (const waiter of this.delegationUpdateWaiters.values()) waiter.settle(new Error('Realtime 会话已重置'))
     this.responseQueueGeneration += 1
     this.activeResponses.clear()
     this.cancelledResponses.clear()
@@ -1407,9 +1513,9 @@ export class RealtimeFrontend {
   }
 
   close() {
-    if (this.ws?.readyState === WebSocket.OPEN && this.protocol.sessionClose) {
-      this.send(this.protocol.sessionClose('client_closed'))
-    }
+    this.audioDiagnostics?.stop()
+    const closeEvent = this.protocol.sessionClose?.('client_closed')
+    if (this.ws?.readyState === WebSocket.OPEN && closeEvent) this.send(closeEvent)
     this.ws?.close(1000)
     this.ws = null
     this.ready = false
@@ -1422,6 +1528,7 @@ export class RealtimeFrontend {
     return sendBoundedWebSocket(this.ws, JSON.stringify(body), {
       ...options,
       onFailure: ({ code, bufferedBytes, messageBytes, limit }) => {
+        this.audioDiagnostics?.sampleBuffer()
         this.ready = false
         this.resetResponses()
         this.diagnose({
@@ -1459,7 +1566,10 @@ export class RealtimeFrontend {
       }
       const body = this.protocol.encodeOutgoing(outgoing)
       if (body == null) return
-      if (this.sendWireMessage(body, options)) return body
+      if (this.sendWireMessage(body, options)) {
+        if (options.audio) this.audioDiagnostics?.input(outgoing.audio)
+        return body
+      }
     }
   }
 }

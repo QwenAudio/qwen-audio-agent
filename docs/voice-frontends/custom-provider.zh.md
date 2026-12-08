@@ -1,6 +1,6 @@
 # 扩展 Realtime Provider
 
-Realtime Provider 是运行时与实时模型服务之间的适配器，不是客户端，也不是编排运行时本身。业务宿主可以注入自定义 Provider，而不必修改通用会话与后台工作逻辑。下面通过 Gateway 应用入口进行装配。
+运行时扩展 API 中的 Realtime Provider 是协议适配器，不是客户端，也不是编排运行时本身。用户配置中的 Provider 则标识服务，如 `openai`；同一服务的不同模型可以绑定不同的内部 Adapter。业务宿主可以注入自定义 Provider，而不必修改通用会话与后台工作逻辑。下面通过 Gateway 应用入口进行装配。
 
 为已有供应商新增模型支持时，在 `shared/realtime-models/` 下对应的供应商数据文件中维护并补充测试。模型定义与适配参数属于框架代码，不是用户配置；用户只需[选择受支持模型](../configuration/frontend.zh.md#选择受支持模型)。
 
@@ -31,12 +31,16 @@ createGatewayApplication({
 - `concurrentVoicePlayback` 声明全双工服务：语音输出与后端工作并行，是否回复某一轮由模型决定，没有得到回复的轮次会被释放，不报错。只代表播放的合成 response 标 `__voicePlayback: true`，模型自发的发言再标 `__voiceAutomatic: true`；它们不阻挡 Gateway 请求，要求说话的请求只由播放 response 回复。用户打断调用可选的 `interruptPlayback()`，用户是开口打断时带 `{ speech: true }`，其他取消以 `{ stop: true }` 调用它，它可以返回一帧由运行时发出。用户后续的轮次只对 `respond_permission` 与 `update_agent_task` 顶掉更早的工具调用，更早轮次的 `cancel_agent_task` 也取消不到后来轮次发起的工作；权限请求和后台追问只能由 Gateway 询问之后开始的轮次回答。播报在其 response 完成时确认送达。默认关闭。
 - `interruptionPlaysOut` 声明模型在用户打断时把已经生成的语音说完。插话、文字输入和 `interrupt` 都不清空播放；`voice.ready` 带上 `interruptionPlaysOut: true`，客户端在 `listening` 和自己发起打断时继续播放。默认关闭。
 - `pacedOutputAudio` 声明输出音频按播放速度到达、没有提前量。`voice.ready` 带上 `pacedOutputAudio: true`，客户端连本机 Gateway 时也先缓冲再播放，和连远程 Gateway 时一样。默认关闭。
+- `inputMuteOnSleep` 允许客户端休眠时使用协议静音并保留连接。运行时合并休眠、麦克风静音和输入占用状态，重连时在缓冲音频之前恢复静音；静音回执及合成音频时钟由 Provider 管理。默认关闭，目前仅 Qwen Live 启用。
 - `toolOutputsBeforeResponse` 声明服务在有调用未回传结果时拒绝 `response.create`，且发起调用的 response 只在之后的 `response.create` 上继续。函数结果不进响应队列，Gateway 请求等所有调用都有结果后才发出，运行时把这个 response 续上一次：由 Gateway 的后续请求，或由 `continueToolResults()`。当前连接并未在等的调用，其结果不发送。默认关闭。
 - 可选的同步 `validateSessionOptions({ sessionOptions })` 在上游连接前执行；拒绝已确认无效的服务参数，其他服务特有参数仍需上游验证。这不绕过受支持模型 ID 的目录检查。
 - `connectionMessages()` 在 WebSocket 打开后、`session.update` 之前发送原始握手帧。
 - 其余事件通过 `encodeOutgoing()` 与 `normalizeIncoming()` 转换，Gateway 的工具调用、任务和客户端协议保持不变。
 - 不支持临时回复指令的协议可实现 `responseInstructionsItem(response)`，将内部回复指令转为普通对话项。Gateway 等待确认后调用 `responseCreate(response)`，后者负责去掉上游不支持的参数。此时 `perResponseInstructions` 为 `false`，指令会进入会话历史。
 - `conversationItemCreate(item, { contextOnly })` 区分上下文投递和用户交互输入。对于消息项，`contextOnly: true` 必须写入上下文且不触发回复，不能只缓存到下一次 `responseCreate`；用户主动发送文本或文件时，Gateway 传入 `false`。工具回执仍遵循供应商原生的续答语义。
+- `automaticUserResponses: true` 表示真实用户消息项会触发原生回复，无需 `response.create`（Qwen Live），默认关闭；不意味着可以把上下文更新作为用户请求发送。
+- `contextOnlyItems: false` 禁止把用户消息项当作静默上下文注入，避免服务将其视为新输入；默认开启。Qwen Live 关闭此能力，历史通过建连提示词恢复。
+- `nativeSessionContext: true` 允许不关联委派 ID 的原生任务状态更新，默认关闭，目前仅 GPT Live 开启。Qwen Live 保持关闭，避免无关联文本被当成用户输入。
 - 仅当工具结果会由服务原生续答时声明 `automaticToolResponses: true`（豆包 Seeduplex、Google Live）。运行时发送这类回执不等待当前响应结束；工具批次结束时通过 `ensureResponse(..., { afterToolResults: true })` 避免再次请求回复。`sendFunctionOutput` 返回 `{ delivered: true, automatic: true }` 只表示回执已投递，不表示播报完成。`createResponse: false` 不能禁止服务原生续答，单次回复指令也不能控制它。其他 Provider 保持显式请求回复和完成跟踪。
 - 只表示响应仍在进行的事件可转换为带 `response_id` 的 `response.activity`，无需转发原始思考内容。
 - 带 `response_id` 的 `error` 只结算它点名的那个回复；失败属于前端正在等待的请求时不要带 id，以回落到唯一等待者。
@@ -62,8 +66,14 @@ Provider 和 Protocol 会在注册与建连时校验；缺少方法或返回无�
 
 ## 桌面设置
 
-仓库内置前台的设置统一定义在 `shared/realtime-provider-definitions.mjs`，它不依赖 Node.js，也不包含密钥值或连接实现。在这里声明供应商名称、可配置字段和默认值。各供应商共用当前连接的 `QWEN_AUDIO_REALTIME_*` 环境变量，不需再新增一套 Key、模型、地址和音色变量。供应商专属模型和 API 数据分别位于 `shared/realtime-models/dashscope.mjs`、`stepfun.mjs`、`gpt-live.mjs`、`gpt-live-1.mjs`、`google-live.mjs`、`doubao-seeduplex.mjs`，`shared/realtime-model-catalog.mjs` 是公共入口。这些代码数据定义模型 ID、API 绑定、能力、会话默认参数和接入约束，聚合与解析层不包含供应商具体配置。桌面模型下拉框使用生成的静态支持列表，不接受用户自定义模型记录，也不通过自由输入的模型名称推断支持情况。
+仓库内置前台的设置统一定义在 `shared/realtime-provider-definitions.mjs`，它不依赖 Node.js，也不包含密钥值或连接实现。各服务显式声明名称、可编辑槽位 `fields`、必填槽位 `required` 和默认值，不再通过是否存在模型目录推断是否必填密钥或允许修改模型、音色。各供应商共用当前连接的 `QWEN_AUDIO_REALTIME_*` 环境变量，不需再新增一套 Key、模型、地址和音色变量。
 
-界面显示“服务地址、API Key、模型、音色”四行，分别对应 `endpoint`、`credential`、`model`、`voice` 配置槽位。Provider 只暴露可配置槽位；由上游管理的模型、音色保持禁用。Bearer 令牌使用 API Key 字段。切换供应商时应清空或替换旧连接值，不能将旧凭据发送给另一家服务。旧变量别名只在配置读取边界处理，不进入 Adapter。连接远端 Gateway 时，仍由远端管理前台配置。
+供应商专属模型和 API 数据分别位于 `shared/realtime-models/dashscope.mjs`、`stepfun.mjs`、`openai.mjs`、`google.mjs`、`volcengine.mjs`，`shared/realtime-model-catalog.mjs` 是公共入口。这些代码数据定义模型 ID、Adapter/API 绑定、默认地址、能力、会话默认参数和接入约束，聚合与解析层不包含供应商具体配置。服务开放模型选择时，桌面下拉框使用其静态支持列表，不接受用户自定义模型记录，也不通过自由输入的模型名称推断支持情况。
+
+例如，公开 Provider `openai` 支持 `gpt-realtime-2.1` 和 `gpt-live-1`，模型记录分别绑定 `openai-realtime`、`openai-live`。内置注册表依据绑定选择实现，用户仍只选择供应商和模型，不能配置 Adapter 字段。上面的自定义注册表注入契约保持不变。
+
+同样，`google` 的模型绑定 `google-live`，`volcengine` 的模型绑定 `doubao-seeduplex`。`speech-to-speech` 和 `minicpm-o` 则标识由上游管理模型的服务，不在 Gateway 开放模型选择，也不会因此要求云厂商凭据。
+
+界面显示“服务地址、API Key、模型、音色”四行，分别对应 `endpoint`、`credential`、`model`、`voice` 配置槽位。Provider 只暴露可配置槽位；由上游管理的模型、音色保持禁用。Bearer 令牌使用 API Key 字段。切换供应商时应清空或替换旧连接值，不能将旧凭据发送给另一家服务。同一供应商下换模型保留 Key；跨协议 Adapter 时清空地址和音色覆盖。旧变量别名只在配置读取边界处理，不进入 Adapter。连接远端 Gateway 时，仍由远端管理前台配置。
 
 这份设置定义与运行时适配器分离；宿主注入的自定义 Provider 不会自动注册到桌面设置页。

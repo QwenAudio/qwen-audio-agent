@@ -39,13 +39,18 @@ const CAPABILITY_FLAGS = [
   'restoreConversationContext',
   'conversationItems',
   'automaticToolResponses',
+  'automaticUserResponses',
+  'contextOnlyItems',
   'clientResponses',
+  'nativeDelegation',
+  'nativeSessionContext',
   'mutableSession',
   'imageRequiresAudioStart',
   'concurrentVoicePlayback',
   'toolOutputsBeforeResponse',
   'interruptionPlaysOut',
   'pacedOutputAudio',
+  'inputMuteOnSleep',
 ]
 
 const MODEL_CAPABILITY_FLAGS = [
@@ -165,7 +170,7 @@ export function validateRealtimeProtocol(protocol, providerKey = 'unknown') {
       `Realtime Provider ${providerKey} protocol.connectionMessages 必须是函数`,
     )
   }
-  for (const method of ['inputMute', 'inputUnmute', 'sessionClose', 'interruptPlayback']) {
+  for (const method of ['inputMute', 'inputUnmute', 'sessionClose', 'interruptPlayback', 'delegationUpdate']) {
     if (
       protocol[method] !== undefined
       && typeof protocol[method] !== 'function'

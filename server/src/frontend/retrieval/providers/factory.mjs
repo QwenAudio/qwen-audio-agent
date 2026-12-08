@@ -46,8 +46,7 @@ export function createWebSearchProvider(config, options = {}) {
             key: 'specstream-mcp',
             label: 'SpecStream Web Search MCP',
             requiresToken: true,
-            // The fast tier returns the engines' first results in about a
-            // second, which keeps a spoken reply from stalling on search.
+            // Use the provider's fast search tier for this preset.
             toolArguments: { speed: 'fast' },
           }
         : {}),

@@ -1,6 +1,6 @@
-# GPT-Live / OpenAI Realtime
+# OpenAI Realtime
 
-qwen-audio-agent can connect to OpenAI's GPT-Live / Realtime WebSocket API as
+qwen-audio-agent can connect to OpenAI's Realtime WebSocket API as
 a cloud voice frontend. Gateway still owns frontend tools, memory, reminders,
 task delegation, and backend-Agent orchestration; the provider adapter only
 translates the OpenAI GA Realtime wire shape into the shared runtime.
@@ -10,7 +10,7 @@ translates the OpenAI GA Realtime wire shape into the shared runtime.
 Edit the user configuration file shown by `qwenaudio config`:
 
 ```dotenv
-QWEN_AUDIO_REALTIME_PROVIDER=gpt-live
+QWEN_AUDIO_REALTIME_PROVIDER=openai
 QWEN_AUDIO_REALTIME_API_KEY=your-openai-key
 QWEN_AUDIO_REALTIME_MODEL=gpt-realtime-2.1
 QWEN_AUDIO_REALTIME_URL=
@@ -23,7 +23,13 @@ QWEN_AUDIO_REALTIME_VOICE=
 | `QWEN_AUDIO_REALTIME_MODEL` | `gpt-realtime-2.1` | Current built-in model profile |
 | `QWEN_AUDIO_REALTIME_VOICE` | Empty | Service default, or a voice ID supported by the model |
 
-Desktop exposes the same fields under **Voice frontend → GPT-Live**. Restart a
+OpenAI is one provider with multiple models. This model selects the internal
+`openai-realtime` adapter; `gpt-live-1` selects `openai-live`. Users configure
+the provider and model, not the adapter. Legacy provider values such as
+`gpt-live` and `openai-realtime` retain the Realtime default and are saved as
+`openai` with the corresponding model; see [older configuration](../configuration/frontend.md#older-configuration).
+
+In Desktop, select **Voice frontend → OpenAI**, then **GPT Realtime 2.1**. Restart a
 terminal Gateway after editing the file; for an installed service, run
 `qwenaudio gateway restart`.
 
@@ -39,7 +45,7 @@ terminal Gateway after editing the file; for an installed service, run
 - Response metadata correlation is enabled, so Gateway-created replies can be
   distinguished from automatic server-side responses.
 - The current built-in model profile supports text/audio input and text/audio
-  output. Live visual frames are not negotiated for this provider.
+  output. Live visual frames are not negotiated by this adapter.
 
 ## Validation boundary
 

@@ -1,13 +1,13 @@
 {
   "name": "@qwen-audio-agent/tui",
   "private": true,
-  "version": "2.1.0",
+  "version": "2.2.0",
   "type": "module",
   "scripts": {
     "start": "node src/index.mjs",
     "test": "node --test"
   },
   "dependencies": {
-    "ws": "^8.21.3"
+    "ws": "^8.23.1"
   }
 }

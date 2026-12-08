@@ -4,8 +4,10 @@ import { InputAssetRegistry } from '../src/voice/input-asset-registry.mjs'
 import { RealtimeInputRuntime } from '../src/voice/realtime-input-runtime.mjs'
 import { RealtimeTurnState } from '../src/voice/realtime-turn-state.mjs'
 import { TurnTranscripts } from '../src/frontend/tools/turn-transcripts.mjs'
+import { ConversationSync } from '../src/conversation/conversation-sync.mjs'
+import { createQwenLiveProtocol } from '../src/voice/providers/qwen-live-protocol.mjs'
 
-function harness({ responseOutcome } = {}) {
+function harness({ responseOutcome, submitUserInput, conversationSync } = {}) {
   const events = []
   const records = []
   const calls = []
@@ -28,7 +30,7 @@ function harness({ responseOutcome } = {}) {
     turns,
     transcripts: new TurnTranscripts(),
     inputAssets: new InputAssetRegistry(),
-    conversationSync: { record: value => records.push(value) },
+    conversationSync: conversationSync || { record: value => records.push(value) },
     announcementWindow: {
       beginTurn: turnId => calls.push(['beginTurn', turnId]),
       endSpeech: () => calls.push(['endSpeech']),
@@ -39,6 +41,7 @@ function harness({ responseOutcome } = {}) {
     send: event => events.push(event),
     getFrontend: () => frontend,
     ensureFrontend: async () => {},
+    submitUserInput,
     clearResponseCandidate: () => calls.push(['clearResponseCandidate']),
     expectResponseFor: context => {
       permissionCandidate = context
@@ -56,6 +59,21 @@ function harness({ responseOutcome } = {}) {
   })
   return { runtime, turns, events, records, calls, speechStarts, speechStops }
 }
+
+test('a client-owned input handler receives registered input after the visible user turn', async () => {
+  const submitted = []
+  const h = harness({ submitUserInput: async (parts, context) => {
+    assert.equal(h.records.at(-1).content, '分析附件')
+    submitted.push({ parts, context })
+    return { delegated: true }
+  } })
+  h.runtime.submit({ text: '分析附件' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(submitted.length, 1)
+  assert.equal(submitted[0].context.turnId, 'text-1')
+  assert.deepEqual(submitted[0].parts, [{ type: 'text', text: '分析附件' }])
+  assert.equal(h.calls.some(([name]) => name === 'sendUserInput'), false)
+})
 
 test('handles only provider input lifecycle events', () => {
   const { runtime } = harness()
@@ -314,6 +332,110 @@ test('transcription without a VAD start keeps one turn without interrupting play
   assert.equal(records.length, 1)
   assert.equal(records[0].content, '你好')
 })
+
+for (const laterUtterance of [false, true]) {
+  test(`Qwen late ASR revises the original client and stored transcript without reopening a turn (later=${laterUtterance})`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const observed = []
+    const conversationSync = new ConversationSync({ onRecord: record => observed.push(record) })
+    const { runtime, turns, events, calls } = harness({ conversationSync })
+    const protocol = createQwenLiveProtocol({ emit: event => feed(event) })
+    t.after(() => protocol.sessionClose())
+    const feed = event => {
+      const normalized = [].concat(protocol.normalizeIncoming(event) ?? [])
+      normalized.forEach(value => runtime.handleProviderEvent(value))
+      return normalized
+    }
+    const fragment = (delta, start_ms, end_ms) => ({
+      type: 'session.input_transcript.delta', delta, start_ms, end_ms,
+    })
+    feed({ type: 'session.created', session: { id: 'qwen-session' } })
+    const itemId = feed(fragment('查看', 100, 300))[0].item_id
+    t.mock.timers.tick(2000)
+    const original = conversationSync.list({ ownerId: 'owner-1', sessionId: 'session-1' })[0]
+    assert.equal(original.content, '查看')
+
+    if (laterUtterance) feed(fragment('你好', 4000, 4300))
+    const current = turns.current()
+    const committed = turns.committed()
+    const voiceStartItemId = turns.voiceStartItemId
+    const callsBefore = calls.length
+    const eventsBefore = events.length
+    const commits = t.mock.method(turns, 'commit')
+    const complete = t.mock.method(turns, 'completeInput')
+    // Even a pending permission candidate must not rerun on a text revision.
+    runtime.shouldEnsurePermissionResponse = () => true
+    const [revision] = feed(fragment('内存', 300, 700))
+
+    assert.equal(revision.item_id, itemId)
+    assert.equal(revision.__transcriptRevision, true)
+    assert.deepEqual(turns.current(), current)
+    assert.deepEqual(turns.committed(), committed)
+    assert.equal(turns.voiceStartItemId, voiceStartItemId)
+    assert.equal(commits.mock.callCount(), 0)
+    assert.equal(complete.mock.callCount(), 0)
+    assert.equal(calls.length, callsBefore)
+    assert.deepEqual(events.slice(eventsBefore), [{
+      type: 'transcript.final', role: 'user', turnId: 'voice-1', content: '查看内存',
+    }])
+    const stored = conversationSync.list({ ownerId: 'owner-1', sessionId: 'session-1' })
+    assert.equal(stored.length, 1)
+    assert.deepEqual(stored[0], { ...original, content: '查看内存' })
+    assert.deepEqual(observed.map(record => record.content), ['查看', '查看内存'])
+    assert.equal(await runtime.transcripts.transcript('voice-1'), '查看内存')
+
+    if (laterUtterance) {
+      t.mock.timers.tick(2000)
+      assert.deepEqual(conversationSync.list({ ownerId: 'owner-1', sessionId: 'session-1' })
+        .map(record => [record.turnId, record.content]), [
+        ['voice-1', '查看内存'], ['voice-2', '你好'],
+      ])
+      assert.deepEqual(events.at(-1), {
+        type: 'transcript.final', role: 'user', turnId: 'voice-2', content: '你好',
+      })
+    }
+  })
+}
+
+test('ordinary duplicate final transcripts remain ignored without the local revision marker', () => {
+  const { runtime, events, records, calls } = harness()
+  runtime.handleProviderEvent({ type: 'conversation.item.input_audio_transcription.started', item_id: 'original' })
+  const final = { type: 'conversation.item.input_audio_transcription.completed', item_id: 'original', transcript: '原文' }
+  runtime.handleProviderEvent(final)
+  const before = [events.length, records.length, calls.length]
+  runtime.handleProviderEvent({ ...final, transcript: '不能覆盖' })
+  assert.deepEqual([events.length, records.length, calls.length], before)
+  assert.equal(records[0].content, '原文')
+})
+
+for (const state of ['unknown', 'missing-id', 'unfinished', 'invalid', 'boundary', 'closed', 'manual-input', 'empty']) {
+  test(`transcript revisions cannot revive or modify ineligible input (${state})`, () => {
+    const { runtime, turns, events, records, calls } = harness()
+    runtime.handleProviderEvent({ type: 'conversation.item.input_audio_transcription.started', item_id: 'original' })
+    if (state !== 'unfinished') runtime.handleProviderEvent({
+      type: 'conversation.item.input_audio_transcription.completed', item_id: 'original', transcript: '原文',
+    })
+    if (state === 'invalid') turns.invalidateInput('original')
+    // Mute and explicit interruption advance this same boundary; reconnect clears it.
+    if (state === 'boundary') turns.advanceBoundary()
+    if (state === 'closed') turns.close()
+    if (state === 'manual-input') turns.beginManual('text-1')
+    const current = turns.current()
+    const committed = turns.committed()
+    const before = [events.length, records.length, calls.length]
+    runtime.handleProviderEvent({
+      type: 'conversation.item.input_audio_transcription.completed',
+      item_id: state === 'unknown' ? 'unknown' : state === 'missing-id' ? undefined : 'original',
+      transcript: state === 'empty' ? ' ' : '不可恢复',
+      __transcriptRevision: true,
+    })
+    assert.deepEqual([events.length, records.length, calls.length], before)
+    assert.deepEqual(turns.current(), current)
+    assert.deepEqual(turns.committed(), committed)
+    if (state === 'unfinished') assert.equal(turns.correlation.isComplete('original'), false)
+    assert.equal(turns.correlation.isComplete('unknown'), false)
+  })
+}
 
 test('invalid manual input fails before changing the current turn', () => {
   const { runtime, turns, events } = harness()

@@ -4,6 +4,7 @@ import { config } from '../core/config.mjs'
 import { recentConversationMessages } from '../../../shared/conversation-history.mjs'
 
 const PROMPT_FILE = 'PROMPT.md'
+const LIVE_PROMPT_FILE = 'LIVE_PROMPT.md'
 const ASSISTANT_FILE = 'ASSISTANT.md'
 const MAX_PROMPT_CHARS = 16000
 const MAX_ASSISTANT_CHARS = 4000
@@ -62,12 +63,24 @@ export function currentTimeSnapshot({
 }
 
 export function loadFrontendPrompt() {
-  const content = readFileSync(
-    resolve(config.frontendPromptDir, PROMPT_FILE),
-    'utf8',
-  ).trim()
-  if (!content) throw new Error(`${PROMPT_FILE} must not be empty`)
+  return readPrompt(resolve(config.frontendPromptDir, PROMPT_FILE), PROMPT_FILE)
+}
+
+function readPrompt(path, filename) {
+  const content = readFileSync(path, 'utf8').trim()
+  if (!content) throw new Error(`${filename} must not be empty`)
   return [...content].slice(0, MAX_PROMPT_CHARS).join('')
+}
+
+export function loadLiveFrontendPrompt() {
+  try {
+    return readPrompt(resolve(config.frontendPromptDir, LIVE_PROMPT_FILE), LIVE_PROMPT_FILE)
+  } catch (error) {
+    // Existing custom prompt directories may only contain the Realtime policy.
+    // Do not substitute that tool-specific policy for the Live policy.
+    if (error.code !== 'ENOENT') throw error
+    return readPrompt(resolve(config.root, 'config/frontend-agent', LIVE_PROMPT_FILE), LIVE_PROMPT_FILE)
+  }
 }
 
 export function loadAssistantProfile() {

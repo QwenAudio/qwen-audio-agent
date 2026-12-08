@@ -21,6 +21,8 @@
 
 ## News
 
+- **2026-12-06 · [v2.2.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v2.2.0)**
+  🎙️ 接入 GPT Live 与 Qwen Audio 3.1 Live，原生任务委派复用后台 Agent；🚘 座舱示例新增四音区交互模拟；🎵 新增[音乐助手示例](https://github.com/QwenAudio/qwen-audio-agent/blob/main/examples/music-assistant/README_ZH.md)。
 - **2026-11-10 · [v2.1.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v2.1.0)**
   🎙️ 接入 Qwen Audio 3.1 Realtime，统一前台配置；🧩 支持执行中调整任务、完成后继续加工；🎭 新增可运行的[双连接数字人示例](https://github.com/QwenAudio/qwen-audio-agent/blob/main/examples/digital-human/README_ZH.md)，支持替换渲染服务；📷 WebUI 新增拍照输入。
 - **2026-09-23 · [v2.0.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v2.0.0)**
@@ -98,14 +100,14 @@
 | 语音前台 | 部署方式 | 接入准备 | 特点 |
 | --- | --- | --- | --- |
 | [Qwen Audio 3.0/3.1 Realtime](docs/voice-frontends/qwen-audio-realtime.zh.md) | 云端 | 百炼 API Key | 双工语音、工具调用 |
-| [GPT-Live / OpenAI Realtime](docs/voice-frontends/gpt-live.zh.md) | 云端 | OpenAI API Key | — |
-| [GPT-Live 1（Live API）](docs/voice-frontends/gpt-live-1.zh.md) | 云端 | OpenAI API Key | 全双工，经委托调用工具 |
+| [Qwen Audio 3.1 Live](docs/voice-frontends/qwen-audio-live.zh.md) | 云端 | 百炼 API Key + 业务空间专属地址 | 全双工语音、Client 模式原生任务委派 |
+| [GPT Realtime](docs/voice-frontends/openai-realtime.zh.md) / [GPT Live](docs/voice-frontends/gpt-live-1.zh.md) | 云端 | OpenAI API Key | Realtime 直接调用工具；Live 全双工语音、委托调用工具 |
 | [Google Gemini Live](docs/voice-frontends/google-live.zh.md) | 云端 | Google API Key | 实时视频输入 |
 | [Qwen3.5-Omni Realtime](docs/voice-frontends/qwen-omni-realtime.zh.md) | 云端 | 百炼 API Key | 实时视频输入 |
 | [Qwen3.8 Omni Flash Realtime](docs/voice-frontends/qwen-omni-realtime.zh.md) | 云端 | 百炼 API Key + 业务空间专属地址 | 实时视频输入 |
-| [豆包 Seeduplex 3.0 Realtime](docs/configuration/frontend.zh.md#选择服务) | 云端 | 火山引擎语音 API Key | — |
+| [Seeduplex 3.0 Realtime](docs/configuration/frontend.zh.md#选择服务) | 云端 | 火山引擎语音 API Key | — |
 | [StepAudio 3 Realtime](docs/voice-frontends/stepfun.zh.md) | 云端 | StepFun API Key | — |
-| [Hugging Face Speech-to-Speech](docs/voice-frontends/speech-to-speech.zh.md) | 本地 | 启动服务并填写地址 | 可配置 STT / LLM / TTS |
+| [Speech-to-Speech](docs/voice-frontends/speech-to-speech.zh.md) | 自行部署 | 启动服务并填写地址 | 由服务端配置 STT / LLM / TTS |
 | [MiniCPM-o 4.5](docs/voice-frontends/minicpm-o.zh.md) | 本地或云端 | 提供兼容服务地址 | 实时视频输入、不支持工具调用 |
 
 前台连接统一使用供应商、模型、API Key、服务地址和音色配置；模型支持列表与协议参数

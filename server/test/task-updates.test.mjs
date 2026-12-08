@@ -102,6 +102,16 @@ test('immediate updates before runner admission are included, not rejected as mi
   assert.match(h.calls[0].input.instruction, /immediate change/u)
 })
 
+test('queued updates retain the native execution instruction instead of replacing it with the card title', async t => {
+  const h = setup(t)
+  const task = h.ops.submit({ objective: 'Check storage', instruction: 'Check the external disk; never write to it.' }, context)
+  h.update(task.id, 'Also report available space')
+  await tick()
+  assert.match(h.calls[0].input.instruction, /external disk; never write/u)
+  assert.match(h.calls[0].input.instruction, /Also report available space/u)
+  assert.equal(h.ops.get(task.id, context).objective, 'Check storage')
+})
+
 test('recovered delegated work rejects updates instead of accepting undeliverable queued instructions', async t => {
   const saved = {
     id: 'task_1', ownerId: context.ownerId, sessionId: context.sessionId,

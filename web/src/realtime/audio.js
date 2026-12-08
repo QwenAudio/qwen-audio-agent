@@ -275,12 +275,14 @@ export function mergePcmPlaybackItems(items = []) {
 
 /**
  * Buffers bursty PCM delivery without coupling playback to a transport. Local
- * clients flush every chunk immediately. Remote clients build an initial
- * reserve, then coalesce small chunks and rebuild the reserve after underruns.
+ * unpaced streams flush immediately. Buffered streams build an initial reserve,
+ * then coalesce small chunks while the playback timeline has enough headroom.
+ * Low reserve flushes available PCM; only an actual underrun rebuilds reserve.
  */
 export function createPcmPlaybackQueue({
   remote = false,
   onFlush,
+  onUnderrun,
   initialBufferSeconds = 0.4,
   resumeBufferSeconds = 0.32,
   lowWaterSeconds = 0.12,
@@ -327,13 +329,24 @@ export function createPcmPlaybackQueue({
         onFlush([item])
         return
       }
-      if (started && timelineAheadSeconds <= lowWaterSeconds) buffering = true
+      if (started && !buffering && timelineAheadSeconds <= 0) {
+        buffering = true
+        // An old batch deadline must not bypass underrun recovery.
+        clearFlushTimer()
+        try {
+          onUnderrun?.(item.responseId)
+        } catch {
+          // Optional diagnostics must not affect PCM delivery.
+        }
+      }
       pending.push(item)
       pendingSeconds += item.duration
       const target = buffering
         ? (started ? resumeBufferSeconds : initialBufferSeconds)
         : batchSeconds
-      if (pendingSeconds >= target) flush()
+      // Do not hold playable audio to rebuild a reserve that has not run out:
+      // the wait itself can starve the player and manufacture a speech gap.
+      if (pendingSeconds >= target || (!buffering && timelineAheadSeconds <= lowWaterSeconds)) flush()
       else if (!buffering) scheduleBatchFlush()
     },
     finish() {

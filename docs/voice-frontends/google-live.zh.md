@@ -9,7 +9,7 @@ Adapter 只把 Gemini Live 的双向流协议转换成项目内统一的 Realtim
 编辑 `qwenaudio config` 显示的用户配置文件：
 
 ```dotenv
-QWEN_AUDIO_REALTIME_PROVIDER=google-live
+QWEN_AUDIO_REALTIME_PROVIDER=google
 QWEN_AUDIO_REALTIME_API_KEY=your-google-api-key
 QWEN_AUDIO_REALTIME_MODEL=gemini-3.8-live
 QWEN_AUDIO_REALTIME_URL=
@@ -22,8 +22,11 @@ QWEN_AUDIO_REALTIME_VOICE=
 | `QWEN_AUDIO_REALTIME_MODEL` | `gemini-3.8-live` | 当前内置模型档案 |
 | `QWEN_AUDIO_REALTIME_VOICE` | 空 | 使用服务默认音色，或填写 Gemini Live 预置音色名 |
 
-桌面端在 **语音前台 -> Google Live** 下暴露同样字段。终端 Gateway 修改文件后需重启；
+桌面端在 **语音前台 → Google** 下暴露同样字段，模型选择 **Gemini 3.8 Live**。终端 Gateway 修改文件后需重启；
 若是已安装的后台服务，执行 `qwenaudio gateway restart`。
+
+`google` 标识服务，模型定义绑定内部的 `google-live` Adapter。旧 `google-live`
+配置仍可读取，保存后统一为 `google`，不改变 API、模型或凭据。
 
 ## 集成边界
 
@@ -46,6 +49,6 @@ QWEN_AUDIO_REALTIME_VOICE=
 
 ## 继续阅读
 
-- [GPT-Live / OpenAI Realtime](gpt-live.zh.md)
+- [OpenAI Realtime](openai-realtime.zh.md)
 - [前台配置参考](../configuration/frontend.zh.md)
 - [自定义 Provider](custom-provider.zh.md)

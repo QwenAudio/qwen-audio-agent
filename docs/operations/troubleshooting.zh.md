@@ -67,6 +67,32 @@ HTTPS Endpoint 检查证书、反向代理与 WebSocket 转发。连接码只显
 `~/.config/qwaudio/state/logs`；桌面代管的 Gateway 在 `~/.config/qwaudio/state/desktop/logs`，
 桌面客户端日志在其应用数据目录的 `logs/` 下。
 
+### Live 回复延迟与音频断续
+
+对 Qwen Live、GPT Live 等按播放速率输出音频的前台，Gateway 每 5 秒记录一条
+`realtime.audio.transport`，连接关闭时补记最后一个统计窗口；不逐帧写日志。
+
+- `inputAudioMs` / `outputAudioMs`：本窗口发送／收到的 PCM 时长。上行包含适配器补充的静音，
+  仅代表本地 WebSocket 接受发送，不代表服务端已经处理；下行是适配后的 PCM，不含适配器过滤的原生帧。
+- `clientInputPackets` / `clientInputAudioMs` / `lastClientInputAgeMs`：单独统计来自客户端、已接受发送的
+  音频，不包含适配器补充的静音；它不区分用户人声和客户端采集的环境静音。
+- `inputGapMaxMs` / `outputGapMaxMs`、`lastOutputAgeMs`：包间隔与距最近下行 PCM 的时间。
+  没有回复时静默本身是正常现象，需要结合用户转写与回复开始日志判断。
+- `bufferedBytes` / `bufferedBytesPeak`：向服务发送的 WebSocket 当前／窗口峰值积压。
+  `monitorTickDelayMs` 表示网关统计定时器的迟到量，可辅助发现本地事件循环停顿。
+- `realtime.audio.input_buffer_flushed`：建连或重连后补发输入时，记录保留包数、丢弃包数、
+  保留 PCM 时长和整个等待建连窗口的时长；后者不是最老保留帧的年龄。
+
+桌面版与 WebUI 在现有 `realtime.playback.started` / `ended` / `cancelled` 日志中附带
+`audioDiagnostics`：收片数与 PCM 总时长、最大收片间隔、首次收片到确认开始播放的等待、
+最大已调度缓冲、同一回复内调度空隙的次数／最大值、欠载恢复次数，以及 AudioContext 暂停次数。
+开始回执是部分统计，结束或取消回执是最终统计；不同回复间的自然静默不计为调度空隙。
+这些是客户端观察值，不是扬声器实际发声时间，TUI 或其他客户端可不提供。
+
+上述新增指标不包含音频、转写内容或凭据，不进入模型上下文，也不改变播放、打断或授权行为。
+用同一会话／连接及 `responseId` 对齐日志，可区分上行积压、下行无回复和本地播放排队；
+仅凭这些指标仍不能直接认定是网络或供应商服务故障。
+
 ### 会话历史留存
 
 `state/sessions/` 保存恢复记录，与诊断日志分开，不是永久审计档案：

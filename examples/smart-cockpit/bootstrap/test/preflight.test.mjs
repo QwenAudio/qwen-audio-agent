@@ -34,8 +34,11 @@ test('requires a DashScope credential for the model-powered backend Agent', () =
 test('uses the selected provider credential and model without borrowing the backend key', () => {
   for (const [provider, key] of [
     ['stepfun', 'STEPFUN_API_KEY'],
+    ['openai', 'OPENAI_API_KEY'],
     ['gpt-live', 'OPENAI_API_KEY'],
     ['google-live', 'GOOGLE_API_KEY'],
+    ['google', 'GOOGLE_API_KEY'],
+    ['volcengine', 'DOUBAO_API_KEY'],
   ]) {
     const env = { QWEN_AUDIO_REALTIME_PROVIDER: provider, DASHSCOPE_API_KEY: 'backend-only' }
     assert.throws(() => assertRealtimeConfigured(env), /QWEN_AUDIO_REALTIME_API_KEY/)

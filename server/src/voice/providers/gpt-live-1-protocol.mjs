@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { GptLiveClientContext, GPT_LIVE_DELEGATION_READY_EVENT } from './gpt-live-client-context.mjs'
 
 function id(prefix) {
   return `${prefix}_${randomUUID().replaceAll('-', '')}`
@@ -48,14 +49,6 @@ const STOP_SPEAKING = Object.freeze({
   delegation_id: null,
   content: 'Stop speaking now and drop the reply you were giving. This applies to that reply only: if the user asks for it again, give it.',
 })
-// Replaces a tool result the service refused, so the backend can continue.
-const REJECTED_RESULT = JSON.stringify({
-  error: true,
-  error_code: 'tool_result_rejected',
-  retryable: false,
-  message: 'The tool ran, but its result could not be returned. Do not call it again for this request; tell the user the result is unavailable.',
-})
-
 // Punctuation and spaces are not speech.
 const hasWords = text => /[\p{L}\p{N}]/u.test(String(text || ''))
 
@@ -76,9 +69,10 @@ function userCaption(raw) {
   return String(raw || '').replace(LEADING_PUNCTUATION_RE, '')
 }
 
-// Append events take at most 500 tokens: estimate conservatively (a non-ASCII
-// character per token, four ASCII characters per token) and clamp below it.
-const COMMENTARY_MAX_TOKENS = 480
+// Append events accept at most 500 tokens. A UTF-8 byte bound is conservative
+// for byte-based tokenizers even for emoji or punctuation-heavy tool output,
+// unlike a characters-per-token estimate. Full results remain in the Task/UI.
+const COMMENTARY_MAX_BYTES = 480
 
 const tokenWeight = char => (char.codePointAt(0) > 0x7f ? 1 : 0.25)
 
@@ -90,44 +84,55 @@ export function estimateTokens(text) {
 
 export function clampCommentary(text) {
   const value = String(text || '').trim()
-  if (estimateTokens(value) <= COMMENTARY_MAX_TOKENS) return value
+  if (Buffer.byteLength(value, 'utf8') <= COMMENTARY_MAX_BYTES) return value
   let end = 0
-  let tokens = 0
+  let bytes = 0
   for (const char of value) {
-    tokens += tokenWeight(char)
-    if (tokens > COMMENTARY_MAX_TOKENS - 1) break
+    bytes += Buffer.byteLength(char, 'utf8')
+    if (bytes > COMMENTARY_MAX_BYTES - 3) break
     end += char.length
   }
   return `${value.slice(0, end)}…`
 }
 
-function backendItem(item) {
-  if (item?.type === 'function_call_output') {
-    return {
-      type: 'function_call_output',
-      call_id: String(item.call_id || ''),
-      output: typeof item.output === 'string'
-        ? item.output
-        : JSON.stringify(item.output ?? ''),
-    }
+// A form's envelope title may be generic (e.g. "Answer Questions"). Preserve
+// the actual questions before that title within Live's short context budget.
+// These are request facts; interaction rules belong in LIVE_PROMPT.md.
+function inputRequestText(request) {
+  if (request.kind === 'permission') {
+    return `Permission pending; explicit client confirmation required.\n${String(request.prompt || '')}`
   }
-  const text = textFromItem(item)
-  if (!text) return null
-  return messageItem(item.role === 'assistant' ? 'assistant' : 'user', text)
+  const properties = request.schema?.properties
+  const questions = properties && typeof properties === 'object'
+    ? Object.entries(properties).slice(0, 32).map(([name, field]) => {
+      const question = String(field?.description || field?.title || name).replace(/\s+/g, ' ').trim()
+      const choices = Array.isArray(field?.oneOf)
+        ? field.oneOf.map(option => option?.title ?? option?.const)
+        : Array.isArray(field?.enum) ? field.enum : []
+      const options = choices.filter(value => value != null).slice(0, 32).map(String)
+      return [question, ...(options.length ? [`Options: ${options.join(' / ')}`] : [])].join('\n')
+    })
+    : []
+  return [
+    'User input pending; task not completed. Response via client controls required.',
+    ...questions,
+    String(request.prompt || ''),
+  ].filter(Boolean).join('\n')
 }
 
 // Maps the full-duplex Live API, which has no response or turn boundaries, onto
-// Gateway responses: each run of speech is a voice response, delegation the backend one.
+// Gateway playback segments. Native delegated work has its own task lifecycle.
 export function createGptLive1Protocol({
   emit,
-  send = null,
   outputIdleMs = GPT_LIVE_1_TIMING_DEFAULTS.outputIdleMs,
   wordGapMs = GPT_LIVE_1_TIMING_DEFAULTS.wordGapMs,
   inputSegmentGapMs = GPT_LIVE_1_TIMING_DEFAULTS.inputSegmentGapMs,
   inputIdleMs = GPT_LIVE_1_TIMING_DEFAULTS.inputIdleMs,
   onStartupError = null,
-  standingInstructions = [],
+  delegationSettleMs,
+  delegationWaitMs,
 } = {}) {
+  const clientContext = new GptLiveClientContext({ emit, settleMs: delegationSettleMs, waitMs: delegationWaitMs })
   let voiceResponseId = ''
   // Session-timeline start of the current or last answer (output audio is untimed).
   let answerStartMs = NaN
@@ -157,60 +162,10 @@ export function createGptLive1Protocol({
   let pendingInputRaw = ''
   // The user turn commits when the answer starts or input goes idle.
   let inputCommitted = false
-  // Speak requests in flight: commentary event_id -> synthetic response id.
-  const commentaryRequests = new Map()
-  const standing = new Set(standingInstructions.map(text => String(text || '').trim()).filter(Boolean))
   // Set once session.started arrives; command errors before that fail startup.
   let started = false
-  // The delegation block last sent, so session.update only goes out on change.
-  let lastDelegationJson = ''
   // The session.start payload, for onStartupError.
   let lastStartSession = null
-  // event_ids of our response commands: only their errors concern a response.
-  const responseCommandIds = new Set()
-  // Response ids the runtime has seen opened and not yet closed.
-  const openResponses = new Set()
-  // delegation_id -> running backend response (most nested events carry none).
-  const delegationResponses = new Map()
-  let backendResponseId = ''
-  // Sent tool results -> call and next response.create, to replace a refused result once.
-  const sentOutputs = new Map()
-  let unpairedOutputs = []
-  const replacedCalls = new Set()
-  const replacements = new Set()
-  const supersededRequests = new Set()
-
-  const remember = (map, key, value, limit = 64) => {
-    map.set(key, value)
-    if (map.size > limit) map.delete(map.keys().next().value)
-  }
-  const rememberIn = (set, value, limit = 64) => {
-    set.add(value)
-    if (set.size > limit) set.delete(set.values().next().value)
-  }
-
-  const replaceRejectedOutput = clientEventId => {
-    const sent = sentOutputs.get(clientEventId)
-    if (!sent || replacedCalls.has(sent.callId) || typeof send !== 'function') return false
-    sentOutputs.delete(clientEventId)
-    rememberIn(replacedCalls, sent.callId)
-    if (sent.continuation) rememberIn(supersededRequests, sent.continuation)
-    queueMicrotask(() => send({
-      type: 'response.item.create',
-      item: { type: 'function_call_output', call_id: sent.callId, output: REJECTED_RESULT },
-    }))
-    return true
-  }
-
-  const trackResponses = normalized => {
-    for (const event of [].concat(normalized ?? [])) {
-      const responseId = event?.response?.id || event?.response_id
-      if (!responseId) continue
-      if (event.type === 'response.created') openResponses.add(responseId)
-      else if (event.type === 'response.done' || event.type === 'error') openResponses.delete(responseId)
-    }
-    return normalized
-  }
 
   // Re-armed on every fragment; fires once the service has been quiet.
   const idleTimer = (type, ms) => {
@@ -319,70 +274,33 @@ export function createGptLive1Protocol({
     return events
   }
 
-  // A nested Responses event mapped onto the Gateway's response lifecycle.
-  const normalizeBackendEvent = (nested, delegationId) => {
-    const nestedId = nested?.response?.id || ''
-    if (nestedId && delegationId) delegationResponses.set(delegationId, nestedId)
-    const responseId = nestedId || delegationResponses.get(delegationId) || delegationId || backendResponseId
-    switch (nested?.type) {
-      case 'response.created':
-      case 'response.in_progress':
-        backendResponseId = responseId
-        // A response continued after tool results may resume with in_progress only.
-        if (nested.type === 'response.in_progress' && openResponses.has(responseId)) return []
-        return [responseCreated(responseId)]
-      // Calls come from output_item.done; arguments-done alone identifies none.
-      case 'response.output_item.done': {
-        const item = nested.item || {}
-        if (item.type !== 'function_call') return []
-        return [{
-          type: 'response.function_call_arguments.done',
-          response_id: responseId,
-          call_id: item.call_id || '',
-          name: item.name || '',
-          arguments: item.arguments || '{}',
-        }]
-      }
-      case 'response.completed':
-      case 'response.incomplete':
-        delegationResponses.delete(delegationId)
-        return [responseDone(responseId, nested.type === 'response.incomplete' ? 'incomplete' : (nested.response?.status || 'completed'))]
-      case 'response.failed':
-      case 'error':
-        delegationResponses.delete(delegationId)
-        // Named, so the runtime releases this response and no other.
-        return [{
-          type: 'error',
-          error: nested.error || nested.response?.error || { message: 'GPT-Live 1 backend response failed' },
-          response_id: responseId,
-        }]
-      // Backend text and reasoning are not spoken; the voice layer speaks.
-      default:
-        return []
-    }
-  }
-
   // Only a rejected response command concerns the request waiting on it; any
   // other error gets its own id and settles nothing else.
   const commandError = (error, clientEventId, eventId) => {
-    if (!started || (clientEventId && responseCommandIds.has(clientEventId))) return { type: 'error', error }
-    return { type: 'error', error, response_id: `gpt-live-1:command:${clientEventId || eventId || id('error')}` }
+    if (!started) return { type: 'error', error }
+    return { type: 'error', error, requestId: clientEventId,
+      response_id: `gpt-live-1:command:${clientEventId || eventId || id('error')}` }
   }
 
   const normalizeEvent = event => {
     switch (event?.type) {
       case 'session.started':
         started = true
+        clientContext.sessionId = event.session?.id || ''
         return { type: 'session.created', session: { id: event.session?.id || null } }
 
       // Acknowledgements only.
       case 'session.updated':
       case 'session.usage.updated':
-      case 'session.thinking.appended':
-      case 'session.instructions.appended':
       case 'session.input_audio.muted':
       case 'session.input_audio.unmuted':
         return []
+
+      case 'session.thinking.appended':
+      case 'session.instructions.appended':
+      case 'session.commentary.appended':
+        return event.client_event_id
+          ? [{ type: 'delegation.update.acknowledged', requestId: event.client_event_id }] : []
 
       case 'session.output_audio.delta': {
         const events = []
@@ -413,18 +331,6 @@ export function createGptLive1Protocol({
         })
         if (speech) outputIdle.arm()
         return events
-      }
-
-      // The ack is the last signal tied to a speak request: settle it here.
-      case 'session.commentary.appended': {
-        const clientEventId = String(event.client_event_id || '')
-        const sayId = commentaryRequests.get(clientEventId)
-        if (!sayId) return []
-        commentaryRequests.delete(clientEventId)
-        return [
-          responseCreated(sayId, PLAYBACK),
-          responseDone(sayId, 'completed', PLAYBACK),
-        ]
       }
 
       case 'session.output_transcript.delta': {
@@ -538,25 +444,26 @@ export function createGptLive1Protocol({
       case INPUT_IDLE_EVENT:
         return completeInput([])
 
-      // The service took the user's turn: commit it before the backend response
-      // opens, and bind the delegation to the response id that follows.
+      // Wait briefly for transcript fragments that lag the delegation metadata.
       case 'session.delegation.created': {
+        if (event.delegation?.target !== 'client') return []
         const events = []
         commitInput(events)
-        const delegation = event.delegation || {}
-        if (delegation.id && delegation.response_id) {
-          delegationResponses.set(delegation.id, delegation.response_id)
-        }
+        clientContext.receive(event)
         return events
       }
 
+      case GPT_LIVE_DELEGATION_READY_EVENT:
+        return clientContext.take(event)
+
+      // A Client session never invokes the hosted Responses tool loop.
       case 'response.event':
-        return normalizeBackendEvent(event.event, event.delegation_id)
+        return []
 
       case 'session.closed': {
         const events = []
         pendingInputRaw = ''
-        unpairedOutputs = []
+        clientContext.close()
         completeInput(events)
         // Closed for content (other moderation only cuts speech): the answer is
         // not kept, and the runtime recovers without reseeding that history.
@@ -573,33 +480,16 @@ export function createGptLive1Protocol({
 
       case 'error': {
         const error = event.error || { message: 'GPT-Live 1 error' }
-        const clientEventId = String(error.client_event_id || '')
+        const clientEventId = String(error.client_event_id || event.client_event_id || '')
         if (!started) onStartupError?.(error, { session: lastStartSession })
-        if (supersededRequests.delete(clientEventId)) {
-          // The request a refused result held up: every call has a result now.
-          queueMicrotask(() => send({ type: 'response.create' }, { correlate: false }))
-          return []
-        }
-        if (replaceRejectedOutput(clientEventId)) return []
-        if (replacements.delete(clientEventId)) {
-          // Even the failure was refused: close for a fresh session.
-          queueMicrotask(() => send({ type: 'session.close' }))
-          return { type: 'error', error, response_id: `gpt-live-1:command:${clientEventId}` }
-        }
-        const sayId = commentaryRequests.get(clientEventId)
-        if (sayId) {
-          // A rejected commentary fails the speak request it belongs to.
-          commentaryRequests.delete(clientEventId)
-          return [
-            responseCreated(sayId, PLAYBACK),
-            { type: 'error', error, response_id: sayId },
-          ]
-        }
         return commandError(error, clientEventId, event.event_id)
       }
 
       default:
-        return event
+        // Only documented Live events become common Gateway events. In
+        // particular, raw response/function/delegation events cannot bypass
+        // this adapter's Client-mode ownership and transcript correlation.
+        return []
     }
   }
 
@@ -608,24 +498,9 @@ export function createGptLive1Protocol({
       if (payload == null) return null
       const encoded = { event_id: id('event'), ...payload }
       const { type } = payload
-      if (type === 'response.create' || type === 'response.item.create') rememberIn(responseCommandIds, encoded.event_id, 200)
+      if (type.startsWith('response.')) return null
       if (type === 'session.commentary.append') {
-        remember(commentaryRequests, encoded.event_id, id('say'))
         resume()
-      }
-      if (type === 'response.item.create' && encoded.item?.type === 'function_call_output') {
-        if (replacedCalls.has(encoded.item.call_id)) rememberIn(replacements, encoded.event_id)
-        else {
-          remember(sentOutputs, encoded.event_id, { callId: encoded.item.call_id, continuation: '' })
-          unpairedOutputs = [...unpairedOutputs, encoded.event_id].slice(-64)
-        }
-      }
-      if (type === 'response.create') {
-        for (const itemEventId of unpairedOutputs) {
-          const sent = sentOutputs.get(itemEventId)
-          if (sent) sent.continuation = encoded.event_id
-        }
-        unpairedOutputs = []
       }
       return encoded
     },
@@ -633,27 +508,31 @@ export function createGptLive1Protocol({
     normalizeIncoming: event => {
       // The runtime's private markers (__voicePlayback, ...) are set by this adapter only.
       for (const key of Object.keys(event ?? {})) if (key.startsWith('__')) delete event[key]
-      return trackResponses(normalizeEvent(event))
+      const normalized = normalizeEvent(event)
+      if (event?.type === 'session.input_transcript.delta') {
+        const input = [].concat(normalized ?? []).find(item => item.type === 'conversation.item.input_audio_transcription.delta')
+        clientContext.record(event, input?.item_id)
+      } else if (event?.type === 'session.output_transcript.delta') {
+        clientContext.record(event)
+      }
+      return normalized
     },
 
     // Sent before encodeOutgoing applies, so the id is stamped here.
     connectionMessages: ({ session }) => {
       lastStartSession = session ?? null
-      lastDelegationJson = JSON.stringify(session?.delegation ?? null)
+      clientContext.seed(session?.input)
       return [{ type: 'session.start', event_id: id('event'), session }]
     },
 
-    // Only the delegation block may change after startup: sent whole, on change.
-    sessionUpdate: session => {
-      const delegation = session?.delegation
-      if (!delegation || delegation.type !== 'responses') return null
-      const json = JSON.stringify(delegation)
-      if (json === lastDelegationJson) return null
-      lastDelegationJson = json
-      return { type: 'session.update', session: { delegation } }
-    },
+    sessionUpdate: () => null,
 
-    sessionClose: () => ({ type: 'session.close' }),
+    sessionClose: () => {
+      clientContext.close()
+      inputIdle.clear()
+      outputIdle.clear()
+      return { type: 'session.close' }
+    },
 
     audioAppend: audio => ({ type: 'session.input_audio.append', audio }),
 
@@ -664,33 +543,25 @@ export function createGptLive1Protocol({
 
     conversationItemId: () => id('item'),
 
-    // Everything the Gateway adds goes to the backend as Responses input.
+    // Typed work is executed locally; this is only a quiet context mirror.
     conversationItemCreate: item => {
-      const backend = backendItem(item)
-      return backend ? { type: 'response.item.create', item: backend } : null
+      if (item?.type !== 'message') return null
+      const text = textFromItem(item)
+      if (text) clientContext.rememberContext(item.role === 'assistant' ? 'assistant' : 'user', text)
+      return text ? { type: 'session.thinking.append', delegation_id: null,
+        content: clampCommentary(`Application context (not a new delegation): ${text}`) } : null
     },
 
-    // response.create carries no instructions: they go first as an item.
-    responseInstructionsItem: response => {
-      // The Live API has no per-request tool_choice: state it instead.
-      const instructions = [
-        String(response?.instructions || '').trim(),
-        response?.tool_choice === 'none' ? 'Do not call any tool in this response.' : '',
-      ].filter(Boolean).join(' ')
-      // Instructions already in the backend prompt are not repeated.
-      if (!instructions || response?.__liveSay || standing.has(instructions)) return null
-      return messageItem('user', instructions)
-    },
+    responseInstructionsItem: () => null,
 
-    // A speak payload becomes a commentary append; anything else runs or
-    // continues the backend response. An announcement ends a stop; tool results do not.
-    responseCreate: response => {
-      const say = clampCommentary(response?.__liveSay)
-      if (say) {
-        return { type: 'session.commentary.append', delegation_id: null, content: say }
-      }
-      if (response?.__liveAnnounce) resume()
-      return { type: 'response.create' }
+    // Client mode has no response.create command or remotely hosted tool loop.
+    responseCreate: () => null,
+
+    delegationUpdate: ({ delegationId = null, kind, content, request } = {}) => {
+      const text = request ? inputRequestText(request) : String(content || '')
+      if (text) clientContext.rememberContext('application', text)
+      return { type: kind === 'progress' ? 'session.thinking.append' : 'session.commentary.append',
+        delegation_id: delegationId, content: clampCommentary(text) }
     },
 
     correlateResponseCreate: payload => payload,
@@ -721,10 +592,6 @@ export function createGptLive1Protocol({
 
     userTextItem: text => messageItem('user', text),
 
-    functionOutputItem: (callId, output) => ({
-      type: 'function_call_output',
-      call_id: callId,
-      output: JSON.stringify(output),
-    }),
+    functionOutputItem: () => null,
   })
 }

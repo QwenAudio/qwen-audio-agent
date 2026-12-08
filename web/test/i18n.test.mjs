@@ -34,7 +34,7 @@ test('non-Chinese locales get English', () => {
       'Waiting for Desktop to release voice',
     )
     assert.equal(t('允许此任务'), 'Allow task')
-    assert.equal(t('始终允许'), 'Always allow')
+    assert.equal(t('允许本会话'), 'Allow session')
     assert.match(t('本会话后续权限请求自动允许'), /in this session$/)
   })
 })

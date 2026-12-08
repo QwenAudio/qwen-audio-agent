@@ -39,7 +39,7 @@ export class WebRtcConnection extends EventEmitter {
         ![GatewayClientCapability.SESSION_HEARTBEAT, GatewayClientCapability.CLIENT_ACTION_ENTER_SLEEP].includes(capability)
         && (this.video || capability !== GatewayClientCapability.INPUT_IMAGE_BUFFER)
       )), ...this.clientActions.map(name => `client.actions.${name}`)])],
-      connection: { provider: this.provider.key, voice_enabled: true, input_enabled: true, output_enabled: true },
+      connection: { provider: this.provider.provider || this.provider.key, voice_enabled: true, input_enabled: true, output_enabled: true },
       takeover: this.takeover,
     }))
   }

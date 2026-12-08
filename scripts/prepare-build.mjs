@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { patchBuildNodeGyp } from './patch-build-node-gyp.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -35,4 +36,5 @@ function run(args) {
 if (!existsSync(resolve(root, 'node_modules/.bin/vite'))) {
   run(['install', '--no-save', '--no-audit', '--include=dev'])
 }
+patchBuildNodeGyp(root)
 run(['run', 'build'])

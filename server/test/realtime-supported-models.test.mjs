@@ -19,17 +19,17 @@ import { config } from '../src/core/config.mjs'
 import { frontendTools } from '../src/frontend/frontend-tools.mjs'
 import { dashscopeProvider } from '../src/voice/providers/dashscope.mjs'
 import { stepfunProvider } from '../src/voice/providers/stepfun.mjs'
-import { gptLiveProvider } from '../src/voice/providers/gpt-live.mjs'
+import { openaiRealtimeProvider } from '../src/voice/providers/openai-realtime.mjs'
 import { googleLiveProvider } from '../src/voice/providers/google-live.mjs'
 import { doubaoSeeduplexProvider } from '../src/voice/providers/doubao-seeduplex.mjs'
-import { describeActiveRealtime } from '../src/voice/providers/registry.mjs'
+import { defaultRealtimeProviderRegistry, describeActiveRealtime } from '../src/voice/providers/registry.mjs'
 import { RealtimeConfigurationError } from '../src/voice/realtime-errors.mjs'
 import { RealtimeFrontend } from '../src/voice/realtime-provider.mjs'
 
 const PROVIDERS = [
   { provider: dashscopeProvider, voice: session => session.voice },
   { provider: stepfunProvider, voice: session => session.voice },
-  { provider: gptLiveProvider, voice: session => session.audio.output.voice },
+  { provider: openaiRealtimeProvider, voice: session => session.audio.output.voice },
   { provider: googleLiveProvider, voice: session => session.generationConfig.speechConfig?.voiceConfig.prebuiltVoiceConfig.voiceName },
   { provider: doubaoSeeduplexProvider, voice: session => session.audio.output.voice },
 ]
@@ -71,13 +71,14 @@ async function mockService(t, provider) {
 
 for (const spec of PROVIDERS) {
   const { provider } = spec
-  const model = BUILTIN_REALTIME_MODEL_CATALOGS[provider.key].defaultModel
+  const providerKey = provider.provider || provider.key
+  const model = BUILTIN_REALTIME_MODEL_CATALOGS[providerKey].defaultModel
   test(`${provider.key} uses supported capabilities and voice defaults and rejects unknown models before connecting`, async t => {
     configure(t, {
-      audioProvider: provider.key, realtimeModel: model, realtimeVoice: '',
+      audioProvider: providerKey, realtimeModel: model, realtimeVoice: '',
       realtimeCredential: 'test-only-key', realtimeEndpoint: 'wss://realtime.invalid/ws',
     })
-    const profile = resolveRealtimeModelProfile(model, provider.key)
+    const profile = resolveRealtimeModelProfile(model, providerKey)
     assert.equal(provider.modelProfile(), profile)
     assert.equal(profile.modelCapabilities.functionCalling, true)
     assert.equal(provider.modelCatalog().find(item => item.id === model), profile)
@@ -86,7 +87,7 @@ for (const spec of PROVIDERS) {
     assert.equal(description.modelCapabilities, profile.modelCapabilities)
     assert.equal(description.transportCapabilities, profile.transportCapabilities)
     assert.equal(description.voice, profile.sessionDefaults.voice)
-    assert.ok(description.providers.find(item => item.key === provider.key).realtimeModelIds.includes(model))
+    assert.ok(description.providers.find(item => item.key === providerKey).realtimeModelIds.includes(model))
     assert.equal(spec.voice(initialSession(provider)), profile.sessionDefaults.voice || undefined)
     assert.doesNotMatch(JSON.stringify(initialSession(provider)), /"voice"\s*:\s*null/)
     config.realtimeVoice = ' config-voice '
@@ -115,7 +116,7 @@ for (const spec of PROVIDERS) {
   test(`${provider.key} sends its supported model and explicit voice through its existing wire API`, async t => {
     const service = await mockService(t, provider)
     configure(t, {
-      audioProvider: provider.key, realtimeModel: model, realtimeVoice: 'mock-voice',
+      audioProvider: providerKey, realtimeModel: model, realtimeVoice: 'mock-voice',
       realtimeCredential: 'test-only-key', realtimeEndpoint: service.endpoint,
     })
     const frontend = new RealtimeFrontend({ provider: { ...provider, connectTimeoutMs: 1000 } })
@@ -207,12 +208,20 @@ test('every supported DashScope model retains its declared API shape, voice and 
   configure(t, { realtimeVoice: '', realtimeEndpoint: 'wss://workspace.example/ws' })
   for (const profile of BUILTIN_REALTIME_MODEL_CATALOGS.dashscope.profiles) {
     config.realtimeModel = profile.id
-    const session = initialSession(dashscopeProvider)
+    const provider = defaultRealtimeProviderRegistry.resolve('dashscope')
+    assert.equal(provider.key, profile.adapter)
+    const session = initialSession(provider)
     assert.deepEqual(session.turn_detection, profile.sessionDefaults.turnDetection)
     assert.deepEqual(session.modalities, ['text', 'audio'])
     if (profile.api === 'audio') {
       const expected = profile.id.startsWith('qwen-audio-3.1-') ? 'smart_turn_v2' : 'smart_turn'
       assert.equal(session.turn_detection.type, expected)
+    } else if (profile.api === 'live') {
+      assert.equal(session.turn_detection.type, 'duplex')
+      assert.equal(session.model, 'qwen-audio-4.0-realtime-preview')
+      assert.deepEqual(session.delegation, { type: 'client' })
+      assert.deepEqual(session.tools, [])
+      assert.equal(provider.capabilities.mutableSession, false)
     } else assert.equal(session.turn_detection.type, 'semantic_vad')
     if (profile.api === 'omni-v2') {
       assert.deepEqual(session.audio.input.format, { type: 'pcm', sample_rate: 16000 })
@@ -226,8 +235,12 @@ test('every supported DashScope model retains its declared API shape, voice and 
       assert.equal(session.output_audio_format, 'pcm')
       assert.equal(Object.hasOwn(session, 'audio'), false)
     }
-    const refreshed = dashscopeProvider.buildSession({ configured: true })
-    for (const key of ['voice', 'audio', 'turn_detection']) assert.equal(Object.hasOwn(refreshed, key), false)
+    const refreshed = provider.buildSession({ configured: true })
+    if (provider.capabilities.mutableSession === false) {
+      assert.deepEqual(refreshed, session, 'immutable Live sessions only declare initial setup; the runtime disables refresh')
+    } else {
+      for (const key of ['voice', 'audio', 'turn_detection']) assert.equal(Object.hasOwn(refreshed, key), false)
+    }
   }
 })
 

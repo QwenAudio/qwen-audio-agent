@@ -53,9 +53,9 @@ Parallel API key, choose `mcp` and configure the URL and token explicitly.
 
 The built-in [SpecStream](https://specstream.ai/docs) preset connects to the
 SpecStream MCP server (`https://api.specstream.ai/mcp`) and calls its
-`search_web` tool in the fast tier, which returns results in about a second.
-It needs an API key; a new account starts with $10 of credit and a fast search
-of up to 10 results costs $0.001:
+`search_web` tool in the fast tier. It requires an API key; see the
+[official service documentation](https://specstream.ai/docs/search-api) for
+current pricing and usage limits:
 
 ```dotenv
 QWEN_AUDIO_WEB_SEARCH_PROVIDER=specstream

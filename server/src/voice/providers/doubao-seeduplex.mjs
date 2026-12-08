@@ -13,12 +13,12 @@ import {
 import { isRecoverableRealtimeInactivityError } from '../realtime-errors.mjs'
 import { createDoubaoSeeduplexProtocol } from './doubao-seeduplex-protocol.mjs'
 
-const connection = providerRuntimeConfiguration('doubao-seeduplex')
+const connection = providerRuntimeConfiguration('doubao-seeduplex', { provider: 'volcengine' })
 
 function modelProfile() {
   return resolveRealtimeModelProfile(
     connection.model,
-    'doubao-seeduplex',
+    'volcengine',
     config.realtimeModelCatalogs,
   )
 }
@@ -29,7 +29,8 @@ function cleanText(value) {
 
 export const doubaoSeeduplexProvider = {
   key: 'doubao-seeduplex',
-  label: 'Doubao Seeduplex Realtime',
+  provider: 'volcengine',
+  label: 'Volcengine',
   aliases: ['doubao', 'seeduplex', 'volcengine'],
   inputSampleRate: 16000,
   outputSampleRate: 24000,
@@ -46,10 +47,10 @@ export const doubaoSeeduplexProvider = {
   },
   model: () => connection.model,
   modelProfile,
-  modelCatalog: () => realtimeModelCatalog('doubao-seeduplex', config.realtimeModelCatalogs).profiles,
+  modelCatalog: () => realtimeModelCatalog('volcengine', config.realtimeModelCatalogs).profiles,
   voice: () => cleanText(connection.voice) || modelProfile().sessionDefaults.voice,
   isConfigured: () => connection.configured,
-  missingConfigurationMessage: '请先选择 doubao-seeduplex 并配置 QWEN_AUDIO_REALTIME_API_KEY',
+  missingConfigurationMessage: '请先选择 volcengine 并配置 QWEN_AUDIO_REALTIME_API_KEY',
   connectTimeoutMessage: '连接 Doubao Seeduplex Realtime 超时',
   url: () => connection.endpoint,
   headers: () => ({ 'X-Api-Key': connection.credential }),

@@ -10,7 +10,7 @@ Gemini Live's bidirectional stream into the shared Realtime runtime.
 Edit the user configuration file shown by `qwenaudio config`:
 
 ```dotenv
-QWEN_AUDIO_REALTIME_PROVIDER=google-live
+QWEN_AUDIO_REALTIME_PROVIDER=google
 QWEN_AUDIO_REALTIME_API_KEY=your-google-api-key
 QWEN_AUDIO_REALTIME_MODEL=gemini-3.8-live
 QWEN_AUDIO_REALTIME_URL=
@@ -23,9 +23,13 @@ QWEN_AUDIO_REALTIME_VOICE=
 | `QWEN_AUDIO_REALTIME_MODEL` | `gemini-3.8-live` | Current built-in model profile |
 | `QWEN_AUDIO_REALTIME_VOICE` | Empty | Service default, or a prebuilt Gemini Live voice name |
 
-Desktop exposes the same fields under **Voice frontend -> Google Live**.
+Desktop exposes the same fields under **Voice frontend → Google**, with **Gemini 3.8 Live** as the model.
 Restart a terminal Gateway after editing the file; for an installed service,
 run `qwenaudio gateway restart`.
+
+`google` identifies the service; the model definition binds to the internal
+`google-live` adapter. Older `google-live` configurations remain readable and
+save as `google`, without changing the API, model, or credentials.
 
 ## Integration boundary
 
@@ -53,6 +57,6 @@ Google's current Gemini Live API documentation.
 
 ## Read next
 
-- [GPT-Live / OpenAI Realtime](gpt-live.md)
+- [OpenAI Realtime](openai-realtime.md)
 - [Frontend configuration reference](../configuration/frontend.md)
 - [Custom Provider](custom-provider.md)

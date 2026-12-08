@@ -3,10 +3,11 @@ import test from 'node:test'
 import { WebSocketServer } from 'ws'
 import { config } from '../src/core/config.mjs'
 import { RealtimeFrontend } from '../src/voice/realtime-provider.mjs'
-import { gptLiveProvider } from '../src/voice/providers/gpt-live.mjs'
+import { openaiRealtimeProvider } from '../src/voice/providers/openai-realtime.mjs'
+import { gptLive1Provider } from '../src/voice/providers/gpt-live-1.mjs'
 import { googleLiveProvider } from '../src/voice/providers/google-live.mjs'
 import { createGoogleLiveProtocol } from '../src/voice/providers/google-live-protocol.mjs'
-import { describeActiveRealtime } from '../src/voice/providers/registry.mjs'
+import { defaultRealtimeProviderRegistry, describeActiveRealtime, REALTIME_PROVIDERS } from '../src/voice/providers/registry.mjs'
 
 function withConfig(t, patch) {
   const previous = Object.fromEntries(
@@ -16,33 +17,56 @@ function withConfig(t, patch) {
   t.after(() => Object.assign(config, previous))
 }
 
-test('configures GPT-Live against the OpenAI Realtime WebSocket contract', t => {
+test('OpenAI Realtime keeps legacy names on Realtime, separate from the Live API', () => {
+  for (const name of ['openai-realtime', 'gpt-live', 'openai', 'gptlive', 'gpt-realtime']) {
+    assert.equal(defaultRealtimeProviderRegistry.resolve(name), openaiRealtimeProvider, name)
+    assert.equal(REALTIME_PROVIDERS[name], openaiRealtimeProvider, name)
+    const description = describeActiveRealtime(name)
+    assert.equal(description.provider, 'openai', name)
+    assert.equal(description.adapter, 'openai-realtime', name)
+    assert.equal(description.label, 'OpenAI', name)
+  }
+  assert.equal(defaultRealtimeProviderRegistry.resolve('GPT-Live'), openaiRealtimeProvider)
+  for (const name of ['gpt-live-1', 'gptlive1', 'openai-live']) {
+    assert.equal(defaultRealtimeProviderRegistry.resolve(name), gptLive1Provider, name)
+    assert.equal(REALTIME_PROVIDERS[name], gptLive1Provider, name)
+  }
+  const keys = defaultRealtimeProviderRegistry.list().map(provider => provider.key)
+  assert.equal(keys.filter(key => key === 'openai-realtime').length, 1)
+  assert.equal(keys.includes('gpt-live'), false)
+})
+
+test('configures OpenAI Realtime against its unchanged WebSocket contract', t => {
   withConfig(t, {
-    audioProvider: 'gpt-live',
+    audioProvider: 'openai',
     realtimeCredential: 'openai-test',
     realtimeEndpoint: 'wss://api.openai.com/v1/realtime?region=test',
     realtimeModel: 'gpt-realtime-2.1',
     realtimeVoice: 'marin',
   })
 
-  assert.equal(gptLiveProvider.isConfigured(), true)
-  const url = new URL(gptLiveProvider.url())
+  assert.equal(openaiRealtimeProvider.isConfigured(), true)
+  const url = new URL(openaiRealtimeProvider.url())
   assert.equal(url.origin, 'wss://api.openai.com')
+  assert.equal(url.pathname, '/v1/realtime')
   assert.equal(url.searchParams.get('model'), 'gpt-realtime-2.1')
   assert.equal(url.searchParams.get('region'), 'test')
-  assert.deepEqual(gptLiveProvider.headers(), {
+  assert.deepEqual(openaiRealtimeProvider.headers(), {
     Authorization: 'Bearer openai-test',
   })
 
-  const session = gptLiveProvider.buildSession({
+  const session = openaiRealtimeProvider.buildSession({
     agentContext: {},
     sessionOptions: {},
   })
   assert.equal(session.type, 'realtime')
+  assert.ok(session.tools.length > 0)
+  assert.ok(session.tools.every(tool => tool.type === 'function' && tool.name))
+  assert.equal(session.delegation, undefined)
   assert.equal(session.audio.input.format.rate, 24000)
   assert.equal(session.audio.output.voice, 'marin')
   assert.equal(
-    describeActiveRealtime('gpt-live').modelCapabilities.functionCalling,
+    describeActiveRealtime('openai-realtime').modelCapabilities.functionCalling,
     true,
   )
 })

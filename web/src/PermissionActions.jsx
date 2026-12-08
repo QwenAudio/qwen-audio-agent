@@ -2,8 +2,8 @@ import { t } from './i18n.js'
 
 const decisions = [
   { value: 'task', label: '允许此任务', title: '允许此任务及后续操作，任务结束后失效' },
-  { value: 'always', label: '始终允许', title: '本会话后续权限请求自动允许' },
   { value: 'reject', label: '拒绝', title: '拒绝当前操作' },
+  { value: 'always', label: '允许本会话', title: '本会话后续权限请求自动允许' },
 ]
 
 export default function PermissionActions({ authorization, onRespond }) {
@@ -20,7 +20,7 @@ export default function PermissionActions({ authorization, onRespond }) {
       >{t(label)}</button>)}
     </div>
     {authorization.submitting && <small role="status">{t('正在提交')}</small>}
-    {authorization.error && <small className="permission-error" role="alert">
+    {authorization.error && <small className="permission-error" role="alert" title={authorization.error}>
       {authorization.error}
     </small>}
   </div>

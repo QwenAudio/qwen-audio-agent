@@ -92,3 +92,5 @@ Network, backend startup, audio modes, and tool switches are documented at their
 | Search, knowledge, memory, and reminders | [Feature Guides](../guides/conversation.md), [Configuration Overview](../configuration.md) |
 
 `AGENT_TIMEOUT_MS` defaults to `300000` and bounds ACP initialization and control requests, not active Agent turns. You do not need to increase it just for long-running work.
+
+`QWEN_AUDIO_AGENT_ANNOUNCEMENT_INTERVAL_MS` defaults to `60000` (minimum `1000`) and controls how frequently proactive progress updates are spoken while a background task is running. Increase it (for example to `300000`) to reduce routine check-ins during long tasks; explicit user status questions are unaffected.

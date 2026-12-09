@@ -83,3 +83,5 @@ qwenaudio doctor --turn <turnId>
 | 搜索、资料库、记忆、提醒 | [功能指南](../guides/conversation.zh.md)、[配置总览](../configuration.zh.md#按需求配置) |
 
 `AGENT_TIMEOUT_MS` 默认 `300000`，用于 ACP 初始化和有界控制请求，不限制正在执行的 Agent 轮次。无需为了长任务任意增大它。
+
+`QWEN_AUDIO_AGENT_ANNOUNCEMENT_INTERVAL_MS` 默认 `60000`（最小 `1000`），控制后台任务运行期间主动播报进展的时间间隔（毫秒）。长任务场景可调大（如 `300000`）以减少常规播报频率；用户主动询问进度不受此项影响。

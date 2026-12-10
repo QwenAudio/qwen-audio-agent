@@ -7,4 +7,7 @@ export const googleLiveModels = defineProviderModels(DEFAULT_GOOGLE_LIVE_REALTIM
   [DEFAULT_GOOGLE_LIVE_REALTIME_MODEL]: {
     label: 'Gemini 3.8 Live', api: 'google-live', voice: null,
   },
+  'gemini-4-live': {
+    label: 'Gemini 4 Live', api: 'google-live', voice: null,
+  },
 })

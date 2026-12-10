@@ -4,6 +4,7 @@
 
 ### 新增功能
 
+- Google 语音前台新增可选模型 Gemini 4 Live（`gemini-4-live`）。
 - 新增可选的 `specstream` Web Search 预设：以 fast 档调用 SpecStream MCP 的 `search_web` 工具，需配置 `SPECSTREAM_API_KEY`，
   未配置时不发出请求；预设不读取自定义 MCP 的地址、Token 和工具名，默认 360 搜索不变。MCP 搜索结果另识别 `sources`
   数组、`site` 站点名与 `num` 数量参数。

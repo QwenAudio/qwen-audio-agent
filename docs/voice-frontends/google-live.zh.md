@@ -22,7 +22,7 @@ QWEN_AUDIO_REALTIME_VOICE=
 | `QWEN_AUDIO_REALTIME_MODEL` | `gemini-3.8-live` | 当前内置模型档案 |
 | `QWEN_AUDIO_REALTIME_VOICE` | 空 | 使用服务默认音色，或填写 Gemini Live 预置音色名 |
 
-桌面端在 **语音前台 → Google** 下暴露同样字段，模型选择 **Gemini 3.8 Live**。终端 Gateway 修改文件后需重启；
+桌面端在 **语音前台 → Google** 下提供相同的配置项，包括模型选择。终端 Gateway 修改文件后需重启；
 若是已安装的后台服务，执行 `qwenaudio gateway restart`。
 
 `google` 标识服务，模型定义绑定内部的 `google-live` Adapter。旧 `google-live`

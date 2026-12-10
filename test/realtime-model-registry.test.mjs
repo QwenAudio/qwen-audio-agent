@@ -61,6 +61,9 @@ test('preserves every built-in ID, label, family, voice, capability and order', 
     ]],
     ['google', 'QWEN_AUDIO_REALTIME_MODEL', DEFAULT_GOOGLE_LIVE_REALTIME_MODEL, [
       [DEFAULT_GOOGLE_LIVE_REALTIME_MODEL, 'Gemini 3.8 Live', 'google-live', 'google-live', null, 'server_vad', true],
+      ['gemini-4-live', 'Gemini 4 Live', 'google-live', 'google-live', null, 'server_vad', true],
+      ['gemini-3.1-flash-live-preview', 'Gemini 3.1 Flash Live Preview', 'google-live', 'google-live', null, 'server_vad', true],
+      ['gemini-2.5-flash-native-audio-preview-12-2025', 'Gemini 2.5 Flash Native Audio Preview 12-2025', 'google-live', 'google-live', null, 'server_vad', true],
     ]],
     ['volcengine', 'QWEN_AUDIO_REALTIME_MODEL', DEFAULT_DOUBAO_SEEDUPLEX_REALTIME_MODEL, [
       [DEFAULT_DOUBAO_SEEDUPLEX_REALTIME_MODEL, 'Doubao Seeduplex 3.0 Realtime', 'doubao-seeduplex', 'doubao-seeduplex', DEFAULT_DOUBAO_SEEDUPLEX_REALTIME_VOICE, 'server_vad', false],

@@ -23,7 +23,7 @@ QWEN_AUDIO_REALTIME_VOICE=
 | `QWEN_AUDIO_REALTIME_MODEL` | `gemini-3.8-live` | Current built-in model profile |
 | `QWEN_AUDIO_REALTIME_VOICE` | Empty | Service default, or a prebuilt Gemini Live voice name |
 
-Desktop exposes the same fields under **Voice frontend → Google**, with **Gemini 3.8 Live** as the model.
+Desktop exposes the same fields under **Voice frontend → Google**, including the model selector.
 Restart a terminal Gateway after editing the file; for an installed service,
 run `qwenaudio gateway restart`.
 

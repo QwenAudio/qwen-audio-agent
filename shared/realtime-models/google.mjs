@@ -10,4 +10,10 @@ export const googleLiveModels = defineProviderModels(DEFAULT_GOOGLE_LIVE_REALTIM
   'gemini-4-live': {
     label: 'Gemini 4 Live', api: 'google-live', voice: null,
   },
+  'gemini-3.1-flash-live-preview': {
+    label: 'Gemini 3.1 Flash Live Preview', api: 'google-live', voice: null,
+  },
+  'gemini-2.5-flash-native-audio-preview-12-2025': {
+    label: 'Gemini 2.5 Flash Native Audio Preview 12-2025', api: 'google-live', voice: null,
+  },
 })

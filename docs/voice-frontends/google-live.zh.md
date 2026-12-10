@@ -19,12 +19,11 @@ QWEN_AUDIO_REALTIME_VOICE=
 | 可选配置 | 默认值 | 说明 |
 | --- | --- | --- |
 | `QWEN_AUDIO_REALTIME_URL` | `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` | WebSocket 端点 |
-| `QWEN_AUDIO_REALTIME_MODEL` | `gemini-3.8-live` | 填写 `gemini-4-live` 可使用 Gemini 4 Live |
+| `QWEN_AUDIO_REALTIME_MODEL` | `gemini-3.8-live` | 当前内置模型档案 |
 | `QWEN_AUDIO_REALTIME_VOICE` | 空 | 使用服务默认音色，或填写 Gemini Live 预置音色名 |
 
-桌面端可在 **语音前台 → Google** 下选择 **Gemini 3.8 Live** 或 **Gemini 4 Live**。
-Gemini 4 Live 使用模型的[默认快速模式](https://aistudio.google.com/docs/models/gemini-4-live)。
-终端 Gateway 修改文件后需重启，已安装的后台服务可执行 `qwenaudio gateway restart`。
+桌面端在 **语音前台 → Google** 下提供相同的配置项，包括模型选择。终端 Gateway 修改文件后需重启；
+若是已安装的后台服务，执行 `qwenaudio gateway restart`。
 
 `google` 标识服务，模型定义绑定内部的 `google-live` Adapter。旧 `google-live`
 配置仍可读取，保存后统一为 `google`，不改变 API、模型或凭据。

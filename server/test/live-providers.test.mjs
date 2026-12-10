@@ -131,11 +131,11 @@ test('maps Google Live WebSocket messages into the shared realtime lifecycle', (
   })
 })
 
-test('connects to a Google Live mock service with Gemini 4 Live and text input', async t => {
+test('connects to a Google Live mock service with setup and text input', async t => {
   withConfig(t, {
-    audioProvider: 'google',
+    audioProvider: 'google-live',
     realtimeCredential: 'google-test',
-    realtimeModel: 'gemini-4-live',
+    realtimeModel: 'gemini-3.8-live',
     realtimeVoice: '',
   })
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
@@ -178,7 +178,7 @@ test('connects to a Google Live mock service with Gemini 4 Live and text input',
 
   await frontend.connect()
   assert.equal(frontend.ready, true)
-  assert.equal(received[0].setup.model, 'models/gemini-4-live')
+  assert.equal(received[0].setup.model, 'models/gemini-3.8-live')
   assert.deepEqual(received[0].setup.generationConfig.responseModalities, ['AUDIO'])
   assert.equal(received[0].setup.responseModalities, undefined)
 

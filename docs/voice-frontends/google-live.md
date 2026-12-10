@@ -20,11 +20,10 @@ QWEN_AUDIO_REALTIME_VOICE=
 | Optional setting | Default | Description |
 | --- | --- | --- |
 | `QWEN_AUDIO_REALTIME_URL` | `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` | WebSocket endpoint |
-| `QWEN_AUDIO_REALTIME_MODEL` | `gemini-3.8-live` | Select `gemini-4-live` to use Gemini 4 Live |
+| `QWEN_AUDIO_REALTIME_MODEL` | `gemini-3.8-live` | Current built-in model profile |
 | `QWEN_AUDIO_REALTIME_VOICE` | Empty | Service default, or a prebuilt Gemini Live voice name |
 
-On Desktop, select **Gemini 3.8 Live** or **Gemini 4 Live** under **Voice frontend → Google**.
-Gemini 4 Live uses the model's [default fast mode](https://aistudio.google.com/docs/models/gemini-4-live).
+Desktop exposes the same fields under **Voice frontend → Google**, including the model selector.
 Restart a terminal Gateway after editing the file; for an installed service,
 run `qwenaudio gateway restart`.
 

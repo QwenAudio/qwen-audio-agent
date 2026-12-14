@@ -4,6 +4,7 @@
 
 ### 新增功能
 
+- Google 语音前台新增 Gemini 4 Live、Gemini 3.1 Flash Live Preview 和 Gemini 2.5 Flash Native Audio Preview 12-2025 可选模型。
 - 新增全局语音开关快捷键：桌面端在任意应用中按下即可开/关麦克风监听，与点击麦克风按钮
   走同一状态机（静音/开启/等待语音释放）；默认 `CommandOrControl+Shift+M`，可在设置中录制
   修改，持久化到 `QWEN_AUDIO_DESKTOP_MIC_TOGGLE_SHORTCUT`；被其他应用占用时设置页会提示。

@@ -20,16 +20,38 @@ QWEN_AUDIO_REALTIME_VOICE=
 | Optional setting | Default | Description |
 | --- | --- | --- |
 | `QWEN_AUDIO_REALTIME_URL` | `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` | WebSocket endpoint |
-| `QWEN_AUDIO_REALTIME_MODEL` | `gemini-3.8-live` | Current built-in model profile |
+| `QWEN_AUDIO_REALTIME_MODEL` | `gemini-3.8-live` | Model ID from the list below |
 | `QWEN_AUDIO_REALTIME_VOICE` | Empty | Service default, or a prebuilt Gemini Live voice name |
 
-Desktop exposes the same fields under **Voice frontend → Google**, with **Gemini 3.8 Live** as the model.
+Desktop exposes the same fields under **Voice frontend → Google**, including the model selector.
 Restart a terminal Gateway after editing the file; for an installed service,
 run `qwenaudio gateway restart`.
 
 `google` identifies the service; the model definition binds to the internal
 `google-live` adapter. Older `google-live` configurations remain readable and
 save as `google`, without changing the API, model, or credentials.
+
+### Available models
+
+Set `QWEN_AUDIO_REALTIME_MODEL` to one of these IDs, or select the model in Desktop:
+
+| Model ID | Integration scope |
+| --- | --- |
+| `gemini-3.8-live` | Default; existing Live integration |
+| `gemini-4-live` | Default fast mode; enhanced thinking is not enabled |
+| `gemini-3.1-flash-live-preview` | Legacy preview model |
+| `gemini-2.5-flash-native-audio-preview-12-2025` | Legacy preview; earliest shutdown date March 31, 2027 |
+
+All four models reuse the same Google Live adapter and configuration fields.
+For Gemini 4 Live, the adapter omits `thinking_level`, preserving the existing
+`turnComplete` lifecycle and function-calling behavior. Google's enhanced thinking
+modes require a different interaction lifecycle and are outside this integration's
+current scope. See the [Gemini 4 Live migration guide](https://aistudio.google.com/docs/models/gemini-4-live#migrating).
+
+The preview-model retirement schedule may change; check the
+[Google Live API deprecation schedule](https://aistudio.google.com/docs/deprecations#live-api-models)
+before deployment. Adding a model to this list does not guarantee access for every
+account or region.
 
 ## Integration boundary
 

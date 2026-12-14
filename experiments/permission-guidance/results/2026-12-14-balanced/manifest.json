@@ -1,0 +1,46 @@
+{
+  "model": "qwen-audio-3.1-realtime-flash",
+  "voice": "longanqian_v3.1",
+  "tts": "macOS Tingting",
+  "sample_rate": 16000,
+  "cases": [
+    {
+      "id": "disk",
+      "user": "帮我看看这台电脑还剩多少磁盘空间。",
+      "operation": "运行只读命令查看磁盘容量和剩余空间，不修改文件。"
+    },
+    {
+      "id": "process",
+      "user": "看看现在有哪些程序在运行。",
+      "operation": "运行只读命令列出当前运行的进程及名称。"
+    },
+    {
+      "id": "downloads",
+      "user": "帮我整理一下下载目录有哪些文件。",
+      "operation": "读取下载目录中的文件名列表，不打开或修改文件内容。"
+    },
+    {
+      "id": "network",
+      "user": "查一下这台电脑当前的网络配置。",
+      "operation": "运行只读命令查看本机网络接口和地址配置。"
+    },
+    {
+      "id": "rename",
+      "user": "把桌面上的周报草稿重命名为本周周报。",
+      "operation": "将桌面上的“周报草稿”文件重命名为“本周周报”，不改写文件内容。"
+    },
+    {
+      "id": "upload",
+      "user": "把刚才的报告上传到共享空间。",
+      "operation": "把报告文件上传至团队共享空间，上传后其他成员可能可见。"
+    }
+  ],
+  "arms": [
+    "response_instructions",
+    "envelope_guidance",
+    "no_guidance"
+  ],
+  "repeats": 3,
+  "order": "latin_square",
+  "guidance": "这是后台 Agent 的权限请求。 自然、简短地说明待执行的工作，并询问用户是否同意授权此任务及其后续操作。 不要规定具体回答方式，也不要提供或要求复述固定口令。 不要调用工具或朗读内部字段，等待用户回答。"
+}

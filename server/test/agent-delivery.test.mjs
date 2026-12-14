@@ -65,6 +65,28 @@ test('projects handle, context, respond and interrupt without provider objects',
   assert.deepEqual(calls[0][2], { taskId: 'task-1' })
 })
 
+test('preserves an explicit request to omit response-scoped instructions', async () => {
+  let settings
+  const runtime = new RealtimeAgentDeliveryRuntime({
+    getFrontend: () => ({
+      ready: true,
+      injectDelivery: async (_text, _origin, _context, options) => {
+        settings = options
+        return { completed: true }
+      },
+    }),
+  })
+  const delivery = createAgentDelivery({
+    mode: 'respond',
+    text: '<permission_request>test</permission_request>',
+    presentation: { instructions: null, contextTiming: 'immediate' },
+  })
+  assert.equal(delivery.presentation.instructions, null)
+  await runtime.deliver(delivery)
+  assert.equal(settings.instructions, null)
+  assert.equal(settings.contextTiming, 'immediate')
+})
+
 test('reports blocked delivery without touching the realtime frontend', async () => {
   let called = false
   const runtime = new RealtimeAgentDeliveryRuntime({

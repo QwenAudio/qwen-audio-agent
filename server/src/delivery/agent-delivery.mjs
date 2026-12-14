@@ -37,7 +37,11 @@ export function createAgentDelivery({
   if (normalizedMode !== AgentDeliveryMode.HANDLE && !normalizedText) {
     throw new TypeError('model-visible AgentDelivery requires text')
   }
-  const presentationInstructions = clean(presentation.instructions)
+  // null explicitly omits response-scoped instructions; an empty string keeps
+  // the provider's usual default for this delivery route.
+  const presentationInstructions = presentation.instructions === null
+    ? null
+    : clean(presentation.instructions)
   const presentationAllowsTools = presentation.allowTools === true
   const contextTiming = presentation.contextTiming === 'immediate'
     ? 'immediate'
@@ -49,7 +53,7 @@ export function createAgentDelivery({
     origin: clean(origin) || 'gateway',
     text: normalizedText,
     correlation: Object.freeze({ ...correlation }),
-    ...(presentationInstructions || presentationAllowsTools || contextTiming === 'immediate'
+    ...(presentationInstructions !== '' || presentationAllowsTools || contextTiming === 'immediate'
       ? {
           presentation: Object.freeze({
             instructions: presentationInstructions,

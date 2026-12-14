@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import { PERMISSION_DECISIONS } from '../../../shared/permission-decisions.mjs'
 import { createAgentDelivery } from '../delivery/agent-delivery.mjs'
 import {
-  permissionResponseInstructions,
   inputRequestResponseInstructions,
 } from '../frontend/frontend-tools.mjs'
 import { resolveTaskAnnouncementRuntime } from './announcement/task-announcement-runtime.mjs'
@@ -83,6 +82,7 @@ export function createRealtimeTaskPresentation({
           'kind=authorization',
           `operation=${request.summary}`,
           `allowed_decisions=${PERMISSION_DECISIONS.join(',')}`,
+          'response_guidance=这是后台 Agent 的权限请求。自然、简短地说明待执行的工作，并询问用户是否同意授权此任务及其后续操作。不要规定具体回答方式，也不要提供或要求复述固定口令。不要调用工具或朗读内部字段，等待用户回答',
           '</permission_request>',
         ] : [
           '<backend_input_request>',
@@ -100,7 +100,9 @@ export function createRealtimeTaskPresentation({
           ...(permission ? { authorizationId: request.id } : { inputRequestId: request.id }),
         },
         presentation: {
-          instructions: permission ? permissionResponseInstructions : inputRequestResponseInstructions,
+          // Permission speech guidance lives in the envelope, so this request
+          // does not need an additional response-scoped instruction.
+          instructions: permission ? null : inputRequestResponseInstructions,
           contextTiming: 'immediate',
         },
       }), options).then(outcome => {

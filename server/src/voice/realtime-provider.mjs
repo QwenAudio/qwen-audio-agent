@@ -851,7 +851,9 @@ export class RealtimeFrontend {
     if (route === 'interrupt') this.cancel()
     const injection = this.provider.buildResultInjection(content, { allowTools })
     const generation = this.responseQueueGeneration
-    if (instructions && injection?.response) {
+    if (instructions === null && injection?.response) {
+      delete injection.response.instructions
+    } else if (instructions && injection?.response) {
       injection.response.instructions = String(instructions)
     }
     let contextInjected = false

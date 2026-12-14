@@ -14,6 +14,7 @@ import { DEFAULT_OPENAI_REALTIME_URL, DEFAULT_GPT_LIVE_1_REALTIME_URL } from '..
 
 const REALTIME_DEFAULTS = {
   wakeShortcut: 'CommandOrControl+Shift+Space',
+  micToggleShortcut: 'CommandOrControl+Shift+M',
   wakeWordEnabled: false,
   realtimeProvider: 'dashscope',
   realtimeUrl: 'wss://dashscope.aliyuncs.com/api-ws/v1/realtime',
@@ -421,6 +422,38 @@ test('reads and updates a supported desktop wake shortcut', () => {
       'QWEN_AUDIO_DESKTOP_WAKE_SHORTCUT=CommandOrControl+Space\n',
     ).wakeShortcut,
     'CommandOrControl+Shift+Space',
+  )
+})
+
+test('reads and updates a supported desktop voice-toggle shortcut', () => {
+  const content = updateSettingsContent('', {
+    micToggleShortcut: 'CommandOrControl+Alt+M',
+  })
+  assert.match(
+    content,
+    /QWEN_AUDIO_DESKTOP_MIC_TOGGLE_SHORTCUT=CommandOrControl\+Alt\+M/,
+  )
+  assert.equal(
+    parseSettings(content).micToggleShortcut,
+    'CommandOrControl+Alt+M',
+  )
+  assert.equal(
+    parseSettings(
+      'QWEN_AUDIO_DESKTOP_MIC_TOGGLE_SHORTCUT=CommandOrControl+Shift+K\n',
+    ).micToggleShortcut,
+    'CommandOrControl+Shift+K',
+  )
+  assert.equal(
+    parseSettings('QWEN_AUDIO_DESKTOP_MIC_TOGGLE_SHORTCUT=F14\n').micToggleShortcut,
+    'F14',
+  )
+  assert.equal(
+    parseSettings('QWEN_AUDIO_DESKTOP_MIC_TOGGLE_SHORTCUT=invalid\n').micToggleShortcut,
+    'CommandOrControl+Shift+M',
+  )
+  assert.equal(
+    parseSettings('QWEN_AUDIO_DESKTOP_MIC_TOGGLE_SHORTCUT=\n').micToggleShortcut,
+    'CommandOrControl+Shift+M',
   )
 })
 

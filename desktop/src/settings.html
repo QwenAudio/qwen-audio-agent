@@ -292,6 +292,31 @@
               </div>
 
               <div class="setting-row">
+                <label for="mic-toggle-shortcut">语音开关快捷键</label>
+                <div class="shortcut-field">
+                  <input
+                    id="mic-toggle-shortcut"
+                    type="hidden"
+                    value="CommandOrControl+Shift+M"
+                  />
+                  <button
+                    id="record-mic-toggle-shortcut"
+                    class="shortcut-recorder"
+                    type="button"
+                    title="点击后按下新的快捷键"
+                  >Command + Shift + M</button>
+                  <button
+                    id="reset-mic-toggle-shortcut"
+                    class="shortcut-reset"
+                    type="button"
+                    aria-label="恢复默认快捷键"
+                    title="恢复默认快捷键"
+                  ><img src="./assets/icons/重试.svg" alt="" /></button>
+                </div>
+                <span class="toggle-hint">全局生效，随时开/关麦克风监听</span>
+              </div>
+
+              <div class="setting-row">
                 <label for="desktop-language">语言</label>
                 <select id="desktop-language">
                   <option value="auto">跟随系统</option>

@@ -486,6 +486,11 @@ export const config = {
     350,
     { min: 0, max: 2000 },
   ),
+  announcementIntervalMs: numberSetting(
+    process.env.QWEN_AUDIO_AGENT_ANNOUNCEMENT_INTERVAL_MS,
+    60_000,
+    { min: 1_000 },
+  ),
   announcementAcknowledgementTimeoutMs: numberSetting(
     process.env.QWEN_AUDIO_AGENT_ANNOUNCEMENT_ACK_TIMEOUT_MS,
     120_000,

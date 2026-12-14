@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import { createContext, runInContext } from 'node:vm'
+
+// Exercise the shipped renderer callbacks with isolated DOM/IPC ports. These
+// regressions do not launch Electron or change the user's real settings.
+const source = readFileSync(new URL('../src/settings.js', import.meta.url), 'utf8')
+  .replace(/\r\n/g, '\n')
+
+function sourceBetween(startMarker, endMarker) {
+  const start = source.indexOf(startMarker)
+  const end = source.indexOf(endMarker, start)
+  assert.ok(start >= 0 && end > start, `renderer boundary: ${startMarker}`)
+  return source.slice(start, end)
+}
+
+function element(value = '') {
+  const listeners = new Map()
+  const classes = new Set()
+  return {
+    value, disabled: false,
+    blur() {},
+    classList: {
+      toggle(name, enabled) { if (enabled) classes.add(name); else classes.delete(name) },
+      remove(name) { classes.delete(name) },
+      contains(name) { return classes.has(name) },
+    },
+    addEventListener(type, listener) {
+      listeners.set(type, [...listeners.get(type) || [], listener])
+    },
+    async dispatch(type, event = {}) {
+      for (const listener of listeners.get(type) || []) {
+        await listener({ preventDefault() {}, stopPropagation() {}, ...event })
+      }
+    },
+  }
+}
+
+const WAKE = 'CommandOrControl+Shift+Space'
+const MIC = 'CommandOrControl+Shift+M'
+
+function fixture({ save = async value => ({
+  settings: value,
+  realtimeModelCatalogs: {},
+  runtime: { gatewayConnected: true },
+  wakeShortcutRegistered: true,
+  micToggleShortcutRegistered: true,
+}) } = {}) {
+  const saves = []
+  const messages = []
+  const registrations = []
+  const window = element()
+  window.qwenAudioAgentDesktop = {
+    async saveSettings(value) { saves.push(value); return save(value) },
+    async pauseWakeShortcut() { registrations.push('pause-wake'); return true },
+    async resumeWakeShortcut() { registrations.push('resume-wake'); return true },
+    async pauseMicToggleShortcut() { registrations.push('pause-mic'); return true },
+    async resumeMicToggleShortcut() { registrations.push('resume-mic'); return true },
+  }
+  const context = createContext({
+    window,
+    document: { querySelectorAll: () => [] },
+    form: element(), submit: element(), gatewayUrl: element('http://127.0.0.1:18888'),
+    wakeShortcut: element(WAKE), micToggleShortcut: element(MIC),
+    recordWakeShortcut: element(), resetWakeShortcut: element(),
+    recordMicToggleShortcut: element(), resetMicToggleShortcut: element(),
+    defaultWakeShortcut: WAKE, defaultMicToggleShortcut: MIC, macPlatform: false,
+    recordingWakeShortcut: false, recordingMicToggleShortcut: false, applying: false,
+    settings: {}, realtimeModelCatalogs: {}, realtimeConfigurationPending: false,
+    runtime: {}, backendReport: {}, appliedFingerprint: 'saved',
+    isLoopbackUrl: () => true, backendSelectionAvailable: () => true,
+    selectedBackend: () => 'none', fingerprint: () => 'edited',
+    formSettings: () => ({ wakeShortcut: WAKE, micToggleShortcut: MIC }),
+    t: value => value, friendlyError: error => error.message,
+    showMessage: (...args) => messages.push(args), render() {},
+  })
+  runInContext([
+    sourceBetween('function renderWakeShortcutStatus(', '// 更新状态由主进程推送'),
+    sourceBetween('function updateApplyState()', '\nfunction setBackendStatus('),
+    sourceBetween("form.addEventListener('submit'", '\nwindow.qwenAudioAgentDesktop.loadSettings()'),
+  ].join('\n'), context)
+  return { context, saves, messages, registrations }
+}
+
+test('settings submit saves before reading the returned shortcut status and releases the busy state', async () => {
+  let finishSave
+  const ui = fixture({ save: value => new Promise(resolve => {
+    finishSave = () => resolve({
+      settings: value, realtimeModelCatalogs: {}, runtime: { gatewayConnected: true },
+      wakeShortcutRegistered: true, micToggleShortcutRegistered: true,
+    })
+  }) })
+  const pending = ui.context.form.dispatch('submit')
+  assert.equal(ui.saves.length, 1)
+  assert.equal(ui.context.applying, true)
+  assert.equal(ui.context.submit.disabled, true)
+  finishSave()
+  await pending
+  assert.equal(ui.context.applying, false)
+  assert.equal(ui.context.submit.disabled, false)
+  assert.equal(ui.context.recordWakeShortcut.classList.contains('invalid'), false)
+  assert.equal(ui.context.recordMicToggleShortcut.classList.contains('invalid'), false)
+  assert.deepEqual(ui.messages.at(-1), ['已应用。', 'success'])
+})
+
+test('settings submit respects the actual registration status returned by main', async () => {
+  const ui = fixture({ save: async value => ({
+    settings: value, runtime: { gatewayConnected: true },
+    wakeShortcutRegistered: true, micToggleShortcutRegistered: false,
+  }) })
+  await ui.context.form.dispatch('submit')
+  assert.equal(ui.context.recordWakeShortcut.classList.contains('invalid'), false)
+  assert.equal(ui.context.recordMicToggleShortcut.classList.contains('invalid'), true)
+  assert.equal(ui.context.applying, false)
+})
+
+for (const [message, invalid] of [
+  ['这个语音开关快捷键已被其他应用占用，请选择另一个', 'mic'],
+  ['这个显示快捷键已被其他应用占用，请选择另一个', 'wake'],
+  ['Unable to write settings', null],
+]) {
+  test(`settings submit recovers after failure and marks only the relevant field: ${invalid || 'save'}`, async () => {
+    const ui = fixture({ save: async () => { throw new Error(message) } })
+    await ui.context.form.dispatch('submit')
+    assert.equal(ui.saves.length, 1)
+    assert.equal(ui.context.applying, false)
+    assert.equal(ui.context.submit.disabled, false)
+    assert.equal(ui.context.recordWakeShortcut.classList.contains('invalid'), invalid === 'wake')
+    assert.equal(ui.context.recordMicToggleShortcut.classList.contains('invalid'), invalid === 'mic')
+    assert.deepEqual(ui.messages.at(-1), [message, 'error'])
+  })
+}
+
+for (const [first, second] of [['MicToggle', 'Wake'], ['Wake', 'MicToggle']]) {
+  test(`shortcut recording is exclusive when switching from ${first} to ${second}`, async () => {
+    const ui = fixture()
+    await ui.context[`record${first}Shortcut`].dispatch('click')
+    assert.equal(ui.context.submit.disabled, true)
+    await ui.context[`record${second}Shortcut`].dispatch('click')
+    assert.equal(ui.context[`recording${first}Shortcut`], false)
+    assert.equal(ui.context[`recording${second}Shortcut`], true)
+    assert.equal(ui.context.submit.disabled, true)
+    await ui.context.window.dispatch('keydown', { key: 'k', ctrlKey: true, altKey: true })
+    assert.equal(ui.context.wakeShortcut.value, second === 'Wake' ? 'CommandOrControl+Alt+K' : WAKE)
+    assert.equal(ui.context.micToggleShortcut.value, second === 'MicToggle' ? 'CommandOrControl+Alt+K' : MIC)
+    assert.equal(ui.context.submit.disabled, false)
+    assert.deepEqual(ui.registrations, first === 'MicToggle'
+      ? ['pause-mic', 'resume-mic', 'pause-wake', 'resume-wake']
+      : ['pause-wake', 'resume-wake', 'pause-mic', 'resume-mic'])
+  })
+}
+
+test('canceling microphone shortcut recording keeps the value and restores registration', async () => {
+  const ui = fixture()
+  await ui.context.recordMicToggleShortcut.dispatch('click')
+  assert.equal(ui.context.submit.disabled, true)
+  await ui.context.window.dispatch('keydown', { key: 'Escape' })
+  assert.equal(ui.context.recordingMicToggleShortcut, false)
+  assert.equal(ui.context.micToggleShortcut.value, MIC)
+  assert.equal(ui.context.submit.disabled, false)
+  assert.deepEqual(ui.registrations, ['pause-mic', 'resume-mic'])
+})

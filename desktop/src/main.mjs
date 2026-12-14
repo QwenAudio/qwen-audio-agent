@@ -1206,23 +1206,24 @@ async function applyDesktopSettings(settings) {
     }
     if (!borrowedHealth) borrowedGatewayOrigin = ''
   }
-  if (
-    wakeShortcutChanged
-    && !desktopPresence.registerShortcut(normalized.wakeShortcut)
-  ) {
-    throw new Error('这个显示快捷键已被其他应用占用，请选择另一个')
-  }
-  if (
-    micToggleShortcutChanged
-    && !registerMicToggleShortcut(normalized.micToggleShortcut)
-  ) {
-    throw new Error('这个语音开关快捷键已被其他应用占用，请选择另一个')
-  }
   try {
+    if (
+      wakeShortcutChanged
+      && !desktopPresence.registerShortcut(normalized.wakeShortcut)
+    ) {
+      throw new Error('这个显示快捷键已被其他应用占用，请选择另一个')
+    }
+    if (
+      micToggleShortcutChanged
+      && !registerMicToggleShortcut(normalized.micToggleShortcut)
+    ) {
+      throw new Error('这个语音开关快捷键已被其他应用占用，请选择另一个')
+    }
     desktopSettingsStore.save(settings)
   } catch (error) {
-    if (wakeShortcutChanged) desktopPresence.registerShortcut(previous.wakeShortcut)
+    // Undo in reverse order: the new mic shortcut may occupy the old wake key.
     if (micToggleShortcutChanged) registerMicToggleShortcut(previous.micToggleShortcut)
+    if (wakeShortcutChanged) desktopPresence.registerShortcut(previous.wakeShortcut)
     throw error
   }
   desktopLanguage = normalized.language

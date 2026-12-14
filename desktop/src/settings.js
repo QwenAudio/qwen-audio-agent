@@ -234,12 +234,20 @@ async function restoreMicToggleShortcutRegistration() {
   }
 }
 
-function stopWakeShortcutRecording() {
+async function stopWakeShortcutRecording() {
   if (!recordingWakeShortcut) return
   recordingWakeShortcut = false
   renderWakeShortcut()
   updateApplyState()
-  void restoreWakeShortcutRegistration()
+  await restoreWakeShortcutRegistration()
+}
+
+async function stopMicToggleShortcutRecording() {
+  if (!recordingMicToggleShortcut) return
+  recordingMicToggleShortcut = false
+  renderMicToggleShortcut()
+  updateApplyState()
+  await restoreMicToggleShortcutRegistration()
 }
 
 recordWakeShortcut.addEventListener('click', async () => {
@@ -250,6 +258,7 @@ recordWakeShortcut.addEventListener('click', async () => {
     await restoreWakeShortcutRegistration()
     return
   }
+  await stopMicToggleShortcutRecording()
   try {
     await window.qwenAudioAgentDesktop.pauseWakeShortcut()
     recordingWakeShortcut = true
@@ -280,7 +289,7 @@ recordMicToggleShortcut.addEventListener('click', async () => {
     await restoreMicToggleShortcutRegistration()
     return
   }
-  stopWakeShortcutRecording()
+  await stopWakeShortcutRecording()
   try {
     await window.qwenAudioAgentDesktop.pauseMicToggleShortcut()
     recordingMicToggleShortcut = true
@@ -858,6 +867,7 @@ function updateApplyState() {
   submit.disabled = (
     applying
     || recordingWakeShortcut
+    || recordingMicToggleShortcut
     || (!remote && gatewayUrl.value === settings?.gatewayUrl && !backendAvailable)
     || (fingerprint(formSettings()) === appliedFingerprint && (remote || !realtimeConfigurationPending))
   )
@@ -1216,7 +1226,6 @@ form.addEventListener('submit', async event => {
   event.preventDefault()
   applying = true
   updateApplyState()
-    renderMicToggleShortcutStatus(result.micToggleShortcutRegistered)
   showMessage(t('正在应用…'))
   try {
     const result = await window.qwenAudioAgentDesktop.saveSettings(formSettings())
@@ -1225,6 +1234,7 @@ form.addEventListener('submit', async event => {
     realtimeConfigurationPending = result.realtimeConfigurationPending === true
     runtime = result.runtime
     renderWakeShortcutStatus(result.wakeShortcutRegistered)
+    renderMicToggleShortcutStatus(result.micToggleShortcutRegistered)
     render()
     if (!runtime.gatewayConnected) {
       showMessage(t('配置已保存，Gateway 正在启动…'), 'notice')
@@ -1234,7 +1244,6 @@ form.addEventListener('submit', async event => {
       showMessage(
         t(result.restarted ? '已应用，Gateway 已启动。' : '已应用。'),
         'success',
-      renderMicToggleShortcutStatus(false)
       )
     }
   } catch (error) {
@@ -1242,7 +1251,11 @@ form.addEventListener('submit', async event => {
       String(error?.message || '').includes('快捷键')
       && String(error?.message || '').includes('占用')
     ) {
-      renderWakeShortcutStatus(false)
+      if (String(error.message).includes('语音开关快捷键')) {
+        renderMicToggleShortcutStatus(false)
+      } else {
+        renderWakeShortcutStatus(false)
+      }
     }
     showMessage(friendlyError(error, t('应用失败')), 'error')
   } finally {

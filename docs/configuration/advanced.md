@@ -92,3 +92,7 @@ Network, backend startup, audio modes, and tool switches are documented at their
 | Search, knowledge, memory, and reminders | [Feature Guides](../guides/conversation.md), [Configuration Overview](../configuration.md) |
 
 `AGENT_TIMEOUT_MS` defaults to `300000` and bounds ACP initialization and control requests, not active Agent turns. You do not need to increase it just for long-running work.
+
+`QWEN_AUDIO_AGENT_ANNOUNCEMENT_INTERVAL_MS` defaults to `60000` (minimum `1000`) and sets the minimum interval, in milliseconds, between proactive progress announcements based on new backend text. Increase it (for example to `300000`) to reduce their frequency during long tasks. This is not a periodic heartbeat: without new backend text, no progress announcement is generated.
+
+This setting applies only to framework-managed Realtime progress announcements. It does not control cloud-side narration for native Live delegation, such as GPT Live or Qwen Audio Live. Explicit user status questions, final results, permission requests, and backend follow-up questions are unaffected.

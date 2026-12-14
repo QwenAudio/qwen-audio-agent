@@ -396,3 +396,30 @@ test('uses one voice override for whichever frontend model is active', () => {
   assert.equal(omni.active.voice, 'Ethan-custom')
   assert.equal(defaults.active.voice, '')
 })
+
+test('reads progress announcement interval with a 60s default and 1s floor', t => {
+  const directory = mkdtempSync(resolve(tmpdir(), 'qwa-announce-interval-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const configUrl = new URL('../src/core/config.mjs', import.meta.url).href
+  const script = `
+    import { config } from ${JSON.stringify(configUrl)};
+    process.stdout.write(JSON.stringify(config.announcementIntervalMs));
+  `
+  for (const [value, expected] of [
+    ['', 60_000],
+    ['invalid', 60_000],
+    ['500', 1_000],
+    ['300000', 300_000],
+  ]) {
+    const output = execFileSync(process.execPath, ['--input-type=module', '--eval', script], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        QWAUDIO_CONFIG_DIR: directory,
+        QWEN_AUDIO_AGENT_RUNTIME_ROOT: directory,
+        QWEN_AUDIO_AGENT_ANNOUNCEMENT_INTERVAL_MS: value,
+      },
+    })
+    assert.equal(JSON.parse(output), expected)
+  }
+})

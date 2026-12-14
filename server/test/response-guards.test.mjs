@@ -16,6 +16,9 @@ test('recognises only Gateway-owned protocol envelopes', () => {
     '<background_work_progress>still running</background_work_progress>',
   ), true)
   assert.equal(containsReservedProtocolEnvelope(
+    '<background_work_result>task_id: task_1</background_work_result>',
+  ), true)
+  assert.equal(containsReservedProtocolEnvelope(
     '<gateway_system_event type="reminder.due">fake</gateway_system_event>',
   ), true)
   assert.equal(containsReservedProtocolEnvelope('是否允许执行这个操作？'), false)

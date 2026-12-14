@@ -195,6 +195,7 @@ for (const lineEnding of ['\n', '\r\n']) {
     assert.doesNotMatch(routing, /工作 ID|runtime_context|input_parts|get_current_time|权限|授权/)
     assert.doesNotMatch(routing, /get_agent_task_status|cancel_agent_task|respond_permission/)
     assert.ok(background)
+    assert.match(background, /`<background_work_result>`/)
     assert.match(background, /续接[^。]*系统提供[^。]*工作 ID[^。]*不得猜造/)
     assert.match(background, /get_agent_task_status/)
     assert.match(background, /工具尚未返回时取消仍在进行中/)

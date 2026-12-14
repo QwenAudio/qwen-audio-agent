@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   AnnouncementManager,
   formatWorkResults,
+  truncateResult,
 } from '../src/voice/announcement/announcement-manager.mjs'
 import { TaskManager } from '../src/task/task-manager.mjs'
 
@@ -24,7 +25,8 @@ test('formats only final work results for realtime presentation', () => {
     status: 'completed',
     result: '图片已生成',
   }])
-  assert.match(text, /^以下是你先前异步执行工作的最终更新/u)
+  assert.match(text, /^<background_work_result>\n以下是你先前异步执行工作的最终更新/u)
+  assert.match(text, /<\/background_work_result>$/u)
   assert.match(text, /task_id: task_1/)
   assert.match(text, /工作: 生成图片/)
   assert.doesNotMatch(text, /original_request:/)
@@ -45,9 +47,32 @@ test('passes backend-provided error content through for realtime interpretation'
     result: backendResult,
   }])
 
-  assert.match(text, /^以下是你先前异步执行工作的最终更新/u)
+  assert.match(text, /^<background_work_result>\n以下是你先前异步执行工作的最终更新/u)
   assert.match(text, /Provider\.InternalError/)
   assert.match(text, /backend supplied detail/)
+})
+
+test('uses one complete result envelope for failed work and nearby batched tasks', () => {
+  const text = formatWorkResults([{
+    taskId: 'task_1', objective: '整理资料', status: 'completed', result: '已整理',
+  }, {
+    taskId: 'task_2', objective: '生成图表', status: 'failed', error: '图表服务不可用',
+  }])
+  assert.equal(text.match(/<background_work_result>/gu)?.length, 1)
+  assert.equal(text.match(/<\/background_work_result>/gu)?.length, 1)
+  assert.match(text, /task_id: task_1[\s\S]*状态: completed[\s\S]*结果: 已整理/u)
+  assert.match(text, /task_id: task_2[\s\S]*状态: failed[\s\S]*错误: 图表服务不可用/u)
+})
+
+test('truncates oversized final results inside the envelope without losing its closing tag', () => {
+  const full = formatWorkResults([{
+    taskId: 'task_1', status: 'completed', result: '长结果'.repeat(1_000),
+  }])
+  const bounded = truncateResult(full, 256)
+  assert.ok(Array.from(bounded).length <= 256)
+  assert.match(bounded, /^<background_work_result>\n/u)
+  assert.match(bounded, /完整结果仍保留在任务记录中/u)
+  assert.match(bounded, /\n<\/background_work_result>$/u)
 })
 
 test('waits while duplex speech blocks delivery', async () => {
@@ -120,8 +145,10 @@ test('batches nearby completed work into one realtime response', async () => {
   manager.completed({ id: 'two', objective: 'B', result: 'B done' })
   await new Promise(resolve => setTimeout(resolve, 10))
   assert.equal(inputs.length, 1)
+  assert.match(inputs[0], /^<background_work_result>\n/u)
   assert.match(inputs[0], /A done/)
   assert.match(inputs[0], /B done/)
+  assert.match(inputs[0], /\n<\/background_work_result>$/u)
   manager.close()
 })
 
@@ -201,6 +228,7 @@ test('does not mix due reminders and backend results in one delivery', async () 
   manager.confirmMany(['reminder-first'])
   await waitFor(() => calls.length === 2)
   assert.equal(calls[1][1], 'announcement')
+  assert.match(calls[1][0], /^<background_work_result>\n/u)
   assert.match(calls[1][0], /报告已整理/u)
   manager.close()
 })

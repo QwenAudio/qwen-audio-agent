@@ -5,14 +5,15 @@ export function resolveWebSearchConfiguration(env = process.env) {
   const keenableMcpUrl = 'https://api.keenable.ai/mcp?keenable_title=qwen-audio-agent'
   const parallelMcpUrl = 'https://mcp.parallel.ai/mcp?tools=web_search'
   const specstreamMcpUrl = 'https://api.specstream.ai/mcp'
+  const sofyaMcpUrl = 'https://sofya.co/mcp'
   const explicitMcpUrl = String(env.QWEN_AUDIO_WEB_SEARCH_MCP_URL || '').trim()
   const dashscopeApiKey = String(env.DASHSCOPE_API_KEY || '').trim()
   const requestedProvider = String(env.QWEN_AUDIO_WEB_SEARCH_PROVIDER || '').trim().toLowerCase()
   const provider = requestedProvider || (explicitMcpUrl ? 'mcp' : 'so360')
-  if (!['bailian', 'bing', 'keenable', 'mcp', 'none', 'parallel', 'so360', 'specstream'].includes(provider)) {
+  if (!['bailian', 'bing', 'keenable', 'mcp', 'none', 'parallel', 'so360', 'sofya', 'specstream'].includes(provider)) {
     throw new Error(
       '不支持的 Web Search Provider：'
-      + `${provider}（可选 bailian、bing、keenable、mcp、none、parallel、so360、specstream）`,
+      + `${provider}（可选 bailian、bing、keenable、mcp、none、parallel、so360、sofya、specstream）`,
     )
   }
   if (provider === 'keenable') {
@@ -44,6 +45,16 @@ export function resolveWebSearchConfiguration(env = process.env) {
       mcpUrl: specstreamMcpUrl,
       mcpToken: String(env.SPECSTREAM_API_KEY || '').trim(),
       mcpTool: 'search_web',
+    }
+  }
+  if (provider === 'sofya') {
+    // Needs SOFYA_API_KEY. Only that key is sent, so endpoint, token and
+    // tool overrides saved for another MCP service never reach Sofya.
+    return {
+      provider,
+      mcpUrl: sofyaMcpUrl,
+      mcpToken: String(env.SOFYA_API_KEY || '').trim(),
+      mcpTool: 'search',
     }
   }
   const usesBailianMcp = provider === 'bailian'

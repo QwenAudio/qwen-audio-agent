@@ -17,6 +17,7 @@ export function createWebSearchProvider(config, options = {}) {
     || provider === 'keenable'
     || provider === 'parallel'
     || provider === 'specstream'
+    || provider === 'sofya'
   ) {
     return new McpWebSearchProvider({
       url: config.webSearchMcpUrl,
@@ -48,6 +49,13 @@ export function createWebSearchProvider(config, options = {}) {
             requiresToken: true,
             // Use the provider's fast search tier for this preset.
             toolArguments: { speed: 'fast' },
+          }
+        : {}),
+      ...(provider === 'sofya'
+        ? {
+            key: 'sofya-mcp',
+            label: 'Sofya Web Search MCP',
+            requiresToken: true,
           }
         : {}),
       ...options,

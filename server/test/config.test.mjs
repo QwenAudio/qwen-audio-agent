@@ -160,6 +160,25 @@ test('uses a key-free fallback until the user configures a search provider', () 
   assert.equal(resolveWebSearchConfiguration({
     SPECSTREAM_API_KEY: 'specstream-key',
   }).provider, 'so360')
+  assert.deepEqual(resolveWebSearchConfiguration({
+    SOFYA_API_KEY: 'sofya_live_test',
+    QWEN_AUDIO_WEB_SEARCH_PROVIDER: 'sofya',
+    QWEN_AUDIO_WEB_SEARCH_MCP_URL: 'https://search.example/mcp',
+    QWEN_AUDIO_WEB_SEARCH_MCP_TOKEN: 'search-key',
+    QWEN_AUDIO_WEB_SEARCH_MCP_TOOL: 'web_search',
+  }), {
+    provider: 'sofya',
+    mcpUrl: 'https://sofya.co/mcp',
+    mcpToken: 'sofya_live_test',
+    mcpTool: 'search',
+  })
+  assert.equal(resolveWebSearchConfiguration({
+    QWEN_AUDIO_WEB_SEARCH_PROVIDER: 'sofya',
+    QWEN_AUDIO_WEB_SEARCH_MCP_TOKEN: 'search-key',
+  }).mcpToken, '')
+  assert.equal(resolveWebSearchConfiguration({
+    SOFYA_API_KEY: 'sofya_live_test',
+  }).provider, 'so360')
   assert.equal(resolveWebSearchConfiguration({
     KEENABLE_API_KEY: 'keenable-key',
   }).provider, 'so360')

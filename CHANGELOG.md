@@ -4,6 +4,9 @@
 
 ### 新增功能
 
+- 新增全局语音开关快捷键：桌面端在任意应用中按下即可开/关麦克风监听，与点击麦克风按钮
+  走同一状态机（静音/开启/等待语音释放）；默认 `CommandOrControl+Shift+M`，可在设置中录制
+  修改，持久化到 `QWEN_AUDIO_DESKTOP_MIC_TOGGLE_SHORTCUT`；被其他应用占用时设置页会提示。
 - 新增可选的 `specstream` Web Search 预设：以 fast 档调用 SpecStream MCP 的 `search_web` 工具，需配置 `SPECSTREAM_API_KEY`，
   未配置时不发出请求；预设不读取自定义 MCP 的地址、Token 和工具名，默认 360 搜索不变。MCP 搜索结果另识别 `sources`
   数组、`site` 站点名与 `num` 数量参数。

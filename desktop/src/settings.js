@@ -31,6 +31,13 @@ const autoHideSeconds = document.querySelector('#auto-hide-seconds')
 const wakeShortcut = document.querySelector('#wake-shortcut')
 const recordWakeShortcut = document.querySelector('#record-wake-shortcut')
 const resetWakeShortcut = document.querySelector('#reset-wake-shortcut')
+const micToggleShortcut = document.querySelector('#mic-toggle-shortcut')
+const recordMicToggleShortcut = document.querySelector(
+  '#record-mic-toggle-shortcut',
+)
+const resetMicToggleShortcut = document.querySelector(
+  '#reset-mic-toggle-shortcut',
+)
 const wakeWordEnabled = document.querySelector('#wake-word-enabled')
 const desktopLanguage = document.querySelector('#desktop-language')
 const backendList = document.querySelector('#backend-list')
@@ -86,7 +93,9 @@ let pendingBackendConfiguration = ''
 let appliedFingerprint = ''
 let applying = false
 let refreshingRuntime = false
+let recordingMicToggleShortcut = false
 let updaterState = null
+const defaultMicToggleShortcut = 'CommandOrControl+Shift+M'
 let startupError = null
 let recordingWakeShortcut = false
 const defaultWakeShortcut = 'CommandOrControl+Shift+Space'
@@ -137,7 +146,7 @@ function renderWakeShortcutStatus(registered) {
     : t('点击后按下新的快捷键')
 }
 
-function wakeShortcutLabel(value) {
+function wakeShortcutLabel(value, fallback = defaultWakeShortcut) {
   const labels = {
     CommandOrControl: macPlatform ? 'Command' : 'Ctrl',
     Alt: macPlatform ? 'Option' : 'Alt',
@@ -148,11 +157,15 @@ function wakeShortcutLabel(value) {
     Left: 'Arrow Left',
     Right: 'Arrow Right',
   }
-  return String(value || defaultWakeShortcut)
+  return String(value || fallback)
     .split('+')
     .map(part => labels[part] || part)
     .join(' + ')
 }
+
+const micToggleShortcutLabel = value => (
+  wakeShortcutLabel(value, defaultMicToggleShortcut)
+)
 
 function renderWakeShortcut() {
   recordWakeShortcut.textContent = recordingWakeShortcut
@@ -197,6 +210,46 @@ function capturedWakeShortcut(event) {
   return shortcut
 }
 
+function renderMicToggleShortcutStatus(registered) {
+  recordMicToggleShortcut.classList.toggle('invalid', registered === false)
+  recordMicToggleShortcut.title = registered === false
+    ? t('这个语音开关快捷键已被其他应用占用，点击重新设置')
+    : t('点击后按下新的快捷键')
+}
+
+function renderMicToggleShortcut() {
+  recordMicToggleShortcut.textContent = recordingMicToggleShortcut
+    ? t('请按快捷键…')
+    : micToggleShortcutLabel(micToggleShortcut.value)
+  recordMicToggleShortcut.classList.toggle('recording', recordingMicToggleShortcut)
+  resetMicToggleShortcut.hidden = micToggleShortcut.value === defaultMicToggleShortcut
+}
+
+async function restoreMicToggleShortcutRegistration() {
+  try {
+    const registered = await window.qwenAudioAgentDesktop.resumeMicToggleShortcut()
+    renderMicToggleShortcutStatus(registered)
+  } catch {
+    renderMicToggleShortcutStatus(false)
+  }
+}
+
+async function stopWakeShortcutRecording() {
+  if (!recordingWakeShortcut) return
+  recordingWakeShortcut = false
+  renderWakeShortcut()
+  updateApplyState()
+  await restoreWakeShortcutRegistration()
+}
+
+async function stopMicToggleShortcutRecording() {
+  if (!recordingMicToggleShortcut) return
+  recordingMicToggleShortcut = false
+  renderMicToggleShortcut()
+  updateApplyState()
+  await restoreMicToggleShortcutRegistration()
+}
+
 recordWakeShortcut.addEventListener('click', async () => {
   if (recordingWakeShortcut) {
     recordingWakeShortcut = false
@@ -205,6 +258,7 @@ recordWakeShortcut.addEventListener('click', async () => {
     await restoreWakeShortcutRegistration()
     return
   }
+  await stopMicToggleShortcutRecording()
   try {
     await window.qwenAudioAgentDesktop.pauseWakeShortcut()
     recordingWakeShortcut = true
@@ -225,6 +279,37 @@ resetWakeShortcut.addEventListener('click', () => {
   renderWakeShortcut()
   updateApplyState()
   if (wasRecording) void restoreWakeShortcutRegistration()
+})
+
+recordMicToggleShortcut.addEventListener('click', async () => {
+  if (recordingMicToggleShortcut) {
+    recordingMicToggleShortcut = false
+    renderMicToggleShortcut()
+    updateApplyState()
+    await restoreMicToggleShortcutRegistration()
+    return
+  }
+  await stopWakeShortcutRecording()
+  try {
+    await window.qwenAudioAgentDesktop.pauseMicToggleShortcut()
+    recordingMicToggleShortcut = true
+    recordMicToggleShortcut.blur()
+    renderMicToggleShortcut()
+    updateApplyState()
+  } catch (error) {
+    showMessage(friendlyError(error, t('无法开始录制语音开关快捷键')), 'error')
+  }
+})
+
+resetMicToggleShortcut.addEventListener('click', () => {
+  const wasRecording = recordingMicToggleShortcut
+  recordingMicToggleShortcut = false
+  micToggleShortcut.value = defaultMicToggleShortcut
+  recordMicToggleShortcut.classList.remove('invalid')
+  showMessage('')
+  renderMicToggleShortcut()
+  updateApplyState()
+  if (wasRecording) void restoreMicToggleShortcutRegistration()
 })
 
 window.addEventListener('keydown', event => {
@@ -251,6 +336,32 @@ window.addEventListener('keydown', event => {
   renderWakeShortcut()
   updateApplyState()
   void restoreWakeShortcutRegistration()
+}, true)
+
+window.addEventListener('keydown', event => {
+  if (!recordingMicToggleShortcut) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (event.key === 'Escape') {
+    recordingMicToggleShortcut = false
+    renderMicToggleShortcut()
+    updateApplyState()
+    void restoreMicToggleShortcutRegistration()
+    return
+  }
+  if (['Meta', 'Control', 'Alt', 'Shift'].includes(event.key)) return
+  const shortcut = capturedWakeShortcut(event)
+  if (!shortcut) {
+    showMessage(t('请使用 Command/Ctrl 或 Alt 组合键，也可以直接使用 F1–F24。'), 'error')
+    return
+  }
+  micToggleShortcut.value = shortcut
+  recordingMicToggleShortcut = false
+  recordMicToggleShortcut.classList.remove('invalid')
+  showMessage('')
+  renderMicToggleShortcut()
+  updateApplyState()
+  void restoreMicToggleShortcutRegistration()
 }, true)
 
 // 更新状态由主进程推送（onUpdaterStatus）与打开时拉取（loadUpdaterStatus）
@@ -704,6 +815,7 @@ function formSettings() {
     orbSkin: orbSkinSelect.value,
     autoHideSeconds: Number(autoHideSeconds.value),
     wakeShortcut: wakeShortcut.value,
+    micToggleShortcut: micToggleShortcut.value,
     wakeWordEnabled: wakeWordEnabled.checked,
     ...realtimeForm.values(),
     agentProtocol: selectedBackend(),
@@ -722,6 +834,7 @@ function fingerprint(value) {
     orbSkin: value.orbSkin,
     autoHideSeconds: value.autoHideSeconds,
     wakeShortcut: value.wakeShortcut,
+    micToggleShortcut: value.micToggleShortcut,
     wakeWordEnabled: value.wakeWordEnabled,
     ...realtimeSettingsValues(value),
     agentProtocol: value.agentProtocol,
@@ -754,6 +867,7 @@ function updateApplyState() {
   submit.disabled = (
     applying
     || recordingWakeShortcut
+    || recordingMicToggleShortcut
     || (!remote && gatewayUrl.value === settings?.gatewayUrl && !backendAvailable)
     || (fingerprint(formSettings()) === appliedFingerprint && (remote || !realtimeConfigurationPending))
   )
@@ -973,11 +1087,14 @@ function render() {
   }
   autoHideSeconds.value = hideValue
   wakeShortcut.value = settings.wakeShortcut
+  micToggleShortcut.value = settings.micToggleShortcut
   wakeWordEnabled.checked = settings.wakeWordEnabled || false
   desktopLanguage.value = settings.language || 'auto'
   applyLanguage(desktopLanguage.value)
   recordingWakeShortcut = false
   renderWakeShortcut()
+  recordingMicToggleShortcut = false
+  renderMicToggleShortcut()
   realtimeForm.load(settings, realtimeModelCatalogs)
   renderBackendOptions(settings.agentProtocol || 'none')
   backendModel.value = settings.backendModel || ''
@@ -1117,6 +1234,7 @@ form.addEventListener('submit', async event => {
     realtimeConfigurationPending = result.realtimeConfigurationPending === true
     runtime = result.runtime
     renderWakeShortcutStatus(result.wakeShortcutRegistered)
+    renderMicToggleShortcutStatus(result.micToggleShortcutRegistered)
     render()
     if (!runtime.gatewayConnected) {
       showMessage(t('配置已保存，Gateway 正在启动…'), 'notice')
@@ -1133,7 +1251,11 @@ form.addEventListener('submit', async event => {
       String(error?.message || '').includes('快捷键')
       && String(error?.message || '').includes('占用')
     ) {
-      renderWakeShortcutStatus(false)
+      if (String(error.message).includes('语音开关快捷键')) {
+        renderMicToggleShortcutStatus(false)
+      } else {
+        renderWakeShortcutStatus(false)
+      }
     }
     showMessage(friendlyError(error, t('应用失败')), 'error')
   } finally {
@@ -1143,6 +1265,7 @@ form.addEventListener('submit', async event => {
 })
 
 window.qwenAudioAgentDesktop.loadSettings().then(value => {
+  renderMicToggleShortcutStatus(value.micToggleShortcutRegistered)
   settings = value.settings
   realtimeModelCatalogs = value.realtimeModelCatalogs
   realtimeConfigurationPending = value.realtimeConfigurationPending === true

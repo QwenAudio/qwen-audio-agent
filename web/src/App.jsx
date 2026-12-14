@@ -1208,6 +1208,27 @@ export default function App() {
     setActivity(t('待命'))
   }
 
+  // Shared by the mic buttons and the global voice-toggle shortcut: the same
+  // state machine as a manual click (mute / enable / waiting-for-voice).
+  const toggleVoice = () => {
+    if (voiceEnabled || waitingForVoice) {
+      disableVoice()
+      return
+    }
+    enableVoice()
+  }
+  const toggleVoiceRef = useRef(toggleVoice)
+  toggleVoiceRef.current = toggleVoice
+
+  // Global voice on/off shortcut (registered in the main process): run the
+  // shared toggle through a ref so the subscription never goes stale.
+  useEffect(() => {
+    if (!desktopOrbMode) return undefined
+    return window.qwenAudioAgentDesktop?.onMicToggle?.(() => {
+      toggleVoiceRef.current()
+    })
+  }, [])
+
   const sendComposerInput = parts => {
     // Sending is a browser user gesture, so it is also the earliest reliable
     // point to unlock audio playback while the microphone remains muted.
@@ -1318,11 +1339,7 @@ export default function App() {
             className={!voiceEnabled ? 'active' : ''}
             onClick={event => {
               event.stopPropagation()
-              if (voiceEnabled || waitingForVoice) {
-                disableVoice()
-                return
-              }
-              enableVoice()
+              toggleVoice()
             }}
             aria-label={
               voiceEnabled
@@ -1540,11 +1557,7 @@ export default function App() {
         aria-label={voiceControlLabel}
         title={compactVoiceControl ? voiceControlLabel : undefined}
         onClick={() => {
-          if (voiceEnabled || waitingForVoice) {
-            disableVoice()
-            return
-          }
-          enableVoice()
+          toggleVoice()
         }}
       >
         {compactVoiceControl

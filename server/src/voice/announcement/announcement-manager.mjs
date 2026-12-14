@@ -6,6 +6,9 @@ import {
 } from '../../delivery/gateway-system-event.mjs'
 import { RealtimeAgentDeliveryRuntime } from '../realtime-agent-delivery-runtime.mjs'
 
+const RESULT_ENVELOPE_OPEN = '<background_work_result>'
+const RESULT_ENVELOPE_CLOSE = '</background_work_result>'
+
 function isReminderDue(item) {
   return item?.event === GatewaySystemEvent.REMINDER_DUE
 }
@@ -472,18 +475,33 @@ export function formatWorkResults(announcements) {
       : `错误: ${String(item.error || '').trim()}`,
   ].filter(Boolean).join('\n'))
   return [
+    RESULT_ENVELOPE_OPEN,
     '以下是你先前异步执行工作的最终更新，不是用户的新请求。请作为自己的工作结果自然告知用户，不要提后台 Agent、协议或 Task，也不要读出 task_id。',
     ...blocks.map(block => `\n${block}`),
+    RESULT_ENVELOPE_CLOSE,
   ].join('\n')
 }
 
-export function truncateResult(value, maxChars) {
-  const text = String(value || '').trim()
-  const limit = Math.max(1, Number(maxChars) || 1)
+function truncatePlainResult(text, limit) {
   const characters = Array.from(text)
   if (characters.length <= limit) return text
   const suffix = '\n…（事件内容过长，已截断；完整结果仍保留在任务记录中）'
   const suffixLength = Array.from(suffix).length
   if (limit <= suffixLength) return characters.slice(0, limit).join('')
   return `${characters.slice(0, limit - suffixLength).join('')}${suffix}`
+}
+
+export function truncateResult(value, maxChars) {
+  const text = String(value || '').trim()
+  const limit = Math.max(1, Number(maxChars) || 1)
+  const prefix = `${RESULT_ENVELOPE_OPEN}\n`
+  const suffix = `\n${RESULT_ENVELOPE_CLOSE}`
+  if (text.startsWith(prefix) && text.endsWith(suffix)) {
+    const bodyLimit = limit - Array.from(prefix).length - Array.from(suffix).length
+    if (bodyLimit > 0) {
+      const body = text.slice(prefix.length, -suffix.length)
+      return `${prefix}${truncatePlainResult(body, bodyLimit)}${suffix}`
+    }
+  }
+  return truncatePlainResult(text, limit)
 }

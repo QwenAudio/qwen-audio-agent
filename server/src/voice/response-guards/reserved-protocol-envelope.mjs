@@ -5,6 +5,7 @@ export const GATEWAY_RESERVED_ENVELOPES = Object.freeze([
   'gateway_system_event',
   'permission_request',
   'background_work_progress',
+  'background_work_result',
   'restored_context',
 ])
 

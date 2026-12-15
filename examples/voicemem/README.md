@@ -43,6 +43,13 @@ The Node.js Gateway starts one long-running Python sidecar on demand. Requests
 and responses use newline-delimited JSON over standard input and output, so
 Python code and dependencies remain outside the core npm package.
 
+The sidecar runs up to four owners concurrently and processes each owner's
+requests in arrival order. Replies can arrive out of order across owners;
+the Gateway matches them by request ID. At 64 outstanding requests, the
+sidecar pauses intake until a slot opens. `close` drains accepted work before
+flushing all owners. Run `python3 -B -m unittest discover -s examples/voicemem/sidecar`
+from the repository root to check scheduling without models or credentials.
+
 ## Quick start
 
 Requirements: Node.js as specified by the repository and Python 3.10 or later.

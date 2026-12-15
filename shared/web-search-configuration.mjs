@@ -5,7 +5,7 @@ export function resolveWebSearchConfiguration(env = process.env) {
   const keenableMcpUrl = 'https://api.keenable.ai/mcp?keenable_title=qwen-audio-agent'
   const parallelMcpUrl = 'https://mcp.parallel.ai/mcp?tools=web_search'
   const specstreamMcpUrl = 'https://api.specstream.ai/mcp'
-  const sofyaMcpUrl = 'https://sofya.co/mcp'
+  const sofyaMcpUrl = 'https://mcp.sofya.co/mcp'
   const explicitMcpUrl = String(env.QWEN_AUDIO_WEB_SEARCH_MCP_URL || '').trim()
   const dashscopeApiKey = String(env.DASHSCOPE_API_KEY || '').trim()
   const requestedProvider = String(env.QWEN_AUDIO_WEB_SEARCH_PROVIDER || '').trim().toLowerCase()

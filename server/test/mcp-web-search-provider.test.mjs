@@ -278,7 +278,7 @@ test('projects Sofya search results and sends the key', async () => {
   const transports = []
   const provider = createWebSearchProvider({
     webSearchProvider: 'sofya',
-    webSearchMcpUrl: 'https://sofya.co/mcp',
+    webSearchMcpUrl: 'https://mcp.sofya.co/mcp',
     webSearchMcpToken: 'sofya_live_test',
     webSearchMcpTool: 'search',
   }, {
@@ -323,7 +323,7 @@ test('projects Sofya search results and sends the key', async () => {
   assert.equal(provider.isConfigured(), true)
   const result = await provider.search('latest facts', { limit: 3 })
 
-  assert.equal(transports[0].url.href, 'https://sofya.co/mcp')
+  assert.equal(transports[0].url.href, 'https://mcp.sofya.co/mcp')
   assert.equal(
     transports[0].options.requestInit.headers.authorization,
     'Bearer sofya_live_test',
@@ -347,7 +347,7 @@ test('the Sofya preset stays off until SOFYA_API_KEY is set', async () => {
   const calls = []
   const provider = createWebSearchProvider({
     webSearchProvider: 'sofya',
-    webSearchMcpUrl: 'https://sofya.co/mcp',
+    webSearchMcpUrl: 'https://mcp.sofya.co/mcp',
     webSearchMcpToken: '',
     webSearchMcpTool: 'search',
   }, {

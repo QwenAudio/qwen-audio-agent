@@ -59,7 +59,7 @@ SPECSTREAM_API_KEY=your-key
 时预设保持未配置状态，不发出任何请求。
 
 内置的 [Sofya](https://sofya.co/docs) 预设连接 Sofya MCP 服务
-（`https://sofya.co/mcp`），调用其 `search` 工具。该预设需要 API Key，可在
+（`https://mcp.sofya.co/mcp`），调用其 `search` 工具。该预设需要 API Key，可在
 [Sofya 控制台](https://sofya.co/dashboard)创建：
 
 ```dotenv

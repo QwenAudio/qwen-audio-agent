@@ -70,7 +70,7 @@ settings below. Without the key the preset stays unconfigured and no request
 is made.
 
 The built-in [Sofya](https://sofya.co/docs) preset connects to the Sofya MCP
-server (`https://sofya.co/mcp`) and calls its `search` tool. It requires an API
+server (`https://mcp.sofya.co/mcp`) and calls its `search` tool. It requires an API
 key, created in the [Sofya dashboard](https://sofya.co/dashboard):
 
 ```dotenv

@@ -168,7 +168,7 @@ test('uses a key-free fallback until the user configures a search provider', () 
     QWEN_AUDIO_WEB_SEARCH_MCP_TOOL: 'web_search',
   }), {
     provider: 'sofya',
-    mcpUrl: 'https://sofya.co/mcp',
+    mcpUrl: 'https://mcp.sofya.co/mcp',
     mcpToken: 'sofya_live_test',
     mcpTool: 'search',
   })

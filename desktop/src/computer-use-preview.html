@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; media-src 'self' blob:">
+  <title>桌面操作预览</title>
+  <link rel="stylesheet" href="../../shared/desktop-orb-chrome.css">
+  <link rel="stylesheet" href="./computer-use-preview.css">
+  <script src="./computer-use-preview-renderer.js" defer></script>
+</head>
+<body data-orb-skin="fluid">
+  <header>
+    <svg id="pointer" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3.5v12l3.4-3.2 2.1 4.2 2.1-1-2.1-4.3 4.7-.5L5 3.5z" /></svg>
+    <span id="status" role="status"></span>
+    <button id="close" type="button" aria-label="关闭桌面预览">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7m0-7l-7 7" /></svg>
+    </button>
+  </header>
+  <main>
+    <img id="snapshot" alt="" hidden>
+    <video id="live" autoplay muted playsinline hidden></video>
+    <span id="waiting" hidden></span>
+  </main>
+</body>
+</html>

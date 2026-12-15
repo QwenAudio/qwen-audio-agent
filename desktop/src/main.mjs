@@ -1,6 +1,7 @@
 import {
   app,
   BrowserWindow,
+  desktopCapturer,
   dialog,
   globalShortcut,
   ipcMain,
@@ -10,6 +11,7 @@ import {
   safeStorage,
   screen,
   shell,
+  systemPreferences,
   Tray,
 } from 'electron'
 import {
@@ -96,6 +98,7 @@ import {
 import { createGracefulShutdown } from './graceful-shutdown.mjs'
 import { DesktopPresence } from './desktop-presence.mjs'
 import { createElectronGatewayCredentialStore } from './gateway-credential-store.mjs'
+import { ComputerUsePreview } from './computer-use-preview.mjs'
 
 // Gateway paths belong to the Gateway; Electron's userData holds only client
 // preferences, credentials, presentation assets and local caches.
@@ -192,6 +195,9 @@ let desktopOrbOffsetX = 0
 // anchor on collapse unless the panel has since moved.
 let desktopOrbAnchor = null
 let desktopPanelBounds = null
+let desktopPreviewInset = 0
+let desktopPreviewBounds = null
+let desktopPreviewOrigin = null
 let desktopSurfaceMode = 'orb'
 let reconnectTimer = null
 let embeddedGateway = null
@@ -207,6 +213,15 @@ let gatewayAccessToken = String(
 ).trim()
 let gatewayTransport = { fetchImpl: fetch, getTlsOptions: async () => ({}) }
 let pendingGatewayPairingCode = null
+
+const computerUsePreview = new ComputerUsePreview({
+  BrowserWindow, desktopCapturer, ipcMain, systemPreferences,
+  getOrb: () => mainWindow,
+  getSkin: () => effectiveOrbSkin(desktopSettingsStore.load().orbSkin),
+  canDock: () => desktopSurfaceMode === 'orb' && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible(),
+  reserveDock: reserveDesktopPreview,
+  translate: desktopText, logger,
+})
 
 // Global voice on/off shortcut: forwards an IPC message to the orb window so
 // the renderer toggles the microphone through the same state machine as
@@ -307,6 +322,7 @@ function configuredGatewayEnvironment() {
       ...configured,
       ...runtimePathEnvironment(runtimeEnvironment),
       QWEN_AUDIO_DESKTOP_AUTO_HIDE_SECONDS: String(settings.autoHideSeconds),
+      QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET: computerUsePreview.socketPath || '',
     },
     runtimeRoot,
     sourceRoot,
@@ -355,12 +371,20 @@ async function startLocalGateway(origin, accessToken = gatewayAccessToken) {
   }
   borrowedGatewayOrigin = ''
   if (!embeddedGateway) {
+    if (process.platform === 'darwin') {
+      await computerUsePreview.start().catch(error => logger.warn('computer_use.preview_unavailable', { error }))
+    }
+    if (embeddedGateway) return embeddedGateway.start()
     embeddedGateway = new EmbeddedGateway({
       preferredPort: gatewayPort(origin),
       envFactory: configuredGatewayEnvironment,
       logger: logger.child({ subsystem: 'embedded_gateway' }),
     })
     embeddedGateway.onGatewayMessage = message => {
+      if (message?.type === 'qwen-audio-agent:computer-use-idle') {
+        computerUsePreview.finishActivity()
+        return
+      }
       if (message?.type !== 'qwen-audio-agent:offline-notification') return
       const task = message.task || {}
       new Notification({
@@ -369,6 +393,7 @@ async function startLocalGateway(origin, accessToken = gatewayAccessToken) {
       }).show()
     }
     embeddedGateway.onUnexpectedExit = () => {
+      computerUsePreview.reset()
       lastRuntimeError = '内置 Gateway 意外退出'
       if (gatewayCrashCount >= MAX_GATEWAY_CRASH_RESTARTS) return
       gatewayCrashCount += 1
@@ -553,6 +578,7 @@ function sendDesktopClientSettings(window, settings) {
     wakeWordEnabled: settings.wakeWordEnabled,
     language: effectiveDesktopLanguage(settings.language, app.getLocale()),
   })
+  computerUsePreview.renderFrame()
 }
 
 function showDesktop(reason = 'tray') {
@@ -658,6 +684,9 @@ function createWindow() {
     if (isSafeExternalUrl(url)) void shell.openExternal(url)
   })
   window.once('ready-to-show', () => window.show())
+  window.on('move', repositionDesktopPreview)
+  window.on('show', () => computerUsePreview.refresh())
+  window.on('hide', () => computerUsePreview.refresh())
   window.on('blur', () => {
     orbShell.cancelDrag()
   })
@@ -669,9 +698,13 @@ function createWindow() {
       desktopTaskCount = 0
       desktopTaskPlacement = 'below'
       desktopOrbOffsetX = 0
+      desktopPreviewInset = 0
+      desktopPreviewBounds = null
+      desktopPreviewOrigin = null
       desktopSurfaceMode = 'orb'
       desktopOrbAnchor = null
       desktopPanelBounds = null
+      computerUsePreview.refresh()
     }
   })
 
@@ -752,19 +785,47 @@ const orbShell = bindOrbShell({
   },
   onQuit: () => app.quit(),
   onDragEnd: () => {
-    // Persist where the orb itself sits (not the window's top-left corner,
-    // which is offset from the orb while task cards are showing) so the next
-    // launch and the panel collapse both restore the orb's real position.
-    const orbBounds = desktopOrbBounds(mainWindow.getBounds(), {
-      taskCount: desktopTaskCount,
-      placement: desktopTaskPlacement,
-      orbOffsetX: desktopOrbOffsetX,
-    })
-    desktopOrbAnchor = { x: orbBounds.x, y: orbBounds.y }
-    orbPlacement.recordPosition({ x: orbBounds.x, y: orbBounds.y })
+    if (desktopPreviewInset > 0) desktopPreviewOrigin = currentDesktopOrbBounds(mainWindow.getBounds())
     updateDesktopTaskSurface(desktopTaskCount)
+    // Task cards and the preview can offset the surface from the orb itself.
+    const orbBounds = desktopPreviewOrigin || currentDesktopOrbBounds(mainWindow.getBounds())
+    desktopOrbAnchor = { x: orbBounds.x, y: orbBounds.y }
+    orbPlacement.recordPosition(desktopOrbAnchor)
   },
 })
+
+function currentDesktopOrbBounds(bounds) {
+  return desktopOrbBounds(bounds, {
+    taskCount: desktopTaskCount,
+    placement: desktopTaskPlacement,
+    orbOffsetX: desktopOrbOffsetX,
+    previewInset: desktopPreviewInset,
+  })
+}
+
+function reserveDesktopPreview(visible) {
+  const restore = visible ? null : desktopPreviewOrigin
+  desktopPreviewOrigin = visible ? currentDesktopOrbBounds(mainWindow.getBounds()) : null
+  return updateDesktopTaskSurface(desktopTaskCount, visible, restore)
+}
+
+function repositionDesktopPreview() {
+  if (!desktopPreviewBounds || !mainWindow || mainWindow.isDestroyed()) return
+  const orb = currentDesktopOrbBounds(mainWindow.getBounds())
+  const { width, height } = desktopPreviewBounds
+  const next = {
+    x: orb.x - Math.max(0, Math.floor((width - orb.width) / 2)),
+    y: orb.y + orb.height + desktopPreviewInset - height,
+    width,
+    height,
+  }
+  // Preserve native moves when opening the panel or releasing the dock.
+  if (desktopPreviewOrigin && (next.x !== desktopPreviewBounds.x || next.y !== desktopPreviewBounds.y)) {
+    desktopPreviewOrigin = orb
+  }
+  desktopPreviewBounds = next
+  computerUsePreview.reposition(next)
+}
 
 function sendDesktopTaskPlacement() {
   mainWindow?.webContents.send(
@@ -772,6 +833,7 @@ function sendDesktopTaskPlacement() {
     {
       placement: desktopTaskPlacement,
       orbOffsetX: desktopOrbOffsetX,
+      previewInset: desktopPreviewInset,
     },
   )
 }
@@ -783,15 +845,12 @@ function setDesktopSurfaceMode(requestedMode) {
 
   const bounds = mainWindow.getBounds()
   if (mode === 'panel') {
-    const orbBounds = desktopOrbBounds(bounds, {
-      taskCount: desktopTaskCount,
-      placement: desktopTaskPlacement,
-      orbOffsetX: desktopOrbOffsetX,
-    })
+    const orbBounds = desktopPreviewOrigin || currentDesktopOrbBounds(bounds)
     const workArea = screen.getDisplayMatching(orbBounds).workArea
     // Capture the orb before panel expansion can clamp its position.
     desktopOrbAnchor = { x: orbBounds.x, y: orbBounds.y }
     desktopSurfaceMode = 'panel'
+    computerUsePreview.refresh()
     orbShell.cancelDrag()
     mainWindow.setAlwaysOnTop(false)
     mainWindow.setVisibleOnAllWorkspaces(false)
@@ -852,34 +911,37 @@ function setDesktopSurfaceMode(requestedMode) {
   desktopOrbOffsetX = layout.orbOffsetX
   sendDesktopTaskPlacement()
   mainWindow.setBounds(layout.bounds, false)
+  computerUsePreview.refresh()
   return desktopSurfaceMode
 }
 
-function updateDesktopTaskSurface(value) {
+function updateDesktopTaskSurface(value, previewOpen = desktopPreviewInset > 0, restoreOrb = null) {
   if (!mainWindow || mainWindow.isDestroyed()) return
   const taskCount = Math.min(100, Math.max(0, Math.floor(Number(value) || 0)))
   if (desktopSurfaceMode === 'panel') {
     desktopTaskCount = taskCount
+    desktopPreviewInset = 0
+    desktopPreviewBounds = null
     return
   }
   const bounds = mainWindow.getBounds()
-  const orbBounds = desktopOrbBounds(bounds, {
-    taskCount: desktopTaskCount,
-    placement: desktopTaskPlacement,
-    orbOffsetX: desktopOrbOffsetX,
-  })
+  const orbBounds = restoreOrb || currentDesktopOrbBounds(bounds)
   const workArea = screen.getDisplayMatching(orbBounds).workArea
   const layout = desktopSurfaceLayout({
-    bounds,
-    currentTaskCount: desktopTaskCount,
+    bounds: restoreOrb || bounds,
+    currentTaskCount: restoreOrb ? 0 : desktopTaskCount,
     taskCount,
     placement: desktopTaskPlacement,
     orbOffsetX: desktopOrbOffsetX,
     workArea,
+    previewOpen,
+    currentPreviewInset: restoreOrb ? 0 : desktopPreviewInset,
   })
   desktopTaskCount = taskCount
   desktopTaskPlacement = layout.placement
   desktopOrbOffsetX = layout.orbOffsetX
+  desktopPreviewInset = layout.previewInset || 0
+  desktopPreviewBounds = layout.preview || null
   sendDesktopTaskPlacement()
   const next = layout.bounds
   if (
@@ -892,6 +954,8 @@ function updateDesktopTaskSurface(value) {
     // makes the orb appear to slide before the renderer applies its offset.
     mainWindow.setBounds(next, false)
   }
+  repositionDesktopPreview()
+  return desktopPreviewBounds
 }
 
 ipcMain.on('qwen-audio-agent:task-card-count', (event, value) => {
@@ -1258,6 +1322,7 @@ async function applyDesktopSettings(settings) {
     if (embeddedGateway) {
       await embeddedGateway.stop()
       embeddedGateway = null
+      computerUsePreview.reset()
     }
     borrowedGatewayOrigin = remote ? '' : nextOrigin
     appOrigin = nextOrigin
@@ -1265,6 +1330,7 @@ async function applyDesktopSettings(settings) {
     embeddedGateway?.running
     && gatewayRuntimeChanged
   ) {
+    computerUsePreview.reset()
     appOrigin = await embeddedGateway.restart({
       preferredPort: gatewayPort(nextOrigin),
     })
@@ -1497,6 +1563,7 @@ if (!app.requestSingleInstanceLock()) {
       await Promise.allSettled([
         server?.close(),
         gateway?.stop(),
+        computerUsePreview.close(),
       ])
       await logger.flush?.()
     },

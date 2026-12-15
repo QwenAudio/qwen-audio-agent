@@ -30,6 +30,15 @@ test('computer-use MCP server can be disabled via environment', () => {
   }
 })
 
+test('the embedded desktop endpoint observes the bundled tool without replacing its launcher', () => {
+  const endpoint = '/tmp/qwa-cua-test/events.sock'
+  const plain = computerUseMcpServer({})
+  const desktop = computerUseMcpServer({ QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET: endpoint })
+  assert.match(desktop.args[0], /computer-use-mcp-observer\.mjs$/)
+  assert.equal(desktop.args[1], plain.args[0])
+  assert.deepEqual(desktop.env, [...plain.env, { name: 'QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET', value: endpoint }])
+})
+
 test('computer-use MCP server stays enabled for truthy values', () => {
   for (const value of ['', 'true', 'on', '1', 'yes']) {
     assert.ok(

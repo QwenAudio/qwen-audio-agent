@@ -28,6 +28,14 @@ Clicking the orb itself does not toggle mute. Use the microphone button instead;
 stop current or future replies. See [Conversation & Attachments](../guides/conversation.md) for
 manual input behavior.
 
+On macOS, supported backend sessions can show Computer Use activity when Desktop owns the local
+Gateway. Open Computer Use draws the cursor in the target app. The window preview follows the orb
+directly beneath it. Its header uses the selected orb palette and shows a pointer icon and the current
+action. Closing it keeps the task running. Reopen it from the orb controls
+or the conversation header. Grant Accessibility and Screen
+Recording to Open Computer Use. When Desktop also has Screen Recording access, the preview shows
+live video for an identifiable target window. Otherwise it shows the latest frame from the tool.
+
 ## Backend Agent Connection
 
 The app manages the selected backend by default. Agents supporting an external service can offer

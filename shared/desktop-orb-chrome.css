@@ -1,0 +1,17 @@
+:root {
+  --orb-fluid-color: #d6e4fb;
+  --orb-goo-color: #6b8def;
+  --orb-chrome-radius: 13px;
+}
+
+[data-orb-skin] {
+  --orb-skin-color: var(--orb-fluid-color);
+  --orb-chrome-accent: color-mix(in srgb, var(--orb-skin-color) 72%, white);
+  --orb-chrome-surface: color-mix(in srgb, var(--orb-skin-color) 29%, #13141ced);
+  --orb-chrome-border: color-mix(in srgb, var(--orb-skin-color) 34%, #10121c);
+  --orb-chrome-text: #f5f6fb;
+  --orb-chrome-muted: color-mix(in srgb, var(--orb-chrome-accent) 77%, #667081);
+  --orb-chrome-hover: color-mix(in srgb, var(--orb-skin-color) 20%, transparent);
+}
+
+[data-orb-skin="goo"] { --orb-skin-color: var(--orb-goo-color); }

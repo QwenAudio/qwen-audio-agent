@@ -37,6 +37,7 @@ import { InputArbitration } from '../voice/input-arbitration.mjs'
 import { PermissionPolicy } from '../task/permission-policy.mjs'
 import { TaskManager } from '../task/task-manager.mjs'
 import { TaskStore } from '../task/task-store.mjs'
+import { TaskDomainEvent } from '../task/task-events.mjs'
 import { SessionJournalRegistry } from '../session/session-journal-registry.mjs'
 import { ReminderScheduler } from '../task/reminder-scheduler.mjs'
 import { installOfflineNotifications } from './offline-notifications.mjs'
@@ -195,6 +196,14 @@ const unsubscribeSessionTaskJournal = taskManager.subscribe(event => {
     },
   })
 }, { scope: 'all' })
+const unsubscribeDesktopComputerUse = parentPort && process.env.QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET
+  ? taskManager.subscribe(event => {
+    if (![TaskDomainEvent.COMPLETED, TaskDomainEvent.FAILED, TaskDomainEvent.CANCELLED].includes(event.type)) return
+    if (taskManager.list({ active: true, scope: 'all' }).length === 0) {
+      parentPort.postMessage({ type: 'qwen-audio-agent:computer-use-idle' })
+    }
+  }, { scope: 'all' })
+  : null
 const frontendToolSources = [
   frontendMcpRuntime,
   frontendOpenApiRuntime,
@@ -503,6 +512,7 @@ const close = () => {
     for (const module of [...optionalModules].reverse()) await module.close?.()
     await publicEndpointRuntime?.close?.()
     unsubscribeSessionTaskJournal?.()
+    unsubscribeDesktopComputerUse?.()
     conversationHistoryRuntime.close?.()
     await sessionJournalRuntime.flush()
     await taskStore?.flush?.()

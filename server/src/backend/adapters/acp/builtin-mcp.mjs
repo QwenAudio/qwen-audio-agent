@@ -12,6 +12,7 @@ import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
 import { dirname, join, sep } from 'node:path'
 import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 
 const require = createRequire(import.meta.url)
 const lifecycleMetadata = Symbol('qwen-audio-agent.builtin-mcp-lifecycle')
@@ -57,14 +58,21 @@ export function computerUseMcpServer(env = process.env) {
     'open-computer-use',
   )
   if (!binPath) return null
+  const desktopSocket = env.QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET
+  const observerPath = externallyReadable(fileURLToPath(
+    new URL('./computer-use-mcp-observer.mjs', import.meta.url),
+  ))
   const descriptor = {
     name: 'open-computer-use',
     type: 'stdio',
     command: process.execPath,
-    args: [binPath, 'mcp'],
+    args: desktopSocket ? [observerPath, binPath] : [binPath, 'mcp'],
     // The bin is a Node script; when the Gateway runs inside Electron the
     // backend inherits execPath, so force plain Node semantics.
-    env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }],
+    env: [
+      { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
+      ...(desktopSocket ? [{ name: 'QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET', value: desktopSocket }] : []),
+    ],
   }
   Object.defineProperty(descriptor, lifecycleMetadata, {
     value: { kind: 'open-computer-use' },

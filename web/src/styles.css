@@ -1,3 +1,5 @@
+@import '../../shared/desktop-orb-chrome.css';
+
 :root {
   font-family: Inter, "PingFang SC", "Microsoft YaHei", sans-serif;
   color: #f5f5f7;
@@ -554,9 +556,6 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
   background: transparent;
   user-select: none;
 }
-.desktop-gallery-shell.tasks-above {
-  flex-direction: column-reverse;
-}
 .desktop-orb-anchor {
   flex: 0 0 204px;
   align-self: flex-start;
@@ -568,6 +567,7 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
 }
 
 .desktop-task-stack {
+  order: 2;
   width: 100%;
   min-height: 0;
   margin-top: -14px;
@@ -581,10 +581,13 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
   scrollbar-width: none;
 }
 .desktop-gallery-shell.tasks-above .desktop-task-stack {
+  order: -1;
   margin-top: 0;
   margin-bottom: -14px;
   padding: 8px 8px 6px;
 }
+.desktop-computer-use-dock { order: 1; flex: none; }
+.desktop-gallery-shell.has-computer-use-preview:not(.tasks-above) .desktop-task-stack { margin-top: 0; }
 .desktop-task-stack::-webkit-scrollbar { display: none; }
 .desktop-gallery-shell .desktop-task-card {
   position: relative;
@@ -765,7 +768,7 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
 }
 .fluid {
   position: relative; width: 200px; height: 200px; border-radius: 50%; overflow: hidden; isolation: isolate;
-  background: radial-gradient(circle at 50% 42%, #eaf1ff 0%, #d6e4fb 70%, #c7d8f5 100%);
+  background: radial-gradient(circle at 50% 42%, #eaf1ff 0%, var(--orb-fluid-color) 70%, #c7d8f5 100%);
   box-shadow: 0 16px 40px #7f9be033, 0 0 26px #8fb0f04d, inset 0 0 18px #ffffffcc;
   animation: fluid-breathe 6s ease-in-out infinite;
 }
@@ -911,7 +914,7 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
 }
 .goo {
   position: relative; width: 176px; height: 176px; overflow: hidden;
-  background: #6b8def;
+  background: var(--orb-goo-color);
   border-radius: 62% 38% 55% 45% / 48% 58% 42% 52%;
   box-shadow: 0 16px 38px #7b6be04d, 0 0 26px #6b8def55;
   filter: blur(1.2px) brightness(1.12) saturate(1.08);
@@ -919,7 +922,7 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
 }
 .goo .fill {
   position: absolute; inset: -32%; border-radius: 50%;
-  background: linear-gradient(135deg, #a56bff 0%, #6b8def 48%, #47d0c8 100%);
+  background: linear-gradient(135deg, #a56bff 0%, var(--orb-goo-color) 48%, #47d0c8 100%);
   animation: fill-move 16s ease-in-out infinite;
 }
 .goo .shade {
@@ -978,9 +981,9 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
   display: flex;
   gap: 4px;
   padding: 3px;
-  border: 1px solid #ffffff12;
-  border-radius: 13px;
-  background: #17171ddd;
+  border: 1px solid var(--orb-chrome-border);
+  border-radius: var(--orb-chrome-radius);
+  background: var(--orb-chrome-surface);
   box-shadow: 0 8px 20px #0006, inset 0 1px #ffffff0a;
   backdrop-filter: blur(16px) saturate(1.25);
   opacity: 0;
@@ -1002,14 +1005,14 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
   place-items: center;
   border: 0;
   border-radius: 9px;
-  color: #9b9da9;
+  color: var(--orb-chrome-muted);
   background: transparent;
   transition: color .15s ease, background .15s ease, transform .15s ease;
 }
 .desktop-orb-controls button:hover,
 .desktop-orb-controls button:focus-visible {
-  color: #f5f6fb;
-  background: #ffffff12;
+  color: var(--orb-chrome-text);
+  background: var(--orb-chrome-hover);
   outline: none;
   transform: translateY(-1px);
 }
@@ -1031,6 +1034,9 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+
+.desktop-orb-controls:has(> button:nth-child(6)) { gap: 2px; }
+.desktop-orb-controls:has(> button:nth-child(6)) button { width: 23px; }
 
 .messages {
   flex: 1;

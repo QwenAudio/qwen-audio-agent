@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('qwenAudioAgentDesktop', {
         orbOffsetX: Number.isFinite(layout?.orbOffsetX)
           ? layout.orbOffsetX
           : 0,
+        previewInset: Number.isFinite(layout?.previewInset) ? layout.previewInset : 0,
       })
     }
     ipcRenderer.on('qwen-audio-agent:task-card-placement', listener)
@@ -31,6 +32,16 @@ contextBridge.exposeInMainWorld('qwenAudioAgentDesktop', {
   },
   openSettings: () => ipcRenderer.send('qwen-audio-agent:open-settings'),
   loadSurface: () => ipcRenderer.invoke('qwen-audio-agent:surface-load'),
+  loadComputerUseActivity: () => ipcRenderer.invoke('qwen-audio-agent:computer-use-load'),
+  setComputerUsePreview: visible => ipcRenderer.send('qwen-audio-agent:computer-use-set-preview', visible === true),
+  setComputerUseSkinColor: (skin, color) => ipcRenderer.send('qwen-audio-agent:computer-use-skin-color', skin, color),
+  onComputerUseActivity: callback => {
+    if (typeof callback !== 'function') return () => {}
+    const channel = 'qwen-audio-agent:computer-use-activity'
+    const listener = (_event, activity) => callback(activity)
+    ipcRenderer.on(channel, listener)
+    return () => ipcRenderer.removeListener(channel, listener)
+  },
   setSurface: mode => ipcRenderer.invoke(
     'qwen-audio-agent:surface-set',
     mode,

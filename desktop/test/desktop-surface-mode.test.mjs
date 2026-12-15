@@ -22,6 +22,10 @@ const surfaceModeSource = sourceBetween(
   'function setDesktopSurfaceMode(',
   '\nfunction updateDesktopTaskSurface(',
 )
+const previewPlacementSource = sourceBetween(
+  'function currentDesktopOrbBounds(',
+  '\nfunction sendDesktopTaskPlacement(',
+)
 const taskSurfaceSource = sourceBetween(
   'function updateDesktopTaskSurface(',
   "\nipcMain.on('qwen-audio-agent:task-card-count'",
@@ -56,6 +60,14 @@ function harness({
   })
   let bounds = { ...initial.bounds }
   let context
+  let previewRequested = false
+  const computerUsePreview = {
+    refresh() {
+      const visible = previewRequested && context.desktopSurfaceMode === 'orb'
+      if (visible !== Boolean(context.desktopPreviewInset)) context.reserveDesktopPreview(visible)
+    },
+    reposition() {},
+  }
   const window = {
     isDestroyed: () => false,
     getBounds: () => ({ ...bounds }),
@@ -79,6 +91,10 @@ function harness({
     desktopTaskCount: taskCount,
     desktopTaskPlacement: initial.placement,
     desktopOrbOffsetX: initial.orbOffsetX,
+    desktopPreviewInset: 0,
+    desktopPreviewBounds: null,
+    desktopPreviewOrigin: null,
+    computerUsePreview,
     orbPlacement,
     screen: {
       getDisplayMatching(rectangle) {
@@ -104,7 +120,7 @@ function harness({
     configureOrbWindow() {},
     sendDesktopTaskPlacement() {},
   })
-  runInContext(`${surfaceModeSource}\n${taskSurfaceSource}\n`
+  runInContext(`${surfaceModeSource}\n${taskSurfaceSource}\n${previewPlacementSource}\n`
     + `globalThis.runDragEnd = () => {${dragEndSource}\n}`, context)
 
   return {
@@ -113,15 +129,18 @@ function harness({
     expand: () => context.setDesktopSurfaceMode('panel'),
     collapse: () => context.setDesktopSurfaceMode('orb'),
     taskCount: value => context.updateDesktopTaskSurface(value),
+    preview(visible) {
+      previewRequested = visible
+      computerUsePreview.refresh()
+    },
     dragEnd: () => context.runDragEnd(),
     bounds: () => ({ ...bounds }),
-    move: (x, y) => { bounds = { ...bounds, x, y } },
+    move: (x, y) => {
+      bounds = { ...bounds, x, y }
+      context.repositionDesktopPreview()
+    },
     displays: value => { currentDisplays = value },
-    orb: () => surfaceLayout.desktopOrbBounds(bounds, {
-      taskCount: context.desktopTaskCount,
-      placement: context.desktopTaskPlacement,
-      orbOffsetX: context.desktopOrbOffsetX,
-    }),
+    orb: () => ({ ...context.currentDesktopOrbBounds(bounds) }),
   }
 }
 
@@ -183,6 +202,33 @@ test('task cards appearing or disappearing while the panel is open do not move t
     assert.equal(desktop.bounds().width, after ? 360 : ORB.width)
     assert.deepEqual(desktop.savedPositions.at(-1), { ...point, displayId: PRIMARY.id })
   }
+})
+
+test('a docked preview preserves the original orb anchor after expanding the panel', () => {
+  const point = { x: 40, y: 570 }
+  const desktop = harness({ point })
+  desktop.preview(true)
+  const dockedOrb = desktop.orb()
+  assert.ok(dockedOrb.y < point.y)
+  desktop.expand()
+  assert.equal(desktop.context.desktopPreviewInset, 0)
+  desktop.collapse()
+  assert.deepEqual(desktop.orb(), dockedOrb)
+  desktop.preview(false)
+  assert.deepEqual(desktop.orb(), { ...point, ...ORB })
+})
+
+test('moving the docked orb updates the anchor restored by the panel and preview', () => {
+  const desktop = harness({ point: { x: 40, y: 120 } })
+  desktop.preview(true)
+  const before = desktop.bounds()
+  desktop.move(before.x + 80, before.y + 60)
+  const moved = desktop.orb()
+  desktop.expand()
+  desktop.collapse()
+  assert.deepEqual(desktop.orb(), moved)
+  desktop.preview(false)
+  assert.deepEqual(desktop.orb(), moved)
 })
 
 test('orb drag end stores the actual anchor with above cards or a horizontal edge offset', () => {

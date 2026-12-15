@@ -22,6 +22,7 @@ import PermissionActions from './PermissionActions.jsx'
 import TaskInputRequest from './TaskInputRequest.jsx'
 import DesktopFluidOrb from './desktop/DesktopFluidOrb.jsx'
 import DesktopSpriteOrb from './desktop/DesktopSpriteOrb.jsx'
+import DesktopComputerUsePreviewButton from './desktop/DesktopComputerUsePreviewButton.jsx'
 import KnowledgeLibraryPanel from './KnowledgeLibraryPanel.jsx'
 import {
   desktopOrbClassName,
@@ -254,6 +255,11 @@ export default function App() {
   const [orbDragDirection, setOrbDragDirection] = useState('')
   const [spriteAnimationCues, setSpriteAnimationCues] = useState([])
   const [spriteOrbFailed, setSpriteOrbFailed] = useState(false)
+  const [spriteOrbTheme, setSpriteOrbTheme] = useState(null)
+  const setSpriteOrbColor = useCallback((skin, color) => {
+    setSpriteOrbTheme({ skin, color })
+    window.qwenAudioAgentDesktop?.setComputerUseSkinColor?.(skin, color)
+  }, [])
   const [desktopPresence, setDesktopPresence] = useState({ state: 'active', reason: '' })
   const desktopLifecycle = desktopPresence.state
   const setDesktopLifecycle = useCallback((state, reason) => {
@@ -1283,10 +1289,13 @@ export default function App() {
   }
 
   if (desktopOrbMode && desktopSurfaceMode === 'orb') {
+    const skin = spriteOrbFailed ? 'fluid' : orbSkinId
+    const spriteColor = spriteOrbTheme?.skin === skin ? spriteOrbTheme.color : null
     return <main className={`desktop-gallery-shell${
       desktopCards.length && !desktopTasksCollapsed ? ' has-task-cards' : ''
-    }${desktopTaskLayout.placement === 'above' ? ' tasks-above' : ''}`}
-    style={{ '--desktop-orb-offset-x': `${desktopTaskLayout.orbOffsetX}px` }}>
+    }${desktopTaskLayout.placement === 'above' ? ' tasks-above' : ''}${desktopTaskLayout.previewInset > 0 ? ' has-computer-use-preview' : ''}`}
+    data-orb-skin={skin}
+    style={{ '--desktop-orb-offset-x': `${desktopTaskLayout.orbOffsetX}px`, '--orb-skin-color': spriteColor }}>
       <div className="desktop-orb-anchor">
         <section
         className={desktopOrbClassName({
@@ -1313,21 +1322,25 @@ export default function App() {
         onPointerUp={endOrbDrag}
         onPointerCancel={endOrbDrag}
         >
-        {isBuiltinOrbSkin(orbSkinId) || spriteOrbFailed
+        {isBuiltinOrbSkin(skin)
           ? (
               <DesktopFluidOrb
-                style={isBuiltinOrbSkin(orbSkinId) ? orbSkinId : 'fluid'}
+                style={skin}
               />
             )
           : (
               <DesktopSpriteOrb
-                skin={orbSkinId}
+                skin={skin}
                 state={orbVisualState}
                 baseWorking={desktopHasWorkingTasks}
                 dragDirection={orbDragDirection}
                 cue={spriteAnimationCue}
                 onCueComplete={completeSpriteAnimationCue}
-                onError={() => setSpriteOrbFailed(true)}
+                onColor={setSpriteOrbColor}
+                onError={() => {
+                  setSpriteOrbColor(skin, null)
+                  setSpriteOrbFailed(true)
+                }}
               />
             )}
         <nav
@@ -1384,6 +1397,7 @@ export default function App() {
           >
             <OrbControlIcon type="tasks" collapsed={desktopTasksCollapsed} />
           </button>}
+          <DesktopComputerUsePreviewButton />
           <button
             className="danger"
             onClick={event => {
@@ -1398,6 +1412,8 @@ export default function App() {
         </nav>
         </section>
       </div>
+      {desktopTaskLayout.previewInset > 0 && <div className="desktop-computer-use-dock"
+        style={{ height: desktopTaskLayout.previewInset }} aria-hidden="true" />}
       {desktopCards.length > 0 && !desktopTasksCollapsed && <section
         className="desktop-task-stack"
         aria-label={t('后台任务')}
@@ -1572,6 +1588,7 @@ export default function App() {
           setVideoCallOpen(value => !value)
         }}
       >{videoCallOpen ? t('关闭视频') : t('开启视频')}</button>}
+      {desktopOrbMode && <DesktopComputerUsePreviewButton showOrb={() => changeDesktopSurface('orb')} />}
       {desktopOrbMode && <button
         className="ghost desktop-panel-collapse"
         onClick={() => void changeDesktopSurface('orb')}

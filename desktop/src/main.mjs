@@ -100,7 +100,7 @@ import { createGracefulShutdown } from './graceful-shutdown.mjs'
 import { DesktopPresence } from './desktop-presence.mjs'
 import { createElectronGatewayCredentialStore } from './gateway-credential-store.mjs'
 import { ComputerUsePreview } from './computer-use-preview.mjs'
-import { computerUseLauncher } from '../../server/src/backend/adapters/acp/builtin-mcp.mjs'
+import { computerUseLauncher } from '../../shared/computer-use-launcher.mjs'
 
 // Gateway paths belong to the Gateway; Electron's userData holds only client
 // preferences, credentials, presentation assets and local caches.

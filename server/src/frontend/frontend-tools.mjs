@@ -91,6 +91,21 @@ export const frontendToolRegistry = new FrontendToolRegistry(
 
 export const TOOLS = frontendToolRegistry.definitions()
 
+const computerUseDescription = '后台可以通过 Computer Use 查看当前应用或浏览器窗口，并实际点击、按键或输入。用户让你在刚打开的页面上操作时，提交实际操作的目标和对应页面。'
+
+const computerUseInstructions = [
+  '# Desktop actions',
+  '当前后台提供 Computer Use，能够观察本机应用和浏览器窗口并操作界面。',
+  '例如，刚打开一个游戏后，用户说「现在来帮我玩一下」，是在请你操作已打开的游戏。',
+  '有准确工作 ID 且可用 update_agent_task 时，续办这项工作。只有目标页面已明确时，也可以用 spawn_thinking 提交操作目标。',
+  '请让后台查看目标窗口、实际操作并核验变化。遇到权限问题，以后台工具返回的具体缺项为准。',
+].join('\n')
+
+function hasComputerUse(agentContext) {
+  return agentContext?.frontend?.computerUse === true
+    && frontendToolRegistry.isEnabled(SPAWN_THINKING_TOOL_NAME, agentContext)
+}
+
 function dynamicFrontendTools(agentContext = {}) {
   const configured = agentContext?.frontend?.tools
   if (!Array.isArray(configured)) return []
@@ -106,7 +121,11 @@ function dynamicFrontendTools(agentContext = {}) {
 }
 
 export function frontendTools(agentContext = {}) {
-  const spawnThinkingDescription = agentContext?.frontend?.spawnThinkingDescription
+  const desktopActions = hasComputerUse(agentContext)
+  const customDescription = agentContext?.frontend?.spawnThinkingDescription
+  const spawnThinkingDescription = desktopActions
+    ? `${customDescription || spawnThinkingTool.function.description} ${computerUseDescription}`
+    : customDescription
   const tools = frontendToolRegistry.definitions(agentContext).map(tool => {
     if (tool === spawnThinkingTool && spawnThinkingDescription) {
       return withSpawnThinkingDescription(spawnThinkingDescription)
@@ -166,6 +185,7 @@ export const inputRequestResponseInstructions = [
 export function buildFrontendInstructions(agentContext = {}) {
   return composeFrontendInstructions(agentContext, [
     loadFrontendPrompt(),
+    ...(hasComputerUse(agentContext) ? [computerUseInstructions] : []),
     ...optionalFrontendFeatures.filter(feature => feature.entries.some(entry => (
       frontendToolRegistry.isEnabled(entry.definition.function.name, agentContext)
     ))).map(feature => feature.instructions).filter(Boolean),

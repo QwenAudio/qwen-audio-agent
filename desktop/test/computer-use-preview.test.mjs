@@ -131,6 +131,19 @@ test('refreshes an open preview with colors from the selected orb skin', t => {
   assert.equal(lastFrame().skinColor, null)
 })
 
+test('identifies the specific missing desktop permission in the preview header', t => {
+  const { socket, ipc, preview, start, finish } = setup()
+  t.after(() => preview.clearActivity())
+  start(1)
+  const window = preview.window
+  ipc.emit('qwen-audio-agent:computer-use-preview-ready', { sender: window.webContents })
+  preview.receive(socket, { id: 1, app: 'TextEdit', action: 'click', phase: 'failed', missingPermission: 'accessibility' })
+  assert.equal(window.sent.at(-1)[1].label, '需要辅助功能权限')
+  start(2)
+  finish(2)
+  assert.equal(window.sent.at(-1)[1].label, '已点击')
+})
+
 test('close stays closed across frames and a late response cannot replace the current app', async t => {
   const { orb, ipc, preview, start, finish } = setup({ permission: 'denied' })
   t.after(() => preview.clearActivity())

@@ -51,12 +51,16 @@ function resolvePackageBin(specifier, binName) {
   }
 }
 
-export function computerUseMcpServer(env = process.env) {
+export function computerUseLauncher(env = process.env) {
   if (!settingEnabled(env.QWEN_AUDIO_AGENT_COMPUTER_USE)) return null
-  const binPath = resolvePackageBin(
+  return resolvePackageBin(
     '@qwen-code/open-computer-use',
     'open-computer-use',
   )
+}
+
+export function computerUseMcpServer(env = process.env) {
+  const binPath = computerUseLauncher(env)
   if (!binPath) return null
   const desktopSocket = env.QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET
   const observerPath = externallyReadable(fileURLToPath(

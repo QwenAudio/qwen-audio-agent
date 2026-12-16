@@ -170,6 +170,16 @@ test('customizes only the spawn_thinking capability description', () => {
   assert.notEqual(TOOLS[0].function.description, description)
 })
 
+test('routes actions on an already open page to the configured Computer Use backend', () => {
+  const context = { frontend: { computerUse: true } }
+  assert.match(buildFrontendInstructions(context), /在刚打开的页面|刚打开一个游戏/u)
+  assert.match(buildFrontendInstructions(context), /后台工具返回的具体缺项/u)
+  assert.match(frontendTools(context).find(tool => tool.function.name === 'spawn_thinking').function.description, /Computer Use.*点击、按键/u)
+  assert.doesNotMatch(buildFrontendInstructions(), /当前后台提供 Computer Use/u)
+  const disabled = { frontend: { computerUse: true, disabledTools: ['spawn_thinking'] } }
+  assert.doesNotMatch(buildFrontendInstructions(disabled), /当前后台提供 Computer Use/u)
+})
+
 test('appends namespaced dynamic tools without changing the static registry', () => {
   const dynamic = {
     type: 'function',

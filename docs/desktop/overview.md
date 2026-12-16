@@ -31,10 +31,11 @@ manual input behavior.
 On macOS, supported backend sessions can show Computer Use activity when Desktop owns the local
 Gateway. Open Computer Use draws the cursor in the target app. The window preview follows the orb
 directly beneath it. Its header uses the selected orb palette and shows a pointer icon and the current
-action. Closing it keeps the task running. Reopen it from the orb controls
-or the conversation header. Grant Accessibility and Screen
-Recording to Open Computer Use. When Desktop also has Screen Recording access, the preview shows
-live video for an identifiable target window. Otherwise it shows the latest frame from the tool.
+action. Closing it keeps the task running. Reopen it from the orb controls or the conversation header.
+Choose **Computer Use Permissions…** from the Qwen Audio Agent menu bar icon to check Accessibility
+and Screen Recording. Follow the prompt to authorize the bundled Open Computer Use or Qwen Audio Agent
+in System Settings. With Screen Recording access, Desktop streams an identifiable target window to the
+preview. The preview can also display the latest frame returned by the tool.
 
 ## Backend Agent Connection
 

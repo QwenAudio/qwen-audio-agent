@@ -57,7 +57,9 @@ function resetCursor() {
   child.stdin.write('{"jsonrpc":"2.0","method":"notifications/turn-ended"}\n')
 }
 
-createInterface({ input: sideChannel }).on('line', line => {
+const previewCommands = createInterface({ input: sideChannel })
+previewCommands.on('error', () => {})
+previewCommands.on('line', line => {
   if (line !== 'turn-ended') return
   turnEnded = true
   resetCursor()
@@ -82,7 +84,13 @@ child.stdout.pipe(observeLines(message => {
   pending.delete(message.id)
   const result = message.result
   if (message.error || result?.isError) {
-    publish({ ...call, phase: 'failed' })
+    const errorText = [message.error?.message, ...(Array.isArray(result?.content)
+      ? result.content.filter(item => item?.type === 'text').map(item => item.text)
+      : [])].filter(text => typeof text === 'string').join('\n')
+    const missingPermission = /^Accessibility permission is required\b/im.test(errorText)
+      ? 'accessibility'
+      : /^Screen (?:Recording|Capture) permission is required\b/im.test(errorText) ? 'screenRecording' : undefined
+    publish({ ...call, phase: 'failed', missingPermission })
     return
   }
   const content = Array.isArray(result?.content) ? result.content : []

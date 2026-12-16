@@ -14,13 +14,14 @@ import {
   systemPreferences,
   Tray,
 } from 'electron'
+import { execFile } from 'node:child_process'
 import {
   existsSync,
   readFileSync,
 } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { parseEnv } from 'node:util'
+import { parseEnv, promisify } from 'node:util'
 import {
   loadRuntimeEnvironment,
 } from '../../shared/runtime-environment.mjs'
@@ -99,6 +100,7 @@ import { createGracefulShutdown } from './graceful-shutdown.mjs'
 import { DesktopPresence } from './desktop-presence.mjs'
 import { createElectronGatewayCredentialStore } from './gateway-credential-store.mjs'
 import { ComputerUsePreview } from './computer-use-preview.mjs'
+import { computerUseLauncher } from '../../shared/computer-use-launcher.mjs'
 
 // Gateway paths belong to the Gateway; Electron's userData holds only client
 // preferences, credentials, presentation assets and local caches.
@@ -599,6 +601,41 @@ function showDesktop(reason = 'tray') {
   })
 }
 
+const runComputerUseCommand = promisify(execFile)
+let checkingComputerUsePermissions = false
+
+async function showComputerUsePermissions(launcher) {
+  if (checkingComputerUsePermissions) return
+  checkingComputerUsePermissions = true
+  const options = { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, timeout: 15_000 }
+  try {
+    const { stdout } = await runComputerUseCommand(process.execPath, [launcher, 'permission-status'], options)
+    const permissions = stdout.match(/^Permissions: accessibility=(granted|missing), screenRecording=(granted|missing)$/m)
+    if (!permissions) throw new Error('Open Computer Use returned an unrecognized permission status')
+    if (permissions[1] === 'granted' && permissions[2] === 'granted') {
+      await dialog.showMessageBox({ type: 'info', message: desktopText('Open Computer Use 已获辅助功能和屏幕录制权限。') })
+    } else if (app.isPackaged && permissions[1] === 'granted'
+      && systemPreferences.getMediaAccessStatus('screen') !== 'granted') {
+      const { response } = await dialog.showMessageBox({
+        type: 'info',
+        message: desktopText('请在「录屏与系统录音」中允许 Qwen Audio Agent，然后重新打开应用。'),
+        buttons: [desktopText('打开系统设置'), desktopText('取消')],
+        cancelId: 1,
+      })
+      if (response === 0) {
+        await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture')
+      }
+    } else {
+      await runComputerUseCommand(process.execPath, [launcher, 'doctor'], options)
+    }
+  } catch (error) {
+    logger.warn('computer_use.permissions_open_failed', { error })
+    dialog.showErrorBox(desktopText('桌面操作权限…'), desktopText('暂时无法读取桌面操作权限。'))
+  } finally {
+    checkingComputerUsePermissions = false
+  }
+}
+
 function createTray() {
   if (!tray) {
     const iconPath = resolve(
@@ -615,6 +652,7 @@ function createTray() {
     tray = new Tray(icon)
     tray.setToolTip('Qwen Audio Agent')
   }
+  const computerUse = process.platform === 'darwin' ? computerUseLauncher() : null
   tray.setContextMenu(Menu.buildFromTemplate([
     {
       label: desktopText('显示悬浮球'),
@@ -624,6 +662,10 @@ function createTray() {
       label: desktopText('设置…'),
       click: () => showSettings(),
     },
+    ...(computerUse ? [{
+      label: desktopText('桌面操作权限…'),
+      click: () => void showComputerUsePermissions(computerUse),
+    }] : []),
     { type: 'separator' },
     {
       label: desktopText('退出 Qwen Audio Agent'),

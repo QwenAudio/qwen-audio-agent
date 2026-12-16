@@ -14,6 +14,10 @@ const actions = {
   set_value: ['正在填写', '已填写'],
   perform_secondary_action: ['正在操作控件', '已操作控件'],
 }
+const permissionLabels = {
+  accessibility: '需要辅助功能权限',
+  screenRecording: '需要屏幕录制权限',
+}
 const channels = {
   activity: 'qwen-audio-agent:computer-use-activity',
   load: 'qwen-audio-agent:computer-use-load',
@@ -130,6 +134,8 @@ export class ComputerUsePreview {
     } else {
       if (this.current?.socket !== socket || this.current.id !== event.id) return
       this.current.phase = event.phase
+      this.current.missingPermission = Object.hasOwn(permissionLabels, event.missingPermission)
+        ? event.missingPermission : null
       if (event.phase === 'completed') {
         const frame = event.image
         this.current.image = frame && ['image/png', 'image/jpeg'].includes(frame.mimeType)
@@ -147,8 +153,10 @@ export class ComputerUsePreview {
 
   activity() {
     if (!this.current) return null
-    const { app, appName, windowTitle, action, phase } = this.current
-    const status = phase === 'failed' ? '桌面操作失败' : actions[action][phase === 'completed' ? 1 : 0]
+    const { app, appName, windowTitle, action, phase, missingPermission } = this.current
+    const status = phase === 'failed'
+      ? permissionLabels[missingPermission] || '桌面操作失败'
+      : actions[action][phase === 'completed' ? 1 : 0]
     return {
       app: appName || app, windowTitle, phase, label: this.translate(status),
       previewOpen: Boolean(this.window),

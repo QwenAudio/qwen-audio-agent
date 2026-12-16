@@ -435,6 +435,8 @@ const frontendRuntime = createFrontendRuntime({
   taskOperations,
   backendRuntime: workBackend,
   backendAvailability,
+  backendComputerUse: Boolean(process.env.QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET)
+    && agent.describe()?.capabilities?.computerUse === true,
   respondAuthorization,
   respondInput: (taskId, id, response, options) => (
     agent.respondInput(taskId, id, response, options)

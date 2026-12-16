@@ -313,6 +313,7 @@ export class AcpBackendAdapter {
       sessionModel: 'persistent-coordinator',
       capabilities: {
         ...this.profile.capabilities,
+        ...(this.builtinMcp.some(server => server?.name === 'open-computer-use') ? { computerUse: true } : {}),
         taskUpdates: 'activity',
         inputRequests: 'elicitation',
         workUpdates: true,
@@ -1201,13 +1202,23 @@ export class AcpBackendAdapter {
     }
     const key = run.coordinatorKey
     const pendingFacts = this.registry.reconciliationsFor(key)
-    const prompt = pendingFacts.length
-      ? transformPromptText(message, content => [
-          '先前请求已取消，不要续接其未完成内容。仅处理以下新请求。',
-          ...pendingFacts.filter(fact => fact.objective).map(fact => `已取消的要求：${fact.objective}`),
-          '',
-          content,
-        ].join('\n'))
+    const desktopComputerUse = this.builtinMcp.some(server => server?.name === 'open-computer-use'
+      && server.env?.some(variable => variable.name === 'QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET'))
+    const promptInstructions = [
+      ...(pendingFacts.length ? [
+        '先前请求已取消，不要续接其未完成内容。仅处理以下新请求。',
+        ...pendingFacts.filter(fact => fact.objective).map(fact => `已取消的要求：${fact.objective}`),
+      ] : []),
+      ...(desktopComputerUse ? [
+        '操作桌面窗口、浏览器界面和按键时使用已内置的 Open Computer Use MCP。',
+        '先用 get_app_state 核对目标窗口。操作网页时同时核对页名与 URL；页面变化后，确认仍在用户指定的页面再继续。',
+        '键盘操作直接用 press_key 发给已核对的应用。对于用方向键玩的游戏（如 2048），从 Up、Down、Left、Right 中选合适的方向键，读回状态判断是否生效。不要为了让窗口获得焦点而点击网页链接、广告或反馈按钮。',
+        '用户说「玩一下」且未指定目标或步数时，先玩两三步，再报告实际结果。如果操作中找不到窗口，就重新检查一次；仍找不到时，报告已完成的操作和中断原因。',
+        '遇到 macOS 辅助功能或屏幕录制权限缺失时，停止本次桌面操作，告诉用户具体缺少哪项权限，并引导用户打开菜单栏的「桌面操作权限…」。不要从后台执行安装或权限引导命令，也不要换脚本或其他接口绕过该权限。',
+      ] : []),
+    ]
+    const prompt = promptInstructions.length
+      ? transformPromptText(message, content => [...promptInstructions, '', content].join('\n'))
       : message
     const registration = await this.ensureCoordinatorToolRegistration(
       ownerId,

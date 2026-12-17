@@ -83,8 +83,9 @@ module.exports = async function conversationSmoke({ BrowserWindow }) {
   try {
     await server.listen()
     const origin = `http://127.0.0.1:${server.httpServer.address().port}`
-    await window.loadURL(`${origin}/?desktop=orb&lang=zh&autoHideSeconds=0`)
+    await window.loadURL(`${origin}/?desktop=orb&lang=zh&autoHideSeconds=0&orbSkin=goo`)
     await waitFor('typeof emitGatewayEvent === "function"')
+    const orbColor = await evaluate('getComputedStyle(document.querySelector(".desktop-orb-controls")).getPropertyValue("--orb-skin-color").trim()')
     const beforeHistory = await evaluate('window.conversationRenderRevision')
     await recover()
     // Commit the history while the list is absent; opening must scroll even
@@ -93,6 +94,9 @@ module.exports = async function conversationSmoke({ BrowserWindow }) {
     assert.equal(await evaluate('document.querySelector(".messages")'), null)
     await openPanel()
     await waitFor(atBottom)
+    assert.equal(await evaluate('document.querySelector(".desktop-conversation-panel").dataset.orbSkin'), 'goo')
+    assert.equal(await evaluate('getComputedStyle(document.querySelector(".desktop-conversation-panel > header")).getPropertyValue("--orb-skin-color").trim()'), orbColor)
+    assert.equal(await evaluate('getComputedStyle(document.querySelector(".desktop-conversation-panel")).backgroundColor'), 'rgb(244, 247, 251)')
 
     await evaluate(`(() => {
       const list = document.querySelector('.messages')

@@ -21,7 +21,7 @@ import TaskArtifacts from './TaskArtifacts.jsx'
 import PermissionActions from './PermissionActions.jsx'
 import TaskInputRequest from './TaskInputRequest.jsx'
 import DesktopFluidOrb from './desktop/DesktopFluidOrb.jsx'
-import DesktopSpriteOrb from './desktop/DesktopSpriteOrb.jsx'
+import DesktopSpriteOrb, { useDesktopSpriteSkin } from './desktop/DesktopSpriteOrb.jsx'
 import DesktopComputerUsePreviewButton from './desktop/DesktopComputerUsePreviewButton.jsx'
 import KnowledgeLibraryPanel from './KnowledgeLibraryPanel.jsx'
 import {
@@ -254,12 +254,12 @@ export default function App() {
   const [orbDragging, setOrbDragging] = useState(false)
   const [orbDragDirection, setOrbDragDirection] = useState('')
   const [spriteAnimationCues, setSpriteAnimationCues] = useState([])
-  const [spriteOrbFailed, setSpriteOrbFailed] = useState(false)
-  const [spriteOrbTheme, setSpriteOrbTheme] = useState(null)
-  const setSpriteOrbColor = useCallback((skin, color) => {
-    setSpriteOrbTheme({ skin, color })
-    window.qwenAudioAgentDesktop?.setComputerUseSkinColor?.(skin, color)
-  }, [])
+  const spriteSkin = useDesktopSpriteSkin(desktopOrbMode && !isBuiltinOrbSkin(orbSkinId) ? orbSkinId : null)
+  const activeOrbSkin = spriteSkin?.failed ? 'fluid' : orbSkinId
+  const spriteColor = spriteSkin?.color || null
+  useEffect(() => {
+    if (spriteSkin) window.qwenAudioAgentDesktop?.setComputerUseSkinColor?.(spriteSkin.skin, spriteSkin.color)
+  }, [spriteSkin])
   const [desktopPresence, setDesktopPresence] = useState({ state: 'active', reason: '' })
   const desktopLifecycle = desktopPresence.state
   const setDesktopLifecycle = useCallback((state, reason) => {
@@ -304,7 +304,6 @@ export default function App() {
         current,
         settings,
       ))
-      if (settings.orbSkin) setSpriteOrbFailed(false)
       if (settings.language) {
         setRuntimeLanguage(settings.language)
         setLanguageRevision(value => value + 1)
@@ -1289,12 +1288,10 @@ export default function App() {
   }
 
   if (desktopOrbMode && desktopSurfaceMode === 'orb') {
-    const skin = spriteOrbFailed ? 'fluid' : orbSkinId
-    const spriteColor = spriteOrbTheme?.skin === skin ? spriteOrbTheme.color : null
     return <main className={`desktop-gallery-shell${
       desktopCards.length && !desktopTasksCollapsed ? ' has-task-cards' : ''
     }${desktopTaskLayout.placement === 'above' ? ' tasks-above' : ''}${desktopTaskLayout.previewInset > 0 ? ' has-computer-use-preview' : ''}`}
-    data-orb-skin={skin}
+    data-orb-skin={activeOrbSkin}
     style={{ '--desktop-orb-offset-x': `${desktopTaskLayout.orbOffsetX}px`, '--orb-skin-color': spriteColor }}>
       <div className="desktop-orb-anchor">
         <section
@@ -1322,25 +1319,20 @@ export default function App() {
         onPointerUp={endOrbDrag}
         onPointerCancel={endOrbDrag}
         >
-        {isBuiltinOrbSkin(skin)
+        {isBuiltinOrbSkin(activeOrbSkin)
           ? (
               <DesktopFluidOrb
-                style={skin}
+                style={activeOrbSkin}
               />
             )
           : (
               <DesktopSpriteOrb
-                skin={skin}
+                assets={spriteSkin?.assets}
                 state={orbVisualState}
                 baseWorking={desktopHasWorkingTasks}
                 dragDirection={orbDragDirection}
                 cue={spriteAnimationCue}
                 onCueComplete={completeSpriteAnimationCue}
-                onColor={setSpriteOrbColor}
-                onError={() => {
-                  setSpriteOrbColor(skin, null)
-                  setSpriteOrbFailed(true)
-                }}
               />
             )}
         <nav
@@ -1521,10 +1513,14 @@ export default function App() {
   </article>
 
   return <main className={`app${
-    desktopOrbMode ? ' desktop-conversation-panel' : ''
-  }`}>
+    desktopOrbMode ? ' desktop-conversation-panel desktop-light-surface' : ''
+  }`} data-orb-skin={desktopOrbMode ? activeOrbSkin : undefined}
+    style={desktopOrbMode ? { '--orb-skin-color': spriteColor } : undefined}>
     <header>
-      <div className="brand"><span>V</span><div>qwen-audio-agent<small>REALTIME VOICE · LIVE</small></div></div>
+      <div className="brand">
+        {desktopOrbMode ? <span className="desktop-orb-mark" aria-hidden="true" /> : <span>V</span>}
+        <div>{desktopOrbMode ? 'Qwen Audio Agent' : 'qwen-audio-agent'}<small>REALTIME VOICE · LIVE</small></div>
+      </div>
       <a
         className="backend"
         href={backend.url || undefined}

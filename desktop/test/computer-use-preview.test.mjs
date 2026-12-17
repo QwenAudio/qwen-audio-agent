@@ -27,7 +27,7 @@ class MockWindow extends EventEmitter {
   destroy() { this.destroyed = true; this.emit('closed') }
 }
 
-function setup({ sources = [], permission = 'granted', getSkin = () => 'fluid' } = {}) {
+function setup({ sources = [], permission = 'granted', getSkin = () => 'fluid', onAppearanceChange } = {}) {
   const orb = new MockWindow({ x: 30, y: 40, width: 172, height: 204 })
   const ipc = new EventEmitter()
   const handlers = new Map()
@@ -39,6 +39,7 @@ function setup({ sources = [], permission = 'granted', getSkin = () => 'fluid' }
     ipcMain: ipc,
     getOrb: () => orb,
     getSkin,
+    onAppearanceChange,
     canDock: () => true,
     reserveDock: visible => visible ? { x: -12, y: 250, width: 256, height: 174 } : null,
     translate: label => label,
@@ -107,7 +108,8 @@ test('shows operation status in PiP before upgrading from a native frame to a li
 
 test('refreshes an open preview with colors from the selected orb skin', t => {
   let skin = 'fluid'
-  const { orb, ipc, preview, start } = setup({ getSkin: () => skin })
+  const changes = []
+  const { orb, ipc, preview, start } = setup({ getSkin: () => skin, onAppearanceChange: appearance => changes.push(appearance) })
   t.after(() => preview.clearActivity())
   start(1)
   const window = preview.window
@@ -124,11 +126,14 @@ test('refreshes an open preview with colors from the selected orb skin', t => {
   updateColor(orb.webContents, skin, '#9c4d78')
   assert.equal(lastFrame().skin, skin)
   assert.equal(lastFrame().skinColor, '#9c4d78')
+  assert.deepEqual(changes, [{ skin: 'preview-test', skinColor: '#9c4d78' }])
+  assert.deepEqual(preview.appearance(), changes[0])
   skin = 'goo'
   preview.renderFrame()
   assert.equal(preview.window, window)
   assert.equal(lastFrame().skin, skin)
   assert.equal(lastFrame().skinColor, null)
+  assert.deepEqual(preview.appearance(), { skin: 'goo', skinColor: null })
 })
 
 test('identifies the specific missing desktop permission in the preview header', t => {

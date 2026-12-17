@@ -32,32 +32,13 @@ function idleFrameColor(image, geometry, idle) {
   return `#${totals.map(total => Math.round(total / weight).toString(16).padStart(2, '0')).join('')}`
 }
 
-// 精灵皮肤渲染器：从同源 skins/<id>/ 加载 Codex pet 包，canvas 直接
-// 从整张 spritesheet 裁帧绘制。状态机与窗口交互都在组件外层，
-// 这里只负责把共享的语音状态翻译成精灵动画。
-export default function DesktopSpriteOrb({
-  skin,
-  state,
-  baseWorking = false,
-  dragDirection = '',
-  cue = null,
-  onCueComplete,
-  onColor,
-  onError,
-}) {
-  const canvasRef = useRef(null)
-  const onErrorRef = useRef(onError)
-  const onCueCompleteRef = useRef(onCueComplete)
-  const playbackRef = useRef(null)
-  const [assets, setAssets] = useState(null)
-  onErrorRef.current = onError
-  onCueCompleteRef.current = onCueComplete
-
+export function useDesktopSpriteSkin(skin) {
+  const [loaded, setLoaded] = useState(null)
   useEffect(() => {
+    if (!skin) return undefined
     let cancelled = false
-    setAssets(null)
-    const fail = error => {
-      if (!cancelled) onErrorRef.current?.(error)
+    const fail = () => {
+      if (!cancelled) setLoaded({ skin, failed: true, color: null })
     }
     fetch(`skins/${encodeURIComponent(skin)}/pet.json`)
       .then(response => {
@@ -79,24 +60,41 @@ export default function DesktopSpriteOrb({
             image.naturalWidth !== geometry.width * geometry.columns
             || image.naturalHeight !== geometry.height * geometry.rows
           ) {
-            fail(new Error(`皮肤 ${skin} 的贴图尺寸与网格不符`))
+            fail()
             return
           }
-          setAssets({ image, geometry, animations })
+          let color = null
           try {
-            onColor(skin, idleFrameColor(image, geometry, animations.idle))
+            color = idleFrameColor(image, geometry, animations.idle)
           } catch {
-            onColor(skin, null)
+            // An unreadable color still allows the sprite to render.
           }
+          setLoaded({ skin, assets: { image, geometry, animations }, color })
         }
-        image.onerror = () => fail(new Error(`皮肤 ${skin} 的贴图加载失败`))
+        image.onerror = fail
         image.src = `skins/${encodeURIComponent(skin)}/${spritesheet}`
       })
       .catch(fail)
     return () => {
       cancelled = true
     }
-  }, [onColor, skin])
+  }, [skin])
+  return loaded?.skin === skin ? loaded : null
+}
+
+// 精灵皮肤渲染器从整张 spritesheet 裁帧绘制，把共享的语音状态映射到动画。
+export default function DesktopSpriteOrb({
+  assets,
+  state,
+  baseWorking = false,
+  dragDirection = '',
+  cue = null,
+  onCueComplete,
+}) {
+  const canvasRef = useRef(null)
+  const onCueCompleteRef = useRef(onCueComplete)
+  const playbackRef = useRef(null)
+  onCueCompleteRef.current = onCueComplete
 
   const playback = spritePlaybackSelection({
     state,

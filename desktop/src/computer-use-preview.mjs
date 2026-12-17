@@ -38,9 +38,9 @@ export function previewWindowSource(sources, title) {
 
 export class ComputerUsePreview {
   constructor({ BrowserWindow, desktopCapturer, ipcMain, systemPreferences,
-    getOrb, getSkin, canDock, reserveDock, translate, logger }) {
+    getOrb, getSkin, onAppearanceChange, canDock, reserveDock, translate, logger }) {
     Object.assign(this, { BrowserWindow, desktopCapturer, systemPreferences,
-      getOrb, getSkin, canDock, reserveDock, translate, logger })
+      getOrb, getSkin, onAppearanceChange, canDock, reserveDock, translate, logger })
     this.connections = new Set()
     this.previewRequested = true
     ipcMain.handle(channels.load, event => (
@@ -55,6 +55,7 @@ export class ComputerUsePreview {
       if (event.sender !== this.getOrb()?.webContents || skin !== this.getSkin()) return
       if (color !== null && (typeof color !== 'string' || !/^#[a-f\d]{6}$/i.test(color))) return
       this.skinColor = { skin, color }
+      this.onAppearanceChange?.(this.appearance())
       this.renderFrame()
     })
     ipcMain.on(channels.ready, event => {
@@ -67,6 +68,11 @@ export class ComputerUsePreview {
       this.previewRequested = false
       this.refresh()
     })
+  }
+
+  appearance() {
+    const skin = this.getSkin()
+    return { skin, skinColor: this.skinColor?.skin === skin ? this.skinColor.color : null }
   }
 
   async start() {
@@ -244,10 +250,8 @@ export class ComputerUsePreview {
       }
     }
     const { label, phase } = this.activity()
-    const skin = this.getSkin()
     window.webContents.send(channels.frame, {
-      label, phase, skin,
-      skinColor: this.skinColor?.skin === skin ? this.skinColor.color : null,
+      label, phase, ...this.appearance(),
       image: current.image,
       sourceId: this.source.id,
       closeLabel: this.translate('关闭桌面预览'),

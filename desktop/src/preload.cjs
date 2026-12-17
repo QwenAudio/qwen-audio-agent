@@ -101,9 +101,19 @@ contextBridge.exposeInMainWorld('qwenAudioAgentDesktop', {
     )
   },
   loadSettings: () => ipcRenderer.invoke('qwen-audio-agent:settings-load'),
+  onSettingsOrbAppearance: callback => {
+    if (typeof callback !== 'function') return () => {}
+    const channel = 'qwen-audio-agent:settings-orb-appearance'
+    const listener = (_event, appearance) => callback(appearance)
+    ipcRenderer.on(channel, listener)
+    return () => ipcRenderer.removeListener(channel, listener)
+  },
   loadRuntimeStatus: () => ipcRenderer.invoke(
     'qwen-audio-agent:settings-runtime-status',
   ),
+  loadDesktopPermissions: () => ipcRenderer.invoke('qwen-audio-agent:settings-permissions'),
+  requestDesktopPermission: kind => ipcRenderer.invoke('qwen-audio-agent:settings-permission-request', kind),
+  openSetupAssistant: () => ipcRenderer.invoke('qwen-audio-agent:settings-open-assistant'),
   detectBackends: options => ipcRenderer.invoke(
     'qwen-audio-agent:settings-detect-backends',
     { force: options?.force === true },

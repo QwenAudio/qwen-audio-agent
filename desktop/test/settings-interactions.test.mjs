@@ -62,6 +62,9 @@ function fixture({ save = async value => ({
     window,
     document: { querySelectorAll: () => [] },
     form: element(), submit: element(), gatewayUrl: element('http://127.0.0.1:18888'),
+    setupStep: '', installingBackend: '',
+    openSetupGuide: element(), setupBack: element(), setupExit: element(), setupContinue: element(),
+    backendModel: { closest: () => element() },
     wakeShortcut: element(WAKE), micToggleShortcut: element(MIC),
     recordWakeShortcut: element(), resetWakeShortcut: element(),
     recordMicToggleShortcut: element(), resetMicToggleShortcut: element(),
@@ -69,11 +72,11 @@ function fixture({ save = async value => ({
     recordingWakeShortcut: false, recordingMicToggleShortcut: false, applying: false,
     settings: {}, realtimeModelCatalogs: {}, realtimeConfigurationPending: false,
     runtime: {}, backendReport: {}, appliedFingerprint: 'saved',
-    isLoopbackUrl: () => true, backendSelectionAvailable: () => true,
+    destinationIsRemote: () => false, backendSelectionAvailable: () => true,
     selectedBackend: () => 'none', fingerprint: () => 'edited',
     formSettings: () => ({ wakeShortcut: WAKE, micToggleShortcut: MIC }),
     t: value => value, friendlyError: error => error.message,
-    showMessage: (...args) => messages.push(args), render() {},
+    showMessage: (...args) => messages.push(args), render() {}, renderOrbAppearance() {},
   })
   runInContext([
     sourceBetween('function renderWakeShortcutStatus(', '// 更新状态由主进程推送'),

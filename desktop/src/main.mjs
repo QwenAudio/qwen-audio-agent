@@ -101,6 +101,7 @@ import { DesktopPresence } from './desktop-presence.mjs'
 import { createElectronGatewayCredentialStore } from './gateway-credential-store.mjs'
 import { ComputerUsePreview } from './computer-use-preview.mjs'
 import { computerUseLauncher } from '../../shared/computer-use-launcher.mjs'
+import { desktopPermissionStatus, requestDesktopPermission } from './onboarding-permissions.mjs'
 
 // Gateway paths belong to the Gateway; Electron's userData holds only client
 // preferences, credentials, presentation assets and local caches.
@@ -220,6 +221,11 @@ const computerUsePreview = new ComputerUsePreview({
   BrowserWindow, desktopCapturer, ipcMain, systemPreferences,
   getOrb: () => mainWindow,
   getSkin: () => effectiveOrbSkin(desktopSettingsStore.load().orbSkin),
+  onAppearanceChange: appearance => {
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.webContents.send('qwen-audio-agent:settings-orb-appearance', appearance)
+    }
+  },
   canDock: () => desktopSurfaceMode === 'orb' && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible(),
   reserveDock: reserveDesktopPreview,
   translate: desktopText, logger,
@@ -542,8 +548,9 @@ function configurePermissions(window) {
 
 async function showUnavailable(window) {
   if (window.isDestroyed()) return
+  const { skin, skinColor } = computerUsePreview.appearance()
   await window.loadFile(fallbackPage, {
-    query: { target: appOrigin },
+    query: { target: appOrigin, skin, ...(skinColor ? { skinColor } : {}) },
   })
   clearTimeout(reconnectTimer)
   reconnectTimer = setTimeout(() => {
@@ -772,7 +779,7 @@ function createSettingsWindow() {
     minWidth: 460,
     minHeight: 600,
     title: desktopText('设置'),
-    backgroundColor: '#f4f5f6',
+    backgroundColor: '#f4f7fb',
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
@@ -1075,6 +1082,7 @@ ipcMain.handle('qwen-audio-agent:settings-load', async event => {
     : await runtimeStatus()
   return {
     settings,
+    orbAppearance: computerUsePreview.appearance(),
     realtimeModelCatalogs: modelCatalogs,
     realtimeConfigurationPending: Boolean(
       isLoopbackUrl(configuredGatewayOrigin)
@@ -1129,6 +1137,24 @@ ipcMain.handle('qwen-audio-agent:settings-runtime-status', async event => {
     throw new Error('无权读取运行状态')
   }
   return runtimeStatus()
+})
+
+ipcMain.handle('qwen-audio-agent:settings-permissions', event => {
+  if (event.sender !== settingsWindow?.webContents) throw new Error('无权检查系统权限')
+  return desktopPermissionStatus(process.platform, systemPreferences)
+})
+
+ipcMain.handle('qwen-audio-agent:settings-permission-request', (event, kind) => {
+  if (event.sender !== settingsWindow?.webContents) throw new Error('无权请求系统权限')
+  return requestDesktopPermission(process.platform, kind, { systemPreferences, shell })
+})
+
+ipcMain.handle('qwen-audio-agent:settings-open-assistant', event => {
+  if (event.sender !== settingsWindow?.webContents || setupRequired || !mainWindow || mainWindow.isDestroyed()) {
+    throw new Error('无法打开语音助手')
+  }
+  desktopPresence.wake('settings')
+  settingsWindow.close()
 })
 
 ipcMain.handle('qwen-audio-agent:open-logs', async event => {
@@ -1411,6 +1437,7 @@ async function applyDesktopSettings(settings) {
   const runtime = await runtimeStatus(appOrigin)
   return {
     settings: normalized,
+    orbAppearance: computerUsePreview.appearance(),
     realtimeModelCatalogs: desktopSettingsStore.modelCatalogs(),
     realtimeConfigurationPending: false,
     restarted,

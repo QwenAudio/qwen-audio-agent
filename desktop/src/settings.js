@@ -66,9 +66,49 @@ const currentBackend = document.querySelector('#current-backend')
 const updaterStatus = document.querySelector('#updater-status')
 const checkUpdates = document.querySelector('#check-updates')
 const openLogs = document.querySelector('#open-logs')
-const submit = form.querySelector('button[type="submit"]')
+const submit = document.querySelector('#apply-settings')
 const settingsTabs = [...document.querySelectorAll('[data-settings-tab]')]
 const settingsPanels = [...document.querySelectorAll('[data-settings-panel]')]
+const setupGuide = document.querySelector('#setup-guide')
+const setupProgress = document.querySelector('#setup-progress')
+const setupPanels = [...document.querySelectorAll('[data-setup-panel]')]
+const settingsChrome = ['#settings-header', '#runtime-status', '.settings-tabs', '#settings-groups']
+  .map(selector => document.querySelector(selector))
+const setupContinue = document.querySelector('#setup-continue')
+const setupExit = document.querySelector('#setup-exit')
+const setupBack = document.querySelector('#setup-back')
+const setupVoiceOnly = document.querySelector('#setup-voice-only')
+const openSetupGuide = document.querySelector('#open-setup-guide')
+const gatewayDetails = document.querySelector('#setup-gateway')
+const permissionList = document.querySelector('#desktop-permissions')
+const permissionError = document.querySelector('#permission-error')
+const permissionRows = [...permissionList.querySelectorAll('[data-desktop-permission]')]
+const setupControls = [
+  ['.realtime-settings-card', '#setup-voice-controls'],
+  ['.backend-settings-card', '#setup-backend-controls'],
+  ['#gateway-settings-row', '#setup-gateway'],
+  ['#desktop-permissions', '#setup-permissions-controls'],
+].map(([source, destination]) => {
+  const control = document.querySelector(source)
+  return {
+    control,
+    parent: control.parentElement,
+    next: control.nextElementSibling,
+    destination: document.querySelector(destination),
+  }
+})
+
+function renderOrbAppearance(appearance) {
+  document.body.dataset.orbSkin = appearance?.skin || 'fluid'
+  if (appearance?.skinColor) document.body.style.setProperty('--orb-skin-color', appearance.skinColor)
+  else document.body.style.removeProperty('--orb-skin-color')
+}
+
+window.qwenAudioAgentDesktop.onSettingsOrbAppearance(renderOrbAppearance)
+
+let setupStep = ''
+let permissionRequest = ''
+let permissionRead = 0
 
 let translate = desktopTranslator('auto', navigator.language)
 const t = (text, params) => translate(text, params)
@@ -77,7 +117,7 @@ function applyLanguage(value) {
   translate = desktopTranslator(value, navigator.language)
   const effective = effectiveDesktopLanguage(value, navigator.language)
   localizeDesktopDocument(document, translate, effective)
-  document.title = t('设置')
+  document.title = t(setupStep ? '设置向导' : '设置')
 }
 
 applyLanguage('auto')
@@ -124,6 +164,7 @@ function selectSettingsTab(value, { focus = false } = {}) {
     panel.hidden = panel.dataset.settingsPanel !== selected
   }
   localStorage.setItem('qwen-audio-agent.settings-tab', selected)
+  if (settings && selected === 'app') void refreshPermissions()
 }
 
 for (const tab of settingsTabs) {
@@ -847,8 +888,158 @@ function fingerprint(value) {
   })
 }
 
+function renderPermissions(statuses) {
+  const labels = {
+    granted: '已授权',
+    denied: '未授权',
+    restricted: '系统限制',
+    'not-determined': '待授权',
+    'first-use': '使用时检查',
+  }
+  document.querySelector('#computer-use-permission-note').hidden = !statuses.screen
+  for (const row of permissionRows) {
+    const access = statuses[row.dataset.desktopPermission]
+    row.hidden = !access
+    if (!access) continue
+    const status = row.querySelector('.permission-state')
+    const button = row.querySelector('button')
+    status.dataset.status = access.status
+    status.textContent = t(labels[access.status] || '状态未知')
+    button.hidden = !access.action
+    button.textContent = t(access.action === 'request' ? '允许麦克风' : '打开系统设置')
+    const permission = row.querySelector('h3').firstChild.textContent.trim()
+    button.setAttribute('aria-label', t(access.action === 'request' ? '允许麦克风' : '打开系统设置（{permission}）', { permission }))
+  }
+}
+
+async function refreshPermissions() {
+  if (permissionRequest || !permissionList.getClientRects().length) return
+  const read = ++permissionRead
+  try {
+    const statuses = await window.qwenAudioAgentDesktop.loadDesktopPermissions()
+    if (read !== permissionRead) return
+    renderPermissions(statuses)
+    permissionError.hidden = true
+  } catch {
+    if (read !== permissionRead) return
+    permissionError.hidden = false
+    permissionError.textContent = t('无法读取权限状态，请在系统设置中检查。')
+  }
+}
+
+permissionList.addEventListener('click', async event => {
+  const button = event.target.closest('.permission-button')
+  if (!button || permissionRequest) return
+  permissionRead += 1
+  permissionRequest = button.closest('[data-desktop-permission]').dataset.desktopPermission
+  button.disabled = true
+  permissionError.hidden = true
+  try {
+    renderPermissions(await window.qwenAudioAgentDesktop.requestDesktopPermission(permissionRequest))
+    if (button.hidden && setupStep === 'permissions') setupContinue.focus()
+  } catch {
+    permissionError.hidden = false
+    permissionError.textContent = t('无法打开权限设置，请在系统设置中检查。')
+  } finally {
+    permissionRequest = ''
+    button.disabled = false
+  }
+})
+
+window.addEventListener('focus', () => { void refreshPermissions() })
+
+function destinationIsRemote() {
+  return Boolean(gatewayUrl.value.trim() && !isLoopbackUrl(gatewayUrl.value))
+}
+
+function setSetupStep(step) {
+  const changingMode = Boolean(setupStep) !== Boolean(step)
+  setupStep = step
+  if (changingMode) {
+    for (const { control, parent, next, destination } of setupControls) {
+      if (step) destination.append(control)
+      else parent.insertBefore(control, next)
+    }
+    for (const element of settingsChrome) element.hidden = Boolean(step)
+    setupGuide.hidden = !step
+    form.noValidate = Boolean(step)
+    submit.hidden = Boolean(step)
+    submit.type = step ? 'button' : 'submit'
+    setupContinue.type = step ? 'submit' : 'button'
+    realtimeForm.setGuided(Boolean(step))
+    gatewayDetails.open = Boolean(step && destinationIsRemote())
+    document.title = t(step ? '设置向导' : '设置')
+  }
+  for (const panel of setupPanels) {
+    panel.hidden = panel.dataset.setupPanel !== step
+    if (!panel.hidden) panel.querySelector('h1').focus()
+  }
+  if (!step) openSetupGuide.focus()
+  showMessage('')
+  updateApplyState()
+  void refreshPermissions()
+}
+
+function renderSetupControls(remote, backendAvailable) {
+  const done = setupStep === 'done'
+  setupProgress.hidden = done
+  const steps = ['permissions', 'voice', 'backend']
+  for (const item of setupProgress.children) {
+    const key = item.dataset.setupProgress
+    item.hidden = remote && key === 'backend'
+    item.dataset.completed = String(steps.indexOf(key) < steps.indexOf(setupStep))
+    if (key === setupStep) item.setAttribute('aria-current', 'step')
+    else item.removeAttribute('aria-current')
+  }
+  document.querySelector('#setup-local-intro').hidden = remote
+  document.querySelector('#setup-remote-intro').hidden = !remote
+  document.querySelector('#setup-connection-note').hidden = !remote || Boolean(runtime?.gatewayConnected)
+  document.querySelector('#setup-shortcut').textContent = t('下次可按 {shortcut} 打开语音助手。', {
+    shortcut: wakeShortcutLabel(settings.wakeShortcut),
+  })
+  document.querySelector('#setup-shortcut').hidden = recordWakeShortcut.classList.contains('invalid')
+  setupBack.hidden = !['voice', 'backend'].includes(setupStep)
+  setupExit.hidden = !setupBack.hidden
+  setupContinue.hidden = false
+  setupBack.disabled = setupExit.disabled = applying
+  setupVoiceOnly.hidden = selectedBackend() === 'none'
+  setupVoiceOnly.disabled = applying || Boolean(installingBackend)
+  setupContinue.disabled = applying || (setupStep === 'backend' && (!backendAvailable || Boolean(installingBackend)))
+  const labels = { voice: remote ? '连接 Gateway' : '继续', backend: '开始使用', done: '打开语音助手' }
+  setupContinue.textContent = t(labels[setupStep] || '继续')
+}
+
+openSetupGuide.addEventListener('click', () => setSetupStep('permissions'))
+setupExit.addEventListener('click', () => {
+  selectSettingsTab('app')
+  setSetupStep('')
+})
+setupBack.addEventListener('click', () => setSetupStep(setupStep === 'backend' ? 'voice' : 'permissions'))
+setupVoiceOnly.addEventListener('click', () => {
+  renderBackendOptions('none')
+  updateApplyState()
+  form.requestSubmit(setupContinue)
+})
+
+function validateSetupStep() {
+  const panel = setupPanels.find(element => element.dataset.setupPanel === setupStep)
+  const invalid = [...panel.querySelectorAll('input, select')].find(field => (
+    field.willValidate && !field.closest('[hidden]') && (!field.validity.valid || (field.required && !field.value.trim()))
+  ))
+  if (!invalid) return true
+  const details = invalid.closest('details')
+  if (details) details.open = true
+  if (invalid.validity.valid) {
+    showMessage(t('请填写语音服务所需的配置。'), 'error')
+    invalid.focus()
+  } else {
+    invalid.reportValidity()
+  }
+  return false
+}
+
 function updateApplyState() {
-  const remote = !isLoopbackUrl(gatewayUrl.value)
+  const remote = destinationIsRemote()
   for (const section of document.querySelectorAll('[data-local-gateway-settings]')) {
     section.hidden = remote
     // Hidden URL fields must not fail browser form validation on a remote connect.
@@ -860,10 +1051,12 @@ function updateApplyState() {
   for (const note of document.querySelectorAll('[data-remote-gateway-note]')) {
     note.hidden = !remote
   }
-  const backendAvailable = backendSelectionAvailable(
-    backendReport,
-    selectedBackend(),
-  )
+  const backend = selectedBackend()
+  const backendAvailable = backendSelectionAvailable(backendReport, backend)
+  openSetupGuide.disabled = !settings || applying || Boolean(installingBackend)
+  backendModel.closest('.setting-row').hidden = Boolean(setupStep && backend === 'none')
+  if (setupStep) renderSetupControls(remote, backendAvailable)
+  else setupBack.hidden = setupExit.hidden = setupContinue.hidden = true
   submit.disabled = (
     applying
     || recordingWakeShortcut
@@ -987,7 +1180,7 @@ async function refreshRuntime() {
       startupError = null
       showMessage(t('Gateway 已自动恢复。'), 'success')
     } else if (
-      runtime.gatewayConnected
+      !setupStep && runtime.gatewayConnected
       && (!runtime.backend || runtime.backend.connected)
       && message.className === 'notice'
     ) {
@@ -1133,6 +1326,7 @@ for (const control of [
       renderSkinOptions(orbSkinSelect.value)
       realtimeForm.render()
       renderRuntime()
+      void refreshPermissions()
     }
     updateApplyState()
   })
@@ -1224,19 +1418,42 @@ form.addEventListener('invalid', event => {
 
 form.addEventListener('submit', async event => {
   event.preventDefault()
+  if (applying || !settings) return
+  if (setupStep) {
+    if (setupContinue.disabled || !validateSetupStep()) return
+    if (setupStep === 'permissions') {
+      setSetupStep('voice')
+      return
+    }
+    if (setupStep === 'voice' && !destinationIsRemote()) {
+      setSetupStep('backend')
+      return
+    }
+    if (setupStep === 'done') {
+      try {
+        await window.qwenAudioAgentDesktop.openSetupAssistant()
+      } catch {
+        showMessage(t('无法打开语音助手'), 'error')
+      }
+      return
+    }
+  }
   applying = true
   updateApplyState()
   showMessage(t('正在应用…'))
   try {
     const result = await window.qwenAudioAgentDesktop.saveSettings(formSettings())
     settings = result.settings
+    renderOrbAppearance(result.orbAppearance || { skin: settings.orbSkin })
     realtimeModelCatalogs = result.realtimeModelCatalogs
     realtimeConfigurationPending = result.realtimeConfigurationPending === true
     runtime = result.runtime
     renderWakeShortcutStatus(result.wakeShortcutRegistered)
     renderMicToggleShortcutStatus(result.micToggleShortcutRegistered)
     render()
-    if (!runtime.gatewayConnected) {
+    if (setupStep) {
+      setSetupStep('done')
+    } else if (!runtime.gatewayConnected) {
       showMessage(t('配置已保存，Gateway 正在启动…'), 'notice')
     } else if (runtime.backend && !runtime.backend.connected) {
       showMessage(t('Gateway 已启动，后台 Agent 正在连接…'), 'notice')
@@ -1267,24 +1484,26 @@ form.addEventListener('submit', async event => {
 window.qwenAudioAgentDesktop.loadSettings().then(value => {
   renderMicToggleShortcutStatus(value.micToggleShortcutRegistered)
   settings = value.settings
+  renderOrbAppearance(value.orbAppearance || { skin: settings.orbSkin })
   realtimeModelCatalogs = value.realtimeModelCatalogs
   realtimeConfigurationPending = value.realtimeConfigurationPending === true
+  const guidedSetup = value.setupRequired && !value.runtimeError
   settings.agentProtocol = initialBackendSelection({
     configuredBackend: settings.agentProtocol,
-    firstRun: value.firstRun,
+    firstRun: value.firstRun && value.setupRequired && !guidedSetup,
   })
   skins = value.skins || []
   runtime = value.runtime
   renderWakeShortcutStatus(value.wakeShortcutRegistered)
   render()
+  if (guidedSetup) setSetupStep('permissions')
+  else void refreshPermissions()
   void detectBackendOptions()
   if (value.runtimeError) {
     startupError = value.runtimeError
     showMessage(t('当前配置启动失败：{error}', {
       error: localizeDesktopError(value.runtimeError, t),
     }), 'error')
-  } else if (value.setupRequired) {
-    showMessage(t('首次使用，请配置语音引擎并选择后台 Agent。'), 'notice')
   }
 }).catch(error => {
   showMessage(friendlyError(error, t('读取设置失败')), 'error')

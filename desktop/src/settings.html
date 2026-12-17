@@ -8,15 +8,14 @@
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>设置</title>
+    <link rel="stylesheet" href="../../shared/desktop-orb-chrome.css" />
     <link rel="stylesheet" href="./settings.css" />
   </head>
-  <body>
+  <body class="desktop-light-surface" data-orb-skin="fluid">
     <main>
-      <header>
+      <header id="settings-header">
         <div class="page-title">
-          <span class="brand-mark" aria-hidden="true">
-            <img src="./assets/icons/设置.svg" alt="" />
-          </span>
+          <span class="brand-mark desktop-orb-mark" aria-hidden="true"></span>
           <div>
             <h1>设置</h1>
             <p>管理语音、后台 Agent 与桌面应用</p>
@@ -28,7 +27,7 @@
         </div>
       </header>
 
-      <section class="runtime-status" aria-labelledby="runtime-status-title">
+      <section id="runtime-status" class="runtime-status" aria-labelledby="runtime-status-title">
         <h2 id="runtime-status-title">运行状态</h2>
         <dl>
           <div>
@@ -47,6 +46,44 @@
       </section>
 
       <form id="settings-form">
+        <div id="setup-guide" class="setup-guide" hidden>
+          <div class="setup-banner">
+            <span class="setup-orb desktop-orb-mark" aria-hidden="true"></span>
+            <div>Qwen Audio Agent</div>
+          </div>
+          <ol id="setup-progress" class="setup-progress" aria-label="设置进度">
+            <li data-setup-progress="permissions">权限</li>
+            <li data-setup-progress="voice">语音</li>
+            <li data-setup-progress="backend">后台 Agent（可选）</li>
+          </ol>
+          <section data-setup-panel="permissions" aria-labelledby="setup-permissions-title">
+            <h1 id="setup-permissions-title" tabindex="-1">开启语音对话</h1>
+            <p class="setup-intro">你可以现在授权，也可以稍后在系统设置中开启。</p>
+            <div id="setup-permissions-controls"></div>
+          </section>
+          <section data-setup-panel="voice" aria-labelledby="setup-voice-title" hidden>
+            <h1 id="setup-voice-title" tabindex="-1">连接语音服务</h1>
+            <p class="setup-intro" id="setup-local-intro">对话时，音频会发送给所选语音服务。</p>
+            <p class="setup-intro" id="setup-remote-intro" hidden>对话时，音频会发送到该 Gateway。语音和后台 Agent 由它的主机配置。</p>
+            <div id="setup-voice-controls"></div>
+            <details id="setup-gateway" class="setup-disclosure">
+              <summary>连接远端 Gateway</summary>
+              <p>粘贴 Gateway 地址。需要认证时，请粘贴主机生成的完整连接链接。</p>
+            </details>
+          </section>
+          <section data-setup-panel="backend" aria-labelledby="setup-backend-title" hidden>
+            <h1 id="setup-backend-title" tabindex="-1">添加后台 Agent</h1>
+            <p class="setup-intro">后台 Agent 可以执行任务。只想语音聊天的话，可以直接开始使用。</p>
+            <div id="setup-backend-controls"></div>
+            <button id="setup-voice-only" class="row-link" type="button" hidden>仅使用语音</button>
+          </section>
+          <section data-setup-panel="done" aria-labelledby="setup-done-title" hidden>
+            <h1 id="setup-done-title" tabindex="-1">设置已保存</h1>
+            <p class="setup-intro">打开语音助手，说一句「你好」，也可以展开对话面板输入文字。</p>
+            <p id="setup-connection-note" class="permission-note" hidden>打开语音助手后，可以在对话界面查看 Gateway 的连接状态。</p>
+            <p id="setup-shortcut" class="setup-shortcut"></p>
+          </section>
+        </div>
         <nav class="settings-tabs" role="tablist" aria-label="设置分类">
           <button
             id="voice-tab"
@@ -76,7 +113,7 @@
             data-settings-tab="app"
           >应用程序</button>
         </nav>
-        <div class="settings-groups">
+        <div id="settings-groups" class="settings-groups">
           <section
             id="voice-settings"
             class="settings-group"
@@ -230,7 +267,7 @@
             hidden
           >
             <div class="settings-card">
-              <div class="setting-row">
+              <div id="gateway-settings-row" class="setting-row">
                 <label for="gateway-url">Gateway</label>
                 <input id="gateway-url" type="url" autocomplete="off" spellcheck="false" placeholder="输入 Gateway 地址或连接链接" required />
               </div>
@@ -326,6 +363,11 @@
               </div>
 
               <div class="setting-row">
+                <span class="setting-label">首次设置</span>
+                <button id="open-setup-guide" class="row-link" type="button" disabled>打开设置向导</button>
+              </div>
+
+              <div class="setting-row">
                 <span class="setting-label">日志</span>
                 <button id="open-logs" class="row-link" type="button">
                   <img src="./assets/icons/本地文件.svg" alt="" />
@@ -333,12 +375,41 @@
                 </button>
               </div>
             </div>
+            <section id="desktop-permissions" class="permission-list" aria-label="系统权限">
+              <h2>系统权限</h2>
+              <div class="permission-row" data-desktop-permission="microphone">
+                <div>
+                  <h3>麦克风 <span class="permission-state" aria-live="polite"></span></h3>
+                  <p>用于实时语音对话。</p>
+                </div>
+                <button class="permission-button" type="button" hidden></button>
+              </div>
+              <div class="permission-row" data-desktop-permission="screen" hidden>
+                <div>
+                  <h3>屏幕录制 <span class="permission-state" aria-live="polite"></span></h3>
+                  <p>可选。用于显示桌面 Agent 正在操作的窗口。</p>
+                </div>
+                <button class="permission-button" type="button" hidden></button>
+              </div>
+              <div class="permission-row" data-desktop-permission="accessibility" hidden>
+                <div>
+                  <h3>辅助功能 <span class="permission-state" aria-live="polite"></span></h3>
+                  <p>可选。用于允许桌面操作组件点击和输入。</p>
+                </div>
+                <button class="permission-button" type="button" hidden></button>
+              </div>
+              <p id="computer-use-permission-note" class="permission-note" hidden>这里显示的是本应用的权限。若系统列出 Open Computer Use，请为它另行授权。修改屏幕录制权限后，可能需要重开应用。</p>
+              <p id="permission-error" class="permission-note" role="status" hidden></p>
+            </section>
           </section>
         </div>
 
         <footer>
+          <button id="setup-exit" class="row-link" type="button" hidden>打开完整设置</button>
+          <button id="setup-back" class="row-link" type="button" hidden>上一步</button>
           <p id="message" role="status"></p>
-          <button class="apply-button" type="submit" aria-label="应用设置" disabled>应用</button>
+          <button id="setup-continue" class="apply-button" type="button" hidden>继续</button>
+          <button id="apply-settings" class="apply-button" type="submit" aria-label="应用设置" disabled>应用</button>
         </footer>
       </form>
     </main>

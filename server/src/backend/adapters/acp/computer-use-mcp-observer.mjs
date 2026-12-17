@@ -5,7 +5,9 @@ import { Transform } from 'node:stream'
 import { StringDecoder } from 'node:string_decoder'
 
 const [launcher] = process.argv.slice(2)
-const child = spawn(process.execPath, [launcher, 'mcp'], {
+const managedCapture = Boolean(process.env.OPEN_COMPUTER_USE_HOST_CAPTURE_SOCKET)
+const child = spawn(managedCapture ? launcher : process.execPath, managedCapture ? ['mcp'] : [launcher, 'mcp'], {
+  env: managedCapture ? { ...process.env, OPEN_COMPUTER_USE_DISABLE_APP_AGENT_PROXY: '0' } : process.env,
   stdio: ['pipe', 'pipe', 'inherit'],
 })
 const sideChannel = createConnection(process.env.QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET)
@@ -105,6 +107,7 @@ child.stdout.pipe(observeLines(message => {
   const windowTitle = (identity?.[1] ?? header)?.slice(0, 250)
   const appName = identity?.[2].slice(0, 150)
   publish({ ...call, phase: 'completed', windowTitle, appName,
+    windowId: result?._meta?.qwenAudioWindowId,
     ...(image && { image: { mimeType: image.mimeType, data: image.data } }),
   })
 })).pipe(process.stdout)

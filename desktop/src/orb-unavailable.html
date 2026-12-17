@@ -4,10 +4,11 @@
     <meta charset="UTF-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>qwen-audio-agent</title>
+    <link rel="stylesheet" href="../../shared/desktop-orb-chrome.css" />
     <style>
       html, body {
         width: 100%;
@@ -20,12 +21,10 @@
         display: grid;
         place-items: center;
       }
-      i {
-        width: 112px;
-        height: 112px;
-        border-radius: 50%;
-        background: radial-gradient(circle at 38% 28%, #ffd8df, #a43f58 42%, #3d101b 76%);
-        box-shadow: 0 0 34px #c2445f70;
+      #open-settings {
+        width: 88px;
+        outline: 1px solid var(--orb-chrome-danger);
+        outline-offset: 4px;
         animation: unavailable 1.8s ease-in-out infinite;
         cursor: pointer;
       }
@@ -37,9 +36,10 @@
       }
     </style>
   </head>
-  <body>
+  <body data-orb-skin="fluid">
     <i
       id="open-settings"
+      class="desktop-orb-mark"
       role="button"
       tabindex="0"
       aria-label="Gateway 未连接，打开设置"

@@ -14,14 +14,13 @@ import {
   systemPreferences,
   Tray,
 } from 'electron'
-import { execFile } from 'node:child_process'
 import {
   existsSync,
   readFileSync,
 } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { parseEnv, promisify } from 'node:util'
+import { parseEnv } from 'node:util'
 import {
   loadRuntimeEnvironment,
 } from '../../shared/runtime-environment.mjs'
@@ -100,7 +99,8 @@ import { createGracefulShutdown } from './graceful-shutdown.mjs'
 import { DesktopPresence } from './desktop-presence.mjs'
 import { createElectronGatewayCredentialStore } from './gateway-credential-store.mjs'
 import { ComputerUsePreview } from './computer-use-preview.mjs'
-import { computerUseLauncher } from '../../shared/computer-use-launcher.mjs'
+import { computerUseAccessibility, desktopComputerUseExecutable } from './computer-use-permissions.mjs'
+import { desktopPermissionStatus, requestDesktopPermission } from './onboarding-permissions.mjs'
 
 // Gateway paths belong to the Gateway; Electron's userData holds only client
 // preferences, credentials, presentation assets and local caches.
@@ -220,6 +220,11 @@ const computerUsePreview = new ComputerUsePreview({
   BrowserWindow, desktopCapturer, ipcMain, systemPreferences,
   getOrb: () => mainWindow,
   getSkin: () => effectiveOrbSkin(desktopSettingsStore.load().orbSkin),
+  onAppearanceChange: appearance => {
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.webContents.send('qwen-audio-agent:settings-orb-appearance', appearance)
+    }
+  },
   canDock: () => desktopSurfaceMode === 'orb' && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible(),
   reserveDock: reserveDesktopPreview,
   translate: desktopText, logger,
@@ -325,6 +330,7 @@ function configuredGatewayEnvironment() {
       ...runtimePathEnvironment(runtimeEnvironment),
       QWEN_AUDIO_DESKTOP_AUTO_HIDE_SECONDS: String(settings.autoHideSeconds),
       QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET: computerUsePreview.socketPath || '',
+      ...(process.platform === 'darwin' && { QWEN_AUDIO_DESKTOP_COMPUTER_USE_NATIVE: computerUseExecutable() || '' }),
     },
     runtimeRoot,
     sourceRoot,
@@ -542,8 +548,9 @@ function configurePermissions(window) {
 
 async function showUnavailable(window) {
   if (window.isDestroyed()) return
+  const { skin, skinColor } = computerUsePreview.appearance()
   await window.loadFile(fallbackPage, {
-    query: { target: appOrigin },
+    query: { target: appOrigin, skin, ...(skinColor ? { skinColor } : {}) },
   })
   clearTimeout(reconnectTimer)
   reconnectTimer = setTimeout(() => {
@@ -601,33 +608,44 @@ function showDesktop(reason = 'tray') {
   })
 }
 
-const runComputerUseCommand = promisify(execFile)
 let checkingComputerUsePermissions = false
 
-async function showComputerUsePermissions(launcher) {
+function computerUseExecutable() {
+  return desktopComputerUseExecutable({
+    platform: process.platform, packaged: app.isPackaged, resourcesPath: process.resourcesPath, sourceRoot,
+  })
+}
+
+const desktopPermissionOptions = {
+  systemPreferences,
+  shell,
+  getAccessibility: request => computerUseAccessibility(computerUseExecutable(), request).catch(error => {
+    logger.warn('computer_use.accessibility_check_failed', { error })
+    return 'unknown'
+  }),
+}
+
+async function showComputerUsePermissions() {
   if (checkingComputerUsePermissions) return
   checkingComputerUsePermissions = true
-  const options = { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, timeout: 15_000 }
   try {
-    const { stdout } = await runComputerUseCommand(process.execPath, [launcher, 'permission-status'], options)
-    const permissions = stdout.match(/^Permissions: accessibility=(granted|missing), screenRecording=(granted|missing)$/m)
-    if (!permissions) throw new Error('Open Computer Use returned an unrecognized permission status')
-    if (permissions[1] === 'granted' && permissions[2] === 'granted') {
-      await dialog.showMessageBox({ type: 'info', message: desktopText('Open Computer Use 已获辅助功能和屏幕录制权限。') })
-    } else if (app.isPackaged && permissions[1] === 'granted'
-      && systemPreferences.getMediaAccessStatus('screen') !== 'granted') {
-      const { response } = await dialog.showMessageBox({
-        type: 'info',
-        message: desktopText('请在「录屏与系统录音」中允许 Qwen Audio Agent，然后重新打开应用。'),
-        buttons: [desktopText('打开系统设置'), desktopText('取消')],
-        cancelId: 1,
-      })
-      if (response === 0) {
-        await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture')
-      }
-    } else {
-      await runComputerUseCommand(process.execPath, [launcher, 'doctor'], options)
-    }
+    const permissions = await desktopPermissionStatus('darwin', desktopPermissionOptions)
+    const owners = [
+      ['screen', '屏幕录制 · Qwen Audio Agent'],
+      ['accessibility', '辅助功能 · Open Computer Use'],
+    ]
+    const missing = owners.filter(([kind]) => permissions[kind].action)
+    const statusLabel = kind => desktopText({
+      granted: '已授权', denied: '未授权', restricted: '系统限制', 'not-determined': '待授权',
+    }[permissions[kind].status] || '状态未知')
+    const { response } = await dialog.showMessageBox({
+      type: 'info',
+      message: desktopText('桌面操作权限…'),
+      detail: owners.map(([kind, label]) => `${desktopText(label)} (${statusLabel(kind)})`).join('\n'),
+      buttons: [...missing.map(([, label]) => desktopText(label)), desktopText(missing.length ? '取消' : '确定')],
+      cancelId: missing.length,
+    })
+    if (missing[response]) await requestDesktopPermission('darwin', missing[response][0], desktopPermissionOptions)
   } catch (error) {
     logger.warn('computer_use.permissions_open_failed', { error })
     dialog.showErrorBox(desktopText('桌面操作权限…'), desktopText('暂时无法读取桌面操作权限。'))
@@ -652,7 +670,7 @@ function createTray() {
     tray = new Tray(icon)
     tray.setToolTip('Qwen Audio Agent')
   }
-  const computerUse = process.platform === 'darwin' ? computerUseLauncher() : null
+  const computerUse = computerUseExecutable()
   tray.setContextMenu(Menu.buildFromTemplate([
     {
       label: desktopText('显示悬浮球'),
@@ -664,7 +682,7 @@ function createTray() {
     },
     ...(computerUse ? [{
       label: desktopText('桌面操作权限…'),
-      click: () => void showComputerUsePermissions(computerUse),
+      click: () => void showComputerUsePermissions(),
     }] : []),
     { type: 'separator' },
     {
@@ -772,7 +790,7 @@ function createSettingsWindow() {
     minWidth: 460,
     minHeight: 600,
     title: desktopText('设置'),
-    backgroundColor: '#f4f5f6',
+    backgroundColor: '#f4f7fb',
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
@@ -1075,6 +1093,7 @@ ipcMain.handle('qwen-audio-agent:settings-load', async event => {
     : await runtimeStatus()
   return {
     settings,
+    orbAppearance: computerUsePreview.appearance(),
     realtimeModelCatalogs: modelCatalogs,
     realtimeConfigurationPending: Boolean(
       isLoopbackUrl(configuredGatewayOrigin)
@@ -1129,6 +1148,24 @@ ipcMain.handle('qwen-audio-agent:settings-runtime-status', async event => {
     throw new Error('无权读取运行状态')
   }
   return runtimeStatus()
+})
+
+ipcMain.handle('qwen-audio-agent:settings-permissions', event => {
+  if (event.sender !== settingsWindow?.webContents) throw new Error('无权检查系统权限')
+  return desktopPermissionStatus(process.platform, desktopPermissionOptions)
+})
+
+ipcMain.handle('qwen-audio-agent:settings-permission-request', (event, kind) => {
+  if (event.sender !== settingsWindow?.webContents) throw new Error('无权请求系统权限')
+  return requestDesktopPermission(process.platform, kind, desktopPermissionOptions)
+})
+
+ipcMain.handle('qwen-audio-agent:settings-open-assistant', event => {
+  if (event.sender !== settingsWindow?.webContents || setupRequired || !mainWindow || mainWindow.isDestroyed()) {
+    throw new Error('无法打开语音助手')
+  }
+  desktopPresence.wake('settings')
+  settingsWindow.close()
 })
 
 ipcMain.handle('qwen-audio-agent:open-logs', async event => {
@@ -1411,6 +1448,7 @@ async function applyDesktopSettings(settings) {
   const runtime = await runtimeStatus(appOrigin)
   return {
     settings: normalized,
+    orbAppearance: computerUsePreview.appearance(),
     realtimeModelCatalogs: desktopSettingsStore.modelCatalogs(),
     realtimeConfigurationPending: false,
     restarted,

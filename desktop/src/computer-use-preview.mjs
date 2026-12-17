@@ -26,22 +26,28 @@ const channels = {
   frame: 'qwen-audio-agent:computer-use-preview-frame',
   ready: 'qwen-audio-agent:computer-use-preview-ready',
   close: 'qwen-audio-agent:computer-use-preview-close',
+  capture: 'qwen-audio-agent:computer-use-preview-capture',
+  captured: 'qwen-audio-agent:computer-use-preview-captured',
 }
 
-export function previewWindowSource(sources, title) {
-  if (!title) return null
-  const matches = sources.filter(source => (
-    /^window:\d+:0$/.test(source.id) && source.name === title
-  ))
-  return matches.length === 1 ? matches[0].id : null
+const isWindowId = id => Number.isInteger(id) && id > 0 && id <= 0xffffffff
+const isFrameData = data => typeof data === 'string'
+  && data.length <= 1_300_000 && /^[A-Za-z0-9+/]+={0,2}$/.test(data)
+
+export function previewWindowSource(sources, windowId) {
+  if (!isWindowId(windowId)) return null
+  const id = `window:${windowId}:0`
+  return sources.some(source => source.id === id) ? id : null
 }
 
 export class ComputerUsePreview {
   constructor({ BrowserWindow, desktopCapturer, ipcMain, systemPreferences,
-    getOrb, getSkin, canDock, reserveDock, translate, logger }) {
+    getOrb, getSkin, onAppearanceChange, canDock, reserveDock, translate, logger }) {
     Object.assign(this, { BrowserWindow, desktopCapturer, systemPreferences,
-      getOrb, getSkin, canDock, reserveDock, translate, logger })
+      getOrb, getSkin, onAppearanceChange, canDock, reserveDock, translate, logger })
     this.connections = new Set()
+    this.captures = new Map()
+    this.captureSequence = 0
     this.previewRequested = true
     ipcMain.handle(channels.load, event => (
       event.sender === this.getOrb()?.webContents ? this.activity() : null
@@ -55,18 +61,31 @@ export class ComputerUsePreview {
       if (event.sender !== this.getOrb()?.webContents || skin !== this.getSkin()) return
       if (color !== null && (typeof color !== 'string' || !/^#[a-f\d]{6}$/i.test(color))) return
       this.skinColor = { skin, color }
+      this.onAppearanceChange?.(this.appearance())
       this.renderFrame()
     })
     ipcMain.on(channels.ready, event => {
+      const capture = this.captureFor(event.sender)
+      if (capture) this.sendCapture(capture)
       if (event.sender !== this.window?.webContents) return
       this.previewReady = true
       this.renderFrame()
+    })
+    ipcMain.on(channels.captured, (event, id, sourceId, data) => {
+      const capture = this.captureFor(event.sender)
+      if (!capture || id !== capture.id || sourceId !== capture.sourceId) return
+      capture.finish(isFrameData(data) ? data : null)
     })
     ipcMain.on(channels.close, event => {
       if (event.sender !== this.window?.webContents) return
       this.previewRequested = false
       this.refresh()
     })
+  }
+
+  appearance() {
+    const skin = this.getSkin()
+    return { skin, skinColor: this.skinColor?.skin === skin ? this.skinColor.color : null }
   }
 
   async start() {
@@ -121,6 +140,12 @@ export class ComputerUsePreview {
   }
 
   receive(socket, event) {
+    if (event && Object.hasOwn(event, 'captureWindowId')) {
+      void this.captureFrame(event.captureWindowId).then(data => {
+        if (socket.writable) socket.end(`${JSON.stringify({ data })}\n`)
+      })
+      return
+    }
     if (!event || !Object.hasOwn(actions, event.action) || typeof event.app !== 'string'
       || !Number.isSafeInteger(event.id) || !['running', 'completed', 'failed'].includes(event.phase)) return
     if (event.phase === 'running') {
@@ -128,6 +153,7 @@ export class ComputerUsePreview {
       this.current = {
         socket, id: event.id, action: event.action, app: event.app.slice(0, 150), phase: event.phase,
         image: reuse ? this.current.image : null,
+        windowId: reuse ? this.current.windowId : null,
         windowTitle: reuse ? this.current.windowTitle : '',
         appName: reuse ? this.current.appName : '',
       }
@@ -139,11 +165,12 @@ export class ComputerUsePreview {
       if (event.phase === 'completed') {
         const frame = event.image
         this.current.image = frame && ['image/png', 'image/jpeg'].includes(frame.mimeType)
-          && typeof frame.data === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(frame.data)
+          && isFrameData(frame.data)
           ? `data:${frame.mimeType};base64,${frame.data}`
           : null
         this.current.windowTitle = typeof event.windowTitle === 'string' ? event.windowTitle.slice(0, 250) : ''
         this.current.appName = typeof event.appName === 'string' ? event.appName.slice(0, 150) : ''
+        this.current.windowId = isWindowId(event.windowId) ? event.windowId : null
       }
     }
     clearTimeout(this.idleTimer)
@@ -178,24 +205,48 @@ export class ComputerUsePreview {
   }
 
   openWindow(bounds) {
-    const window = new this.BrowserWindow({
+    const window = this.createWindow({
       ...bounds,
-      parent: this.getOrb(), show: false, frame: false, alwaysOnTop: true,
+      parent: this.getOrb(), alwaysOnTop: true,
       transparent: true, backgroundColor: '#00000000', title: this.translate('桌面操作预览'),
       skipTaskbar: true, resizable: false, fullscreenable: false, maximizable: false, minimizable: false,
+    })
+    this.window = window
+    this.previewReady = false
+    window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    window.once('ready-to-show', () => {
+      if (this.window === window) window.showInactive()
+    })
+    window.once('closed', () => {
+      if (this.window !== window) return
+      this.previewRequested = false
+      this.refresh()
+    })
+    void this.loadWindow(window)
+      .catch(error => {
+        if (this.window !== window) return
+        this.logger.warn('computer_use.preview_window_failed', { error })
+        this.previewRequested = false
+        this.refresh()
+      })
+  }
+
+  createWindow(options) {
+    const window = new this.BrowserWindow({
+      ...options,
+      show: false, frame: false,
       webPreferences: {
         sandbox: true, contextIsolation: true, nodeIntegration: false,
         backgroundThrottling: false, partition: 'qwa-computer-use-preview',
         preload: fileURLToPath(new URL('./computer-use-preview-preload.cjs', import.meta.url)),
       },
     })
-    this.window = window
-    this.previewReady = false
-    const session = window.webContents.session
+    const { session } = window.webContents
     const canCapture = sender => (
-      this.window === window && sender === window.webContents && Boolean(this.source?.id)
+      Boolean(this.captureFor(sender)?.sourceId)
+      || (sender === this.window?.webContents && Boolean(this.source?.id))
     )
-    // Older Electron reports a display request as media with no camera or microphone type.
+    // Older Electron reports display requests as media with no camera or microphone type.
     session.setPermissionCheckHandler((sender, permission, _origin, details) => canCapture(sender) && (
       permission === 'display-capture' || (permission === 'media' && details?.mediaType === 'unknown')
     ))
@@ -205,54 +256,96 @@ export class ComputerUsePreview {
         || (permission === 'media' && details?.mediaTypes?.length === 0)
       ),
     ))
-    window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     window.webContents.on('will-navigate', event => event.preventDefault())
-    window.once('ready-to-show', () => {
-      if (this.window === window) window.showInactive()
+    return window
+  }
+
+  loadWindow(window) {
+    return window.loadFile(fileURLToPath(new URL('./computer-use-preview.html', import.meta.url)))
+  }
+
+  async findSource(windowId) {
+    if (!isWindowId(windowId) || this.systemPreferences.getMediaAccessStatus('screen') !== 'granted') return null
+    const sources = await this.desktopCapturer.getSources({
+      types: ['window'], thumbnailSize: { width: 0, height: 0 },
     })
-    window.once('closed', () => {
-      if (this.window !== window) return
-      this.previewRequested = false
-      this.refresh()
+    return previewWindowSource(sources, windowId)
+  }
+
+  captureFrame(windowId) {
+    if (!isWindowId(windowId)) return Promise.resolve(null)
+    const pending = this.captures.get(windowId)
+    if (pending) return pending.result
+    if (this.captures.size >= 4) return Promise.resolve(null)
+    const capture = { id: ++this.captureSequence }
+    capture.result = new Promise(resolve => {
+      capture.finish = data => {
+        if (this.captures.get(windowId) !== capture) return
+        clearTimeout(timer)
+        this.captures.delete(windowId)
+        if (data && capture.window === this.window) {
+          this.source = { key: windowId, id: capture.sourceId }
+        }
+        capture.window?.removeListener('closed', capture.cancel)
+        if (capture.hidden && capture.window && !capture.window.isDestroyed()) capture.window.destroy()
+        resolve(data)
+      }
+      const timer = setTimeout(() => capture.finish(null), 4_000)
     })
-    void window.loadFile(fileURLToPath(new URL('./computer-use-preview.html', import.meta.url)))
-      .catch(error => {
-        if (this.window !== window) return
-        this.logger.warn('computer_use.preview_window_failed', { error })
-        this.previewRequested = false
-        this.refresh()
-      })
+    this.captures.set(windowId, capture)
+    void this.findSource(windowId).then(sourceId => {
+      if (this.captures.get(windowId) !== capture) return
+      if (!sourceId) return capture.finish(null)
+      capture.sourceId = sourceId
+      const docked = this.window && !this.captureFor(this.window.webContents)
+      capture.hidden = !docked
+      capture.window = docked ? this.window : this.createWindow({ width: 320, height: 240, skipTaskbar: true })
+      capture.cancel = () => capture.finish(null)
+      capture.window.once('closed', capture.cancel)
+      if (capture.hidden) void this.loadWindow(capture.window).catch(() => capture.finish(null))
+      else if (this.previewReady) this.sendCapture(capture)
+    }).catch(() => capture.finish(null))
+    return capture.result
+  }
+
+  captureFor(sender) {
+    if (!sender) return null
+    for (const capture of this.captures.values()) {
+      if (capture.window?.webContents === sender) return capture
+    }
+    return null
+  }
+
+  sendCapture(capture) {
+    capture.window.webContents.send(channels.capture, { id: capture.id, sourceId: capture.sourceId })
   }
 
   renderFrame() {
     const window = this.window
     const current = this.current
     if (!this.previewReady || !window || !current) return
-    const key = `${current.app}\n${current.windowTitle}`
+    const key = current.windowId
     if (this.source?.key !== key) {
       const source = { key, id: null }
       this.source = source
-      // Never capture a display or guess between windows with the same title.
-      if (current.windowTitle && this.systemPreferences.getMediaAccessStatus('screen') === 'granted') {
-        void this.desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 } })
-          .then(sources => {
-            if (this.source !== source || this.window !== window) return
-            source.id = previewWindowSource(sources, current.windowTitle)
-            if (source.id) this.renderFrame()
-          }).catch(() => { /* the latest native frame is still available */ })
-      }
+      void this.findSource(key).then(id => {
+        if (!id || this.source !== source || this.window !== window) return
+        source.id = id
+        this.renderFrame()
+      }).catch(() => { /* the latest captured frame is still available */ })
     }
     const { label, phase } = this.activity()
-    const skin = this.getSkin()
+    const snapshotLabel = current.image ? '最近画面'
+      : current.windowId && this.systemPreferences.getMediaAccessStatus('screen') !== 'granted'
+        ? '需要屏幕录制权限' : '等待窗口画面'
     window.webContents.send(channels.frame, {
-      label, phase, skin,
-      skinColor: this.skinColor?.skin === skin ? this.skinColor.color : null,
+      label, phase, ...this.appearance(),
       image: current.image,
-      sourceId: this.source.id,
+      sourceId: this.captureFor(window.webContents)?.sourceId ?? this.source?.id ?? null,
       closeLabel: this.translate('关闭桌面预览'),
       liveLabel: this.translate('实时窗口'),
-      snapshotLabel: current.image ? this.translate('最近画面') : this.translate('等待窗口画面'),
+      snapshotLabel: this.translate(snapshotLabel),
     })
   }
 
@@ -261,7 +354,15 @@ export class ComputerUsePreview {
     this.window = null
     this.previewReady = false
     this.source = null
-    if (window && !window.isDestroyed()) window.destroy()
+    if (window && !window.isDestroyed()) {
+      const capture = this.captureFor(window.webContents)
+      if (capture) {
+        capture.hidden = true
+        window.hide()
+      } else {
+        window.destroy()
+      }
+    }
     if (window) this.reserveDock(false)
   }
 
@@ -290,6 +391,7 @@ export class ComputerUsePreview {
 
   reset() {
     this.clearActivity()
+    for (const capture of this.captures.values()) capture.finish(null)
     for (const socket of this.connections) socket.destroy()
   }
 

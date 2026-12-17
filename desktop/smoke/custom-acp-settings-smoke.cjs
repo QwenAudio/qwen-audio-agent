@@ -24,6 +24,7 @@ module.exports = async function customAcpSettingsSmoke({ BrowserWindow, ipcMain 
       settings, realtimeModelCatalogs: store.modelCatalogs(), runtime: runtime(), skins: [], wakeShortcutRegistered: true,
     }),
     'settings-runtime-status': runtime,
+    'settings-permissions': () => ({ microphone: { status: 'first-use' } }),
     'settings-detect-backends': () => ({ backends: [{
       id: 'acp', label: 'ACP Agent', ready, selected: settings.agentProtocol === 'acp',
       issues: ready ? [] : ['ACP_COMMAND 指定的命令不可用：custom-agent'],

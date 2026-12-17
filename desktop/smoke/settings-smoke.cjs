@@ -30,6 +30,7 @@ module.exports = async function settingsSmoke({ BrowserWindow, ipcMain }) {
       runtime: runtime(), skins: [], wakeShortcutRegistered: true,
     }),
     'settings-runtime-status': () => { runtimeRequests += 1; return runtime() },
+    'settings-permissions': () => ({ microphone: { status: 'first-use' } }),
     'settings-detect-backends': () => ({ backends: [{
       id: 'qwen', label: 'Qwen Code', ready: true, selected: true,
       onboarding: { configuration: { required: true, status: 'unauthenticated' } },

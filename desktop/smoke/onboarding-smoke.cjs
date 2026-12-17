@@ -12,10 +12,11 @@ module.exports = async function onboardingSmoke({ BrowserWindow, ipcMain }) {
   const saves = []
   let setupRequired = true
   let microphone = { status: 'not-determined', action: 'request' }
+  let screen = { status: 'denied', action: 'request' }
   let opened = false
   const permissions = () => ({
     microphone,
-    screen: { status: 'denied', action: 'settings' },
+    screen,
     accessibility: { status: 'granted', action: null },
   })
   const runtime = () => ({ gatewayConnected: false, gatewayUrl: defaults.gatewayUrl })
@@ -29,8 +30,9 @@ module.exports = async function onboardingSmoke({ BrowserWindow, ipcMain }) {
     'updater-status': () => ({ phase: 'idle' }),
     'settings-permissions': permissions,
     'settings-permission-request': (_event, kind) => {
-      assert.equal(kind, 'microphone')
-      microphone = { status: 'granted', action: null }
+      if (kind === 'microphone') microphone = { status: 'granted', action: null }
+      else if (kind === 'screen') screen = { status: 'granted', action: null }
+      else assert.fail(`Unexpected permission: ${kind}`)
       return permissions()
     },
     'settings-save': (_event, draft) => {
@@ -80,6 +82,16 @@ module.exports = async function onboardingSmoke({ BrowserWindow, ipcMain }) {
     await waitFor('!document.querySelector("[data-desktop-permission=microphone] button").hidden')
     assert.match(await run('document.querySelector("[data-desktop-permission=screen] h3").textContent'), /Screen Recording · Qwen Audio Agent/)
     assert.match(await run('document.querySelector("[data-desktop-permission=accessibility] h3").textContent'), /Accessibility · Open Computer Use/)
+    assert.equal(await run('document.querySelector("[data-desktop-permission=screen] button").textContent'), 'Allow screen recording')
+    await click('[data-desktop-permission=screen] button')
+    await waitFor('document.querySelector("[data-desktop-permission=screen] .permission-state").dataset.status === "granted"')
+    assert.equal(await run(`(() => {
+      const row = document.querySelector('[data-desktop-permission=screen]')
+      const state = row.querySelector('.permission-state')
+      return state.getBoundingClientRect().left > row.querySelector('h3').getBoundingClientRect().right &&
+        getComputedStyle(state, '::before').content === '""' &&
+        row.querySelector('button').hidden
+    })()`), true)
     await click('[data-desktop-permission=microphone] button')
     await waitFor('document.querySelector("[data-desktop-permission=microphone] .permission-state").dataset.status === "granted"')
     await click('#setup-continue')

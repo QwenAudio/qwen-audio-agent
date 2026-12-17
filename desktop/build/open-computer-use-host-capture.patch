@@ -1,0 +1,427 @@
+diff --git a/apps/OpenComputerUse/Sources/OpenComputerUse/MacOSAppAgentProxy.swift b/apps/OpenComputerUse/Sources/OpenComputerUse/MacOSAppAgentProxy.swift
+index 50bd692..9bc57f5 100644
+--- a/apps/OpenComputerUse/Sources/OpenComputerUse/MacOSAppAgentProxy.swift
++++ b/apps/OpenComputerUse/Sources/OpenComputerUse/MacOSAppAgentProxy.swift
+@@ -66,8 +66,15 @@ enum MacOSAppAgentProxy {
+     }
+ 
+     private static func defaultSocketPath() -> String {
+-        FileManager.default.temporaryDirectory
+-            .appendingPathComponent("open-computer-use-agent.sock")
++        let environment = ProcessInfo.processInfo.environment
++        if let captureSocket = environment["OPEN_COMPUTER_USE_HOST_CAPTURE_SOCKET"] {
++            return URL(fileURLWithPath: captureSocket).deletingLastPathComponent()
++                .appendingPathComponent("ocu.sock").path
++        }
++        let name = environment["OPEN_COMPUTER_USE_ACCESSIBILITY_ONLY"] == "1"
++            ? "open-computer-use-qwenaudio-permissions.sock" : "open-computer-use-agent.sock"
++        return FileManager.default.temporaryDirectory
++            .appendingPathComponent(name)
+             .standardizedFileURL
+             .path
+     }
+@@ -108,15 +115,18 @@ enum MacOSAppAgentProxy {
+     }
+ 
+     private static func proxyMCP(client: AppAgentSocketClient) throws {
++        let captureSocket = ProcessInfo.processInfo.environment["OPEN_COMPUTER_USE_HOST_CAPTURE_SOCKET"]
+         while let line = readLine(strippingNewline: true) {
+             guard !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                 continue
+             }
+ 
+-            let response = try client.request([
++            var request: [String: Any] = [
+                 "kind": "mcp",
+                 "line": line,
+-            ])
++            ]
++            request["captureSocket"] = captureSocket
++            let response = try client.request(request)
+ 
+             if let responseLine = response["response"] as? String {
+                 FileHandle.standardOutput.write(Data((responseLine + "\n").utf8))
+@@ -156,6 +166,7 @@ private final class MacOSAppAgentRuntime: NSObject, NSApplicationDelegate {
+     private let socketPath: String
+     private var listener: AppAgentSocketListener?
+     private var turnEndedObserver: NSObjectProtocol?
++    private var hostWatch: Timer?
+ 
+     private init(socketPath: String) {
+         self.socketPath = socketPath
+@@ -185,6 +196,15 @@ private final class MacOSAppAgentRuntime: NSObject, NSApplicationDelegate {
+             let listener = try AppAgentSocketListener(path: socketPath)
+             self.listener = listener
+             listener.start()
++            let agentURL = URL(fileURLWithPath: socketPath)
++            if agentURL.lastPathComponent == "ocu.sock" {
++                let hostPath = agentURL.deletingLastPathComponent().appendingPathComponent("events.sock").path
++                hostWatch = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
++                    if !FileManager.default.fileExists(atPath: hostPath) {
++                        Task { @MainActor in NSApp.terminate(nil) }
++                    }
++                }
++            }
+         } catch {
+             writeAgentError(error)
+             NSApp.terminate(nil)
+@@ -196,6 +216,7 @@ private final class MacOSAppAgentRuntime: NSObject, NSApplicationDelegate {
+             DistributedNotificationCenter.default().removeObserver(turnEndedObserver)
+         }
+         listener?.stop()
++        hostWatch?.invalidate()
+     }
+ 
+     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+@@ -291,7 +312,7 @@ private final class AppAgentSocketListener: @unchecked Sendable {
+ 
+ private final class AppAgentConnection: @unchecked Sendable {
+     private let fileDescriptor: Int32
+-    private let server = StdioMCPServer()
++    private var server: StdioMCPServer?
+ 
+     init(fileDescriptor: Int32) {
+         self.fileDescriptor = fileDescriptor
+@@ -333,7 +354,12 @@ private final class AppAgentConnection: @unchecked Sendable {
+                 return ["ok": true]
+             case "mcp":
+                 let line = request["line"] as? String ?? ""
+-                if let response = server.handle(line: line) {
++                if server == nil {
++                    server = StdioMCPServer(service: ComputerUseService(
++                        hostCaptureSocket: request["captureSocket"] as? String
++                    ))
++                }
++                if let response = server?.handle(line: line) {
+                     return ["response": response]
+                 }
+                 return ["response": NSNull()]
+@@ -372,6 +398,12 @@ private final class AppAgentConnection: @unchecked Sendable {
+                 return CLIProxyResponse(stdout: "", stderr: "", exitCode: EXIT_SUCCESS)
+ 
+             case .doctor:
++                if ProcessInfo.processInfo.environment["OPEN_COMPUTER_USE_ACCESSIBILITY_ONLY"] == "1" {
++                    if !PermissionSupport.accessibilityTrusted {
++                        PermissionSupport.requestAccessibilityPrompt()
++                    }
++                    return CLIProxyResponse(stdout: PermissionSupport.accessibilitySummary + "\n", stderr: "", exitCode: EXIT_SUCCESS)
++                }
+                 let permissions = PermissionDiagnostics.current()
+                 if !permissions.missingPermissions.isEmpty {
+                     Task { @MainActor in
+@@ -381,6 +413,9 @@ private final class AppAgentConnection: @unchecked Sendable {
+                 return CLIProxyResponse(stdout: permissions.summary + "\n", stderr: "", exitCode: EXIT_SUCCESS)
+ 
+             case .permissionStatus:
++                if ProcessInfo.processInfo.environment["OPEN_COMPUTER_USE_ACCESSIBILITY_ONLY"] == "1" {
++                    return CLIProxyResponse(stdout: PermissionSupport.accessibilitySummary + "\n", stderr: "", exitCode: EXIT_SUCCESS)
++                }
+                 // Status only — read the resident agent's permission state and
+                 // return it WITHOUT presenting the onboarding window. This is
+                 // the window-free probe the host polls while waiting for the
+diff --git a/apps/OpenComputerUse/Sources/OpenComputerUse/OpenComputerUseMain.swift b/apps/OpenComputerUse/Sources/OpenComputerUse/OpenComputerUseMain.swift
+index 9836172..74bf6bc 100644
+--- a/apps/OpenComputerUse/Sources/OpenComputerUse/OpenComputerUseMain.swift
++++ b/apps/OpenComputerUse/Sources/OpenComputerUse/OpenComputerUseMain.swift
+@@ -39,7 +39,9 @@ enum OpenComputerUseMain {
+ 
+         switch command {
+         case .mcp:
+-            let service = ComputerUseService()
++            let service = ComputerUseService(
++                hostCaptureSocket: ProcessInfo.processInfo.environment["OPEN_COMPUTER_USE_HOST_CAPTURE_SOCKET"]
++            )
+             let server = StdioMCPServer(service: service)
+             if VisualCursorSupport.isEnabled {
+                 try MainActor.assumeIsolated {
+@@ -49,12 +51,23 @@ enum OpenComputerUseMain {
+                 try server.run()
+             }
+         case .doctor:
++            if ProcessInfo.processInfo.environment["OPEN_COMPUTER_USE_ACCESSIBILITY_ONLY"] == "1" {
++                if !PermissionSupport.accessibilityTrusted {
++                    PermissionSupport.requestAccessibilityPrompt()
++                }
++                print(PermissionSupport.accessibilitySummary)
++                return
++            }
+             let permissions = PermissionDiagnostics.current()
+             print(permissions.summary)
+             if !permissions.missingPermissions.isEmpty {
+                 PermissionOnboardingApp.launch()
+             }
+         case .permissionStatus:
++            if ProcessInfo.processInfo.environment["OPEN_COMPUTER_USE_ACCESSIBILITY_ONLY"] == "1" {
++                print(PermissionSupport.accessibilitySummary)
++                return
++            }
+             // Status only — never launches onboarding. Safe to poll while
+             // waiting for the user to grant permissions.
+             print(PermissionDiagnostics.current().summary)
+diff --git a/packages/OpenComputerUseKit/Sources/OpenComputerUseKit/AccessibilitySnapshot.swift b/packages/OpenComputerUseKit/Sources/OpenComputerUseKit/AccessibilitySnapshot.swift
+index 255b335..e88ec4d 100644
+--- a/packages/OpenComputerUseKit/Sources/OpenComputerUseKit/AccessibilitySnapshot.swift
++++ b/packages/OpenComputerUseKit/Sources/OpenComputerUseKit/AccessibilitySnapshot.swift
+@@ -190,14 +190,17 @@ public enum SnapshotTextStyle {
+ }
+ 
+ enum SnapshotBuilder {
+-    static func build(for app: RunningAppDescriptor) throws -> AppSnapshot {
++    static func build(for app: RunningAppDescriptor, hostCaptureSocket: String? = nil) throws -> AppSnapshot {
+         if app.name == FixtureBridge.appName, let fixtureState = try FixtureBridge.readState() {
+             return buildFixtureSnapshot(app: app, state: fixtureState)
+         }
+ 
+-        let permissions = PermissionDiagnostics.current()
+-        guard permissions.accessibilityTrusted else {
+-            throw ComputerUseError.permissionDenied("Accessibility permission is required. Run `open-computer-use doctor` and grant access to Open Computer Use.")
++        let accessibilityTrusted = hostCaptureSocket == nil
++            ? PermissionDiagnostics.current().accessibilityTrusted : PermissionSupport.accessibilityTrusted
++        guard accessibilityTrusted else {
++            let instructions = hostCaptureSocket == nil ? "Run `open-computer-use doctor` and grant access to Open Computer Use."
++                : "Open Qwen Audio Agent's Computer Use permissions and grant Accessibility to Open Computer Use."
++            throw ComputerUseError.permissionDenied("Accessibility permission is required. \(instructions)")
+         }
+ 
+         let appElement = AXUIElementCreateApplication(app.pid)
+@@ -217,13 +220,13 @@ enum SnapshotBuilder {
+         rootWindow = resolvedFocusedWindow
+ 
+         var windowTitle = stringValue(of: rootWindow, attribute: kAXTitleAttribute)
+-        var windowCapture = WindowCapture.resolve(for: app.pid, titleHint: windowTitle)
++        var windowCapture = WindowCapture.resolve(for: app.pid, window: rootWindow, titleHint: windowTitle, hostCaptureSocket: hostCaptureSocket)
+         if windowCapture == nil, recoverVisibleWindow(for: app, appElement: appElement, preferredWindow: rootWindow) {
+             focusedApplication = copyElement(systemWide, attribute: kAXFocusedApplicationAttribute)
+             if let recoveredWindow = preferredFocusedWindow(appElement: appElement, appPID: app.pid, focusedApplication: focusedApplication, systemWide: systemWide) {
+                 rootWindow = recoveredWindow
+                 windowTitle = stringValue(of: recoveredWindow, attribute: kAXTitleAttribute)
+-                windowCapture = WindowCapture.resolve(for: app.pid, titleHint: windowTitle)
++                windowCapture = WindowCapture.resolve(for: app.pid, window: rootWindow, titleHint: windowTitle, hostCaptureSocket: hostCaptureSocket)
+             }
+         }
+ 
+@@ -446,15 +449,13 @@ private func enableBestEffortAccessibilityModes(_ appElement: AXUIElement) {
+ }
+ 
+ private struct WindowCapture {
+-    let windowID: CGWindowID
+-    let layer: Int
++    let windowID: CGWindowID?
++    let layer: Int?
+     let bounds: CGRect
+     let image: CGImage?
+ 
+-    static func resolve(for pid: pid_t, titleHint: String?) -> WindowCapture? {
+-        guard let infoList = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else {
+-            return nil
+-        }
++    static func resolve(for pid: pid_t, window: AXUIElement, titleHint: String?, hostCaptureSocket: String?) -> WindowCapture? {
++        let infoList = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+ 
+         let candidates = infoList.enumerated().compactMap { offset, info -> WindowCaptureCandidate? in
+             guard
+@@ -480,12 +481,26 @@ private struct WindowCapture {
+             )
+         }
+ 
++        if let hostCaptureSocket {
++            guard let frame = resolveLocalFrame(of: window, windowBounds: nil) else { return nil }
++            // CGWindow names can be hidden without Screen Recording. Match the AX
++            // window's geometry within its PID and leave ambiguous windows AX-only.
++            let matches = candidates.filter {
++                $0.layer == 0 && abs($0.bounds.minX - frame.minX) <= 2
++                    && abs($0.bounds.minY - frame.minY) <= 2 && abs($0.bounds.width - frame.width) <= 2
++                    && abs($0.bounds.height - frame.height) <= 2
++            }
++            let titled = matches.filter { $0.title != nil && $0.title == titleHint }
++            guard let best = matches.count == 1 ? matches.first : (titled.count == 1 ? titled.first : nil) else {
++                return WindowCapture(windowID: nil, layer: nil, bounds: frame, image: nil)
++            }
++            let image = HostWindowCapture.image(windowID: best.windowID, socketPath: hostCaptureSocket)
++            return WindowCapture(windowID: best.windowID, layer: best.layer, bounds: best.bounds, image: image)
++        }
+         guard let best = preferredWindowCaptureCandidate(candidates, titleHint: titleHint) else {
+             return nil
+         }
+-
+         let image = captureImage(windowID: best.windowID, bounds: best.bounds)
+-
+         return WindowCapture(windowID: best.windowID, layer: best.layer, bounds: best.bounds, image: image)
+     }
+ 
+diff --git a/packages/OpenComputerUseKit/Sources/OpenComputerUseKit/ComputerUseService.swift b/packages/OpenComputerUseKit/Sources/OpenComputerUseKit/ComputerUseService.swift
+index f72efa9..56eaab7 100644
+--- a/packages/OpenComputerUseKit/Sources/OpenComputerUseKit/ComputerUseService.swift
++++ b/packages/OpenComputerUseKit/Sources/OpenComputerUseKit/ComputerUseService.swift
+@@ -350,7 +350,11 @@ func shouldPreferContainingWebRowAXClickCandidate(
+ public final class ComputerUseService {
+     private var snapshotsByApp: [String: AppSnapshot] = [:]
+ 
+-    public init() {}
++    private let hostCaptureSocket: String?
++
++    public init(hostCaptureSocket: String? = nil) {
++        self.hostCaptureSocket = hostCaptureSocket
++    }
+ 
+     public func listApps() -> ToolCallResult {
+         ToolCallResult.text(
+@@ -428,6 +432,7 @@ public final class ComputerUseService {
+ 
+             pulseVisualCursor(at: cursorTarget, clickCount: clickCount, mouseButton: button)
+         } else if let x, let y {
++            try requireScreenshotForCoordinates(snapshot)
+             let screenshotPoint = CGPoint(x: x, y: y)
+             let point = screenshotPixelToWindowPointInSnapshot(snapshot: snapshot, point: screenshotPoint)
+             let targetPoint = try windowPointToGlobalPoint(snapshot: snapshot, point: point)
+@@ -558,6 +563,7 @@ public final class ComputerUseService {
+             return snapshotResult(for: try refreshSnapshot(for: query), style: .actionResult)
+         }
+ 
++        try requireScreenshotForCoordinates(snapshot)
+         let start = try screenshotToGlobalPoint(snapshot: snapshot, x: fromX, y: fromY)
+         let end = try screenshotToGlobalPoint(snapshot: snapshot, x: toX, y: toY)
+         try performDragEvent(
+@@ -657,7 +663,7 @@ public final class ComputerUseService {
+     @discardableResult
+     private func refreshSnapshot(for query: String) throws -> AppSnapshot {
+         let app = try AppDiscovery.resolve(query)
+-        let snapshot = try SnapshotBuilder.build(for: app)
++        let snapshot = try SnapshotBuilder.build(for: app, hostCaptureSocket: hostCaptureSocket)
+ 
+         let keys = Set([
+             query.lowercased(),
+@@ -1455,6 +1461,12 @@ public final class ComputerUseService {
+         return try windowPointToGlobalPoint(snapshot: snapshot, point: point)
+     }
+ 
++    private func requireScreenshotForCoordinates(_ snapshot: AppSnapshot) throws {
++        if hostCaptureSocket != nil && snapshot.screenshotPNGData == nil {
++            throw ComputerUseError.stateUnavailable("Screenshot coordinates require a Qwen Audio Agent window image. Grant Screen Recording to Qwen Audio Agent and run get_app_state again, or use an accessibility element index.")
++        }
++    }
++
+     private func screenshotToGlobalPoint(snapshot: AppSnapshot, x: Double, y: Double) throws -> CGPoint {
+         try windowPointToGlobalPoint(
+             snapshot: snapshot,
+@@ -1685,7 +1697,10 @@ public final class ComputerUseService {
+         var content = [ToolResultContentItem.text(snapshot.renderedText(style: style))]
+         if let screenshotPNGData = snapshot.screenshotPNGData {
+             content.append(.pngImage(screenshotPNGData))
++        } else if hostCaptureSocket != nil && snapshot.mode == .accessibility {
++            content.append(.text("Window image unavailable. Screen Recording is managed by Qwen Audio Agent. You can still use accessibility element indices."))
+         }
+-        return ToolCallResult(content: content)
++        return ToolCallResult(content: content,
++            hostWindowID: hostCaptureSocket == nil ? nil : snapshot.targetWindowID)
+     }
+ }
+diff --git a/packages/OpenComputerUseKit/Sources/OpenComputerUseKit/HostWindowCapture.swift b/packages/OpenComputerUseKit/Sources/OpenComputerUseKit/HostWindowCapture.swift
+new file mode 100644
+index 0000000..7ea459a
+--- /dev/null
++++ b/packages/OpenComputerUseKit/Sources/OpenComputerUseKit/HostWindowCapture.swift
+@@ -0,0 +1,52 @@
++import Darwin
++import Foundation
++import ImageIO
++
++// The host owns Screen Recording. It returns only the selected window frame.
++enum HostWindowCapture {
++    static func image(windowID: UInt32, socketPath: String) -> CGImage? {
++        let path = Array(socketPath.utf8)
++        var address = sockaddr_un()
++        guard !path.isEmpty, !path.contains(0), path.count < MemoryLayout.size(ofValue: address.sun_path) else {
++            return nil
++        }
++        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
++        address.sun_family = sa_family_t(AF_UNIX)
++        withUnsafeMutableBytes(of: &address.sun_path) { bytes in
++            bytes.copyBytes(from: path)
++        }
++        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
++        guard descriptor >= 0 else { return nil }
++        defer { close(descriptor) }
++        var timeout = timeval(tv_sec: 5, tv_usec: 0)
++        var noSignal: Int32 = 1
++        setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
++        setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
++        setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
++
++        let connected = withUnsafePointer(to: &address) { pointer in
++            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
++                connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) == 0
++            }
++        }
++        guard connected else { return nil }
++        let request = Data("{\"captureWindowId\":\(windowID)}\n".utf8)
++        let stream = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
++        guard (try? stream.write(contentsOf: request)) != nil else { return nil }
++
++        var response = Data()
++        var buffer = [UInt8](repeating: 0, count: 8192)
++        while response.count <= 1_350_000 {
++            let count = buffer.withUnsafeMutableBytes { recv(descriptor, $0.baseAddress, $0.count, 0) }
++            if count == 0 { break }
++            guard count > 0 else { return nil }
++            response.append(contentsOf: buffer.prefix(count))
++            if response.last == 10 { break }
++        }
++        guard response.count <= 1_350_000,
++              let body = (try? JSONSerialization.jsonObject(with: response)) as? [String: String],
++              let encoded = body["data"], let image = Data(base64Encoded: encoded),
++              let source = CGImageSourceCreateWithData(image as CFData, nil) else { return nil }
++        return CGImageSourceCreateImageAtIndex(source, 0, nil)
++    }
++}
+diff --git a/packages/OpenComputerUseKit/Sources/OpenComputerUseKit/Permissions.swift b/packages/OpenComputerUseKit/Sources/OpenComputerUseKit/Permissions.swift
+index 6099cb8..bff326a 100644
+--- a/packages/OpenComputerUseKit/Sources/OpenComputerUseKit/Permissions.swift
++++ b/packages/OpenComputerUseKit/Sources/OpenComputerUseKit/Permissions.swift
+@@ -108,6 +108,12 @@ public struct PermissionDiagnostics: Sendable {
+ }
+ 
+ public enum PermissionSupport {
++    public static var accessibilityTrusted: Bool { AXIsProcessTrusted() }
++
++    public static var accessibilitySummary: String {
++        "Permissions: accessibility=\(accessibilityTrusted ? "granted" : "missing")"
++    }
++
+     public static let bundleDisplayName = "Open Computer Use"
+     public static let bundleIdentifier = "com.qwenlm.opencomputeruse"
+     public static let developmentBundleDisplayName = "Open Computer Use (Dev)"
+diff --git a/packages/OpenComputerUseKit/Sources/OpenComputerUseKit/ToolResult.swift b/packages/OpenComputerUseKit/Sources/OpenComputerUseKit/ToolResult.swift
+index 0072cb8..1766fb5 100644
+--- a/packages/OpenComputerUseKit/Sources/OpenComputerUseKit/ToolResult.swift
++++ b/packages/OpenComputerUseKit/Sources/OpenComputerUseKit/ToolResult.swift
+@@ -26,10 +26,12 @@ public struct ToolResultContentItem: @unchecked Sendable {
+ public struct ToolCallResult: @unchecked Sendable {
+     public let content: [ToolResultContentItem]
+     public let isError: Bool
++    private let hostWindowID: UInt32?
+ 
+-    public init(content: [ToolResultContentItem], isError: Bool = false) {
++    public init(content: [ToolResultContentItem], isError: Bool = false, hostWindowID: UInt32? = nil) {
+         self.content = content
+         self.isError = isError
++        self.hostWindowID = hostWindowID
+     }
+ 
+     public var primaryText: String? {
+@@ -37,10 +39,14 @@ public struct ToolCallResult: @unchecked Sendable {
+     }
+ 
+     public var asDictionary: [String: Any] {
+-        [
++        var result: [String: Any] = [
+             "content": content.map(\.dictionary),
+             "isError": isError,
+         ]
++        if let hostWindowID {
++            result["_meta"] = ["qwenAudioWindowId": hostWindowID]
++        }
++        return result
+     }
+ 
+     public static func text(_ text: String, isError: Bool = false) -> ToolCallResult {

@@ -13,7 +13,11 @@ module.exports = async function onboardingSmoke({ BrowserWindow, ipcMain }) {
   let setupRequired = true
   let microphone = { status: 'not-determined', action: 'request' }
   let opened = false
-  const permissions = () => ({ microphone, screen: { status: 'denied', action: 'settings' } })
+  const permissions = () => ({
+    microphone,
+    screen: { status: 'denied', action: 'settings' },
+    accessibility: { status: 'granted', action: null },
+  })
   const runtime = () => ({ gatewayConnected: false, gatewayUrl: defaults.gatewayUrl })
   const handlers = {
     'settings-load': () => ({
@@ -74,6 +78,8 @@ module.exports = async function onboardingSmoke({ BrowserWindow, ipcMain }) {
     await waitFor('document.body.dataset.orbSkin === "test-pet"')
     assert.notEqual(await run('getComputedStyle(document.querySelector(".setup-banner")).backgroundColor'), bannerBackground)
     await waitFor('!document.querySelector("[data-desktop-permission=microphone] button").hidden')
+    assert.match(await run('document.querySelector("[data-desktop-permission=screen] h3").textContent'), /Screen Recording · Qwen Audio Agent/)
+    assert.match(await run('document.querySelector("[data-desktop-permission=accessibility] h3").textContent'), /Accessibility · Open Computer Use/)
     await click('[data-desktop-permission=microphone] button')
     await waitFor('document.querySelector("[data-desktop-permission=microphone] .permission-state").dataset.status === "granted"')
     await click('#setup-continue')

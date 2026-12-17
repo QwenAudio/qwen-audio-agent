@@ -27,9 +27,9 @@ Gateway，会复用该实例，否则由应用启动和管理。
 操作进度。原生 Open Computer Use 在目标窗口上显示光标。画中画停靠在悬浮球正下方，
 标题栏显示鼠标图标和操作状态，并跟随悬浮球的配色。关闭预览后，后台任务继续运行，
 可通过悬浮球控制条或对话面板标题栏中的预览按钮重新打开。
-从 macOS 菜单栏的 Qwen Audio Agent 图标选择「桌面操作权限…」，检查辅助功能和录屏权限，
-并按提示在系统设置中为内置的 Open Computer Use 或 Qwen Audio Agent 授权。桌面版获得录屏
-权限后，画中画可实时更新能识别的目标窗口，也可显示原生工具最近返回的画面。
+从 macOS 菜单栏的 Qwen Audio Agent 图标选择「桌面操作权限…」，可查看两项授权状态。
+在系统设置中为 **Qwen Audio Agent** 开启**屏幕录制**，为 **Open Computer Use** 开启**辅助功能**。
+Qwen Audio Agent 采集目标窗口，同时用于画中画实时预览和 Agent 截图。关闭预览后，Agent 仍可请求截图。
 
 ## 后台 Agent 连接
 
@@ -86,6 +86,7 @@ npm run desktop:build:win        # Windows
 npm run desktop:build:linux      # Linux：AppImage + deb
 ```
 
+在 macOS 打包或运行 `npm run desktop` 需要 Swift 6.2 或更新版本，以及访问 GitHub 上固定版本的 Open Computer Use 源码。
 产物在 `dist/desktop/`。本地测试构建不等同于正式签名发布包。
 
 ## 数据目录与隔离

@@ -9,6 +9,7 @@ app.whenReady().then(async () => {
   await require('./onboarding-smoke.cjs')({ BrowserWindow, ipcMain })
   await require('./custom-acp-settings-smoke.cjs')({ BrowserWindow, ipcMain })
   await require('./permission-smoke.cjs')({ BrowserWindow })
+  await require('./computer-use-preview-smoke.cjs')({ BrowserWindow, ipcMain })
   await require('./conversation-smoke.cjs')({ BrowserWindow })
   const window = new BrowserWindow({
     width: 120,

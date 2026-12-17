@@ -7,20 +7,20 @@ test('requests macOS microphone access once, then opens privacy settings if deni
   const calls = []
   const systemPreferences = {
     getMediaAccessStatus: kind => kind === 'microphone' ? microphone : 'denied',
-    isTrustedAccessibilityClient: prompt => { assert.equal(prompt, false); return true },
     askForMediaAccess: async kind => { calls.push(kind); microphone = 'denied' },
   }
   const shell = { openExternal: async url => { calls.push(url) } }
-  assert.deepEqual(desktopPermissionStatus('darwin', systemPreferences), {
+  const options = { systemPreferences, shell, getAccessibility: async () => 'granted' }
+  assert.deepEqual(await desktopPermissionStatus('darwin', options), {
     microphone: { status: 'not-determined', action: 'request' },
     screen: { status: 'denied', action: 'settings' },
     accessibility: { status: 'granted', action: null },
   })
-  const updated = await requestDesktopPermission('darwin', 'microphone', { systemPreferences, shell })
+  const updated = await requestDesktopPermission('darwin', 'microphone', options)
   assert.deepEqual(updated.microphone, { status: 'denied', action: 'settings' })
-  await requestDesktopPermission('darwin', 'microphone', { systemPreferences, shell })
-  await requestDesktopPermission('darwin', 'screen', { systemPreferences, shell })
-  await requestDesktopPermission('darwin', 'accessibility', { systemPreferences, shell })
+  await requestDesktopPermission('darwin', 'microphone', options)
+  await requestDesktopPermission('darwin', 'screen', options)
+  await requestDesktopPermission('darwin', 'accessibility', options)
   assert.deepEqual(calls, [
     'microphone',
     'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
@@ -28,11 +28,32 @@ test('requests macOS microphone access once, then opens privacy settings if deni
   ])
 })
 
+test('requests Accessibility through Open Computer Use and reads Screen Recording on the host', async () => {
+  const calls = []
+  const options = {
+    systemPreferences: { getMediaAccessStatus: () => 'granted' },
+    getAccessibility: async request => {
+      if (request) calls.push('Open Computer Use')
+      return calls.length ? 'granted' : 'not-determined'
+    },
+    shell: { openExternal: async pathname => { calls.push(pathname) } },
+  }
+  const before = await desktopPermissionStatus('darwin', options)
+  assert.deepEqual(before.screen, { status: 'granted', action: null })
+  assert.deepEqual(before.accessibility, { status: 'not-determined', action: 'settings' })
+  const after = await requestDesktopPermission('darwin', 'accessibility', options)
+  assert.deepEqual(after.accessibility, { status: 'granted', action: null })
+  assert.deepEqual(calls, [
+    'Open Computer Use',
+    'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
+  ])
+})
+
 test('uses platform-specific permission controls and rejects unrecognized actions', async () => {
-  assert.deepEqual(desktopPermissionStatus('linux', {}), { microphone: { status: 'first-use' } })
+  assert.deepEqual(await desktopPermissionStatus('linux', {}), { microphone: { status: 'first-use' } })
   const systemPreferences = { getMediaAccessStatus: () => 'denied' }
   const shell = { openExternal: async pathname => { assert.equal(pathname, 'ms-settings:privacy-microphone') } }
-  assert.deepEqual(desktopPermissionStatus('win32', systemPreferences), {
+  assert.deepEqual(await desktopPermissionStatus('win32', { systemPreferences }), {
     microphone: { status: 'denied', action: 'settings' },
   })
   await requestDesktopPermission('win32', 'microphone', { systemPreferences, shell })

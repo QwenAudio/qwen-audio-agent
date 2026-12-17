@@ -21,6 +21,10 @@ export function computerUseMcpServer(env = process.env) {
   const binPath = computerUseLauncher(env)
   if (!binPath) return null
   const desktopSocket = env.QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET
+  const { QWEN_AUDIO_DESKTOP_COMPUTER_USE_NATIVE: desktopNative } = env
+  // A desktop-owned Mac Gateway always uses host capture. If it could not
+  // start, avoid falling through to the helper's standalone Screen Recording.
+  if (desktopNative !== undefined && (!desktopSocket || !desktopNative)) return null
   const observerPath = unpackedAsarPath(fileURLToPath(
     new URL('./computer-use-mcp-observer.mjs', import.meta.url),
   ))
@@ -28,12 +32,13 @@ export function computerUseMcpServer(env = process.env) {
     name: 'open-computer-use',
     type: 'stdio',
     command: process.execPath,
-    args: desktopSocket ? [observerPath, binPath] : [binPath, 'mcp'],
+    args: desktopSocket ? [observerPath, desktopNative || binPath] : [binPath, 'mcp'],
     // The bin is a Node script; when the Gateway runs inside Electron the
     // backend inherits execPath, so force plain Node semantics.
     env: [
       { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
       ...(desktopSocket ? [{ name: 'QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET', value: desktopSocket }] : []),
+      ...(desktopNative ? [{ name: 'OPEN_COMPUTER_USE_HOST_CAPTURE_SOCKET', value: desktopSocket }] : []),
     ],
   }
   Object.defineProperty(descriptor, lifecycleMetadata, {

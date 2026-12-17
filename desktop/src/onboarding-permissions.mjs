@@ -7,7 +7,7 @@ const settingsPages = {
   win32: { microphone: 'ms-settings:privacy-microphone' },
 }
 
-export function desktopPermissionStatus(platform, systemPreferences) {
+export async function desktopPermissionStatus(platform, { systemPreferences, getAccessibility }) {
   if (platform !== 'darwin' && platform !== 'win32') {
     return { microphone: { status: 'first-use' } }
   }
@@ -19,19 +19,21 @@ export function desktopPermissionStatus(platform, systemPreferences) {
       ? { status: microphone, action: 'request' }
       : permission(microphone),
     screen: permission(systemPreferences.getMediaAccessStatus('screen')),
-    accessibility: permission(systemPreferences.isTrustedAccessibilityClient(false) ? 'granted' : 'not-determined'),
+    accessibility: permission(await getAccessibility()),
   }
 }
 
-export async function requestDesktopPermission(platform, kind, { systemPreferences, shell }) {
-  const statuses = desktopPermissionStatus(platform, systemPreferences)
+export async function requestDesktopPermission(platform, kind, options) {
+  const { systemPreferences, shell, getAccessibility } = options
+  const statuses = await desktopPermissionStatus(platform, options)
   if (typeof kind !== 'string' || !Object.hasOwn(statuses, kind)) {
     throw new Error('不支持此权限')
   }
   if (statuses[kind].action === 'request') {
     await systemPreferences.askForMediaAccess('microphone')
   } else if (statuses[kind].action === 'settings') {
+    if (kind === 'accessibility') await getAccessibility(true)
     await shell.openExternal(settingsPages[platform][kind])
   }
-  return desktopPermissionStatus(platform, systemPreferences)
+  return desktopPermissionStatus(platform, options)
 }

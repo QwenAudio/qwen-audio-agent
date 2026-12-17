@@ -33,10 +33,10 @@ On macOS, supported backend sessions can show Computer Use activity when Desktop
 Gateway. Open Computer Use draws the cursor in the target app. The window preview follows the orb
 directly beneath it. Its header uses the selected orb palette and shows a pointer icon and the current
 action. Closing it keeps the task running. Reopen it from the orb controls or the conversation header.
-Choose **Computer Use Permissions…** from the Qwen Audio Agent menu bar icon to check Accessibility
-and Screen Recording. Follow the prompt to authorize the bundled Open Computer Use or Qwen Audio Agent
-in System Settings. With Screen Recording access, Desktop streams an identifiable target window to the
-preview. The preview can also display the latest frame returned by the tool.
+Choose **Computer Use Permissions…** from the Qwen Audio Agent menu bar icon to check both permissions.
+In System Settings, grant **Screen Recording** to **Qwen Audio Agent** and **Accessibility** to
+**Open Computer Use**. Qwen Audio Agent captures the target window for both the live preview and
+the agent’s screenshots. The agent can request a screenshot while the preview is closed.
 
 ## Backend Agent Connection
 
@@ -98,6 +98,7 @@ npm run desktop:build:win        # Windows
 npm run desktop:build:linux      # Linux: AppImage + deb
 ```
 
+macOS builds and `npm run desktop` require Swift 6.2 or later and access to the pinned Open Computer Use source on GitHub.
 Outputs are in `dist/desktop/`. Local test builds are not equivalent to officially signed releases.
 
 ## Data Directory and Isolation

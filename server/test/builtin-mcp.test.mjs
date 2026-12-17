@@ -39,6 +39,23 @@ test('the embedded desktop endpoint observes the bundled tool without replacing 
   assert.deepEqual(desktop.env, [...plain.env, { name: 'QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET', value: endpoint }])
 })
 
+test('a desktop-owned Mac Gateway requires the host capture bridge and native helper', () => {
+  const endpoint = '/tmp/qwa-cua-test/events.sock'
+  const native = '/desktop/Open Computer Use.app/Contents/MacOS/OpenComputerUse'
+  const descriptor = computerUseMcpServer({
+    QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET: endpoint,
+    QWEN_AUDIO_DESKTOP_COMPUTER_USE_NATIVE: native,
+  })
+  assert.match(descriptor.args[0], /computer-use-mcp-observer\.mjs$/)
+  assert.equal(descriptor.args[1], native)
+  assert.ok(descriptor.env.some(({ name, value }) => name === 'OPEN_COMPUTER_USE_HOST_CAPTURE_SOCKET' && value === endpoint))
+  assert.equal(computerUseMcpServer({ QWEN_AUDIO_DESKTOP_COMPUTER_USE_NATIVE: native }), null)
+  assert.equal(computerUseMcpServer({
+    QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET: endpoint,
+    QWEN_AUDIO_DESKTOP_COMPUTER_USE_NATIVE: '',
+  }), null)
+})
+
 test('computer-use MCP server stays enabled for truthy values', () => {
   for (const value of ['', 'true', 'on', '1', 'yes']) {
     assert.ok(

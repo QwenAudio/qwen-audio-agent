@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { extractFile, listPackage } from '@electron/asar'
+import { macComputerUseExecutable } from '../../desktop/src/computer-use-permissions.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const scratch = mkdtempSync(join(tmpdir(), 'qwa-desktop-package-'))
@@ -112,6 +113,20 @@ try {
   }
   assert.deepEqual(extractFile(archive, 'shared/runtime-paths.mjs'),
     readFileSync(join(resources, 'runtime/shared/runtime-paths.mjs')))
+  if (process.platform === 'darwin') {
+    const helper = macComputerUseExecutable(join(
+      resources, 'app.asar.unpacked', 'node_modules', '@qwen-code', 'open-computer-use', 'dist',
+    ))
+    const status = await run(helper, ['permission-status'], {
+      env: {
+        ...environment,
+        OPEN_COMPUTER_USE_ACCESSIBILITY_ONLY: '1',
+        OPEN_COMPUTER_USE_DISABLE_APP_AGENT_PROXY: '1',
+      },
+      timeout: 10_000,
+    })
+    assert.match(status, /^Permissions: accessibility=(granted|missing)$/, 'Desktop ships the host-capture helper')
+  }
   const expectedElectron = JSON.parse(readFileSync(join(root, 'desktop/package.json'), 'utf8')).devDependencies.electron
   const electron = await run(executable, ['-p', 'process.versions.electron'], {
     env: { ...environment, ELECTRON_RUN_AS_NODE: '1' }, timeout: 10_000,

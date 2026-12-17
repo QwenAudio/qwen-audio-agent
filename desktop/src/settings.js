@@ -896,7 +896,7 @@ function renderPermissions(statuses) {
     'not-determined': '待授权',
     'first-use': '使用时检查',
   }
-  document.querySelector('#computer-use-permission-note').hidden = !statuses.screen
+  document.querySelector('#computer-use-permission-note').hidden = !statuses.screen?.action
   for (const row of permissionRows) {
     const access = statuses[row.dataset.desktopPermission]
     row.hidden = !access

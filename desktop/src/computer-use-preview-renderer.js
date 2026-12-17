@@ -6,9 +6,11 @@ const content = document.querySelector('main')
 const waiting = document.querySelector('#waiting')
 let sourceId = null
 let sourceGeneration = 0
+let streamReady
 let frame
 
 function showLive(live) {
+  if (!frame) return
   video.hidden = !live
   snapshot.hidden = live || !frame.image
   const label = live ? frame.liveLabel : frame.snapshotLabel
@@ -22,13 +24,17 @@ function stopStream(stream = video.srcObject) {
   if (stream === video.srcObject) video.srcObject = null
 }
 
-async function updateSource(id) {
-  if (sourceId === id) return
+function updateSource(id) {
+  if (sourceId === id) return streamReady
   const generation = ++sourceGeneration
   sourceId = id
   stopStream()
   showLive(false)
-  if (!id) return
+  streamReady = id ? startStream(id, generation) : null
+  return streamReady
+}
+
+async function startStream(id, generation) {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
@@ -43,18 +49,42 @@ async function updateSource(id) {
     track.addEventListener('ended', () => {
       if (video.srcObject !== stream) return
       stopStream(stream)
+      sourceId = null
       showLive(false)
     }, { once: true })
     await video.play()
-    if (video.srcObject === stream && track.readyState === 'live') showLive(true)
+    if (video.srcObject === stream && track.readyState === 'live') {
+      showLive(true)
+      return stream
+    }
   } catch (error) {
     if (sourceGeneration === generation) {
       stopStream()
+      sourceId = null
       showLive(false)
       console.debug('Computer Use window stream unavailable:', error.name, error.message)
     }
   }
 }
+
+window.computerUsePreview.onCapture(async ({ id, sourceId: requestedSource }) => {
+  let data = null
+  try {
+    const stream = await updateSource(requestedSource)
+    if (stream && video.srcObject === stream && sourceId === requestedSource && video.videoWidth && video.videoHeight) {
+      const scale = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight))
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(1, Math.round(video.videoWidth * scale))
+      canvas.height = Math.max(1, Math.round(video.videoHeight * scale))
+      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height)
+      data = canvas.toDataURL('image/jpeg', 0.82).split(',')[1]
+    }
+  } catch (error) {
+    console.debug('Computer Use screenshot unavailable:', error.name, error.message)
+  } finally {
+    window.computerUsePreview.captured(id, requestedSource, data)
+  }
+})
 
 window.computerUsePreview.onFrame(next => {
   frame = next

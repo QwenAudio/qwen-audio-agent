@@ -379,26 +379,35 @@
               <h2>系统权限</h2>
               <div class="permission-row" data-desktop-permission="microphone">
                 <div>
-                  <h3>麦克风 <span class="permission-state" aria-live="polite"></span></h3>
+                  <h3>麦克风</h3>
                   <p>用于实时语音对话。</p>
                 </div>
-                <button class="permission-button" type="button" hidden></button>
+                <div class="permission-controls">
+                  <span class="permission-state" aria-live="polite"></span>
+                  <button class="permission-button" type="button" hidden></button>
+                </div>
               </div>
               <div class="permission-row" data-desktop-permission="screen" hidden>
                 <div>
-                  <h3>屏幕录制 · Qwen Audio Agent <span class="permission-state" aria-live="polite"></span></h3>
+                  <h3>屏幕录制 · Qwen Audio Agent</h3>
                   <p>可选。用于实时预览和 Agent 的窗口截图。</p>
                 </div>
-                <button class="permission-button" type="button" hidden></button>
+                <div class="permission-controls">
+                  <span class="permission-state" aria-live="polite"></span>
+                  <button class="permission-button" type="button" hidden></button>
+                </div>
               </div>
               <div class="permission-row" data-desktop-permission="accessibility" hidden>
                 <div>
-                  <h3>辅助功能 · Open Computer Use <span class="permission-state" aria-live="polite"></span></h3>
+                  <h3>辅助功能 · Open Computer Use</h3>
                   <p>可选。让 Agent 点击控件、输入文字。</p>
                 </div>
-                <button class="permission-button" type="button" hidden></button>
+                <div class="permission-controls">
+                  <span class="permission-state" aria-live="polite"></span>
+                  <button class="permission-button" type="button" hidden></button>
+                </div>
               </div>
-              <p id="computer-use-permission-note" class="permission-note" hidden>录屏列表里找不到 Qwen Audio Agent 时，点击「+」添加。修改录屏权限后可能需要重开应用。</p>
+              <p id="computer-use-permission-note" class="permission-note" hidden>按系统提示开启录屏。如提示重开应用，请选择「退出并重新打开」。</p>
               <p id="permission-error" class="permission-note" role="status" hidden></p>
             </section>
           </section>

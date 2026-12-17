@@ -13,19 +13,46 @@ test('requests macOS microphone access once, then opens privacy settings if deni
   const options = { systemPreferences, shell, getAccessibility: async () => 'granted' }
   assert.deepEqual(await desktopPermissionStatus('darwin', options), {
     microphone: { status: 'not-determined', action: 'request' },
-    screen: { status: 'denied', action: 'settings' },
+    screen: { status: 'denied', action: 'request' },
     accessibility: { status: 'granted', action: null },
   })
   const updated = await requestDesktopPermission('darwin', 'microphone', options)
   assert.deepEqual(updated.microphone, { status: 'denied', action: 'settings' })
   await requestDesktopPermission('darwin', 'microphone', options)
-  await requestDesktopPermission('darwin', 'screen', options)
   await requestDesktopPermission('darwin', 'accessibility', options)
   assert.deepEqual(calls, [
     'microphone',
     'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
+  ])
+})
+
+test('requests Screen Recording through the host before falling back to System Settings', async () => {
+  let screen = 'denied'
+  const calls = []
+  const sources = { types: ['window'], thumbnailSize: { width: 0, height: 0 } }
+  const options = {
+    systemPreferences: { getMediaAccessStatus: kind => kind === 'screen' ? screen : 'granted' },
+    getAccessibility: async () => 'granted',
+    desktopCapturer: { getSources: async settings => {
+      calls.push(settings)
+      throw new Error('Failed to get sources.')
+    } },
+    shell: { openExternal: async pathname => { calls.push(pathname) } },
+  }
+  assert.deepEqual((await requestDesktopPermission('darwin', 'screen', options)).screen, { status: 'denied', action: 'request' })
+  assert.deepEqual(calls, [
+    sources,
     'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
   ])
+
+  calls.length = 0
+  options.desktopCapturer.getSources = async settings => {
+    calls.push(settings)
+    screen = 'granted'
+  }
+  assert.deepEqual((await requestDesktopPermission('darwin', 'screen', options)).screen, { status: 'granted', action: null })
+  await requestDesktopPermission('darwin', 'screen', options)
+  assert.deepEqual(calls, [sources])
 })
 
 test('requests Accessibility through Open Computer Use and reads Screen Recording on the host', async () => {

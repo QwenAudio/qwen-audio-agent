@@ -14,23 +14,37 @@ export async function desktopPermissionStatus(platform, { systemPreferences, get
   const microphone = systemPreferences.getMediaAccessStatus('microphone')
   const permission = status => ({ status, action: status === 'granted' ? null : 'settings' })
   if (platform === 'win32') return { microphone: permission(microphone) }
+  const screen = systemPreferences.getMediaAccessStatus('screen')
   return {
     microphone: microphone === 'not-determined'
       ? { status: microphone, action: 'request' }
       : permission(microphone),
-    screen: permission(systemPreferences.getMediaAccessStatus('screen')),
+    // macOS reports both an unset and a declined Screen Recording grant as denied.
+    screen: screen === 'denied' || screen === 'not-determined'
+      ? { status: screen, action: 'request' }
+      : permission(screen),
     accessibility: permission(await getAccessibility()),
   }
 }
 
 export async function requestDesktopPermission(platform, kind, options) {
-  const { systemPreferences, shell, getAccessibility } = options
+  const { systemPreferences, shell, getAccessibility, desktopCapturer } = options
   const statuses = await desktopPermissionStatus(platform, options)
   if (typeof kind !== 'string' || !Object.hasOwn(statuses, kind)) {
     throw new Error('不支持此权限')
   }
   if (statuses[kind].action === 'request') {
-    await systemPreferences.askForMediaAccess('microphone')
+    if (kind === 'screen') {
+      // Electron asks macOS on behalf of the main app before listing sources.
+      // Disable thumbnails so onboarding only requests access.
+      await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 } })
+        .catch(() => {}) // Electron rejects when macOS has not granted the request.
+      if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') {
+        await shell.openExternal(settingsPages.darwin.screen)
+      }
+    } else {
+      await systemPreferences.askForMediaAccess('microphone')
+    }
   } else if (statuses[kind].action === 'settings') {
     if (kind === 'accessibility') await getAccessibility(true)
     await shell.openExternal(settingsPages[platform][kind])

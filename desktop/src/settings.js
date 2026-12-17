@@ -898,7 +898,8 @@ function renderPermissions(statuses) {
   }
   document.querySelector('#computer-use-permission-note').hidden = !statuses.screen?.action
   for (const row of permissionRows) {
-    const access = statuses[row.dataset.desktopPermission]
+    const kind = row.dataset.desktopPermission
+    const access = statuses[kind]
     row.hidden = !access
     if (!access) continue
     const status = row.querySelector('.permission-state')
@@ -906,9 +907,10 @@ function renderPermissions(statuses) {
     status.dataset.status = access.status
     status.textContent = t(labels[access.status] || '状态未知')
     button.hidden = !access.action
-    button.textContent = t(access.action === 'request' ? '允许麦克风' : '打开系统设置')
-    const permission = row.querySelector('h3').firstChild.textContent.trim()
-    button.setAttribute('aria-label', t(access.action === 'request' ? '允许麦克风' : '打开系统设置（{permission}）', { permission }))
+    const requestLabel = kind === 'screen' ? '允许录屏' : '允许麦克风'
+    button.textContent = t(access.action === 'request' ? requestLabel : '打开系统设置')
+    const permission = row.querySelector('h3').textContent.trim()
+    button.setAttribute('aria-label', t(access.action === 'request' ? requestLabel : '打开系统设置（{permission}）', { permission }))
   }
 }
 

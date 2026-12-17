@@ -618,6 +618,7 @@ function computerUseExecutable() {
 
 const desktopPermissionOptions = {
   systemPreferences,
+  desktopCapturer,
   shell,
   getAccessibility: request => computerUseAccessibility(computerUseExecutable(), request).catch(error => {
     logger.warn('computer_use.accessibility_check_failed', { error })

@@ -20,6 +20,7 @@ const workspaceRegions = new Map([
 export function supportsBailianVoiceKey(id) {
   return supported.has(id)
 }
+
 export function bailianVoiceConnection(id, settings) {
   if (!supportsBailianVoiceKey(id) || settings.realtimeProvider !== 'dashscope'
     || settings.backendOwnership === 'external') return null
@@ -43,4 +44,3 @@ export function bailianVoiceConnection(id, settings) {
     anthropicUrl: `${origin}/apps/anthropic`,
   }
 }
-

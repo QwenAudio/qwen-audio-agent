@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { backendNames } from '../../shared/backend/catalog.mjs'
+import { inspectBackendSetups } from '../../shared/backend/setup.mjs'
 import {
   authenticationSupport,
   installBackend,
@@ -146,6 +147,25 @@ test('withInstallSupport annotates every reported backend', () => {
   assert.equal(report.backends[1].install.supported, false)
 })
 
+test('native launch remains available on versions that lack automatic DashScope configuration', () => {
+  for (const [id, older, supported] of [
+    ['minimax', '0.3.7', '0.5.3'],
+    ['deepseek', '0.1.5', '0.2.2-rc.5'],
+  ]) {
+    for (const [version, reuseAvailable] of [[older, false], [supported, true]]) {
+      const report = inspectBackendSetups({
+        env: {},
+        backend: id,
+        find: command => `/usr/local/bin/${command}`,
+        readVersion: () => version,
+      })
+      const item = withInstallSupport(report, { env: {} }).backends[0]
+      assert.equal(item.ready, true, id)
+      assert.equal(item.onboarding.configuration.voiceReuseAvailable !== false, reuseAvailable, id)
+    }
+  }
+})
+
 test('preserves observed authentication instead of guessing from installation', () => {
   const report = withInstallSupport({
     selected: '',
@@ -166,6 +186,11 @@ test('installs npm packages globally and verifies readiness', async () => {
   const events = []
   const result = await installBackend('opencode', {
     ...options,
+    env: { ...options.env, QWEN_AUDIO_REALTIME_API_KEY: 'voice-key-for-local-test' },
+    spawnImpl(command, args, spawnOptions) {
+      assert.equal(spawnOptions.env.QWEN_AUDIO_REALTIME_API_KEY, undefined)
+      return options.spawnImpl(command, args)
+    },
     onProgress: event => events.push(event),
   })
   assert.equal(result.ok, true)
@@ -178,7 +203,7 @@ test('installs npm packages globally and verifies readiness', async () => {
   ]])
   assert.deepEqual(
     events.map(event => event.phase),
-    ['start', 'done'],
+    ['start', 'done', 'verify'],
   )
   assert.equal(events[0].display, 'npm install -g opencode-ai@latest')
 })
@@ -598,7 +623,7 @@ test('skips ready components and installs only the missing adapter', async () =>
   ]])
   assert.deepEqual(
     events.map(event => event.phase),
-    ['skip', 'start', 'done'],
+    ['skip', 'start', 'done', 'verify'],
   )
 })
 

@@ -16,6 +16,7 @@ export function processAcpConnection({
   cwd,
   env = process.env,
   prepare,
+  configure,
 }) {
   return {
     kind: 'process',
@@ -24,6 +25,7 @@ export function processAcpConnection({
     cwd,
     env,
     prepare,
+    ...(configure ? { configure } : {}),
   }
 }
 

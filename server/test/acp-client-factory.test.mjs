@@ -8,6 +8,7 @@ import { AcpProcessClient } from '../src/backend/adapters/acp/process-client.mjs
 
 test('creates the local stdio ACP client from a process connection', () => {
   const prepare = () => {}
+  const configure = async () => {}
   const client = createAcpClient({
     label: 'Example',
     connection: {
@@ -17,6 +18,7 @@ test('creates the local stdio ACP client from a process connection', () => {
       cwd: '/workspace',
       env: { TEST: '1' },
       prepare,
+      configure,
     },
   })
 
@@ -26,6 +28,7 @@ test('creates the local stdio ACP client from a process connection', () => {
   assert.equal(client.cwd, '/workspace')
   assert.deepEqual(client.env, { TEST: '1' })
   assert.equal(client.prepare, prepare)
+  assert.equal(client.configure, configure)
 })
 
 test('rejects unknown ACP connection kinds at the factory boundary', () => {

@@ -2,13 +2,13 @@
 // frontend/backend service, user configuration or signing credentials are used.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { extractFile, listPackage } from '@electron/asar'
-import { macComputerUseExecutable } from '../../desktop/src/computer-use-permissions.mjs'
+import { macComputerUseBundle, macComputerUseExecutable } from '../../desktop/src/computer-use-permissions.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const scratch = mkdtempSync(join(tmpdir(), 'qwa-desktop-package-'))
@@ -92,7 +92,7 @@ try {
       '--config', 'desktop/electron-builder.yml', platform, `--${process.arch}`,
       '--dir', '--publish', 'never', `--config.directories.output=${outputDirectory}`,
       ...(process.platform === 'darwin' ? [
-        '--config.mac.identity=null', '--config.mac.hardenedRuntime=false', '--config.mac.notarize=false',
+        '--config.mac.identity=-', '--config.mac.hardenedRuntime=false', '--config.mac.notarize=false',
       ] : []),
     ], { env: { ...environment, CSC_IDENTITY_AUTO_DISCOVERY: 'false' } })
     const platformDirectory = process.platform === 'darwin'
@@ -114,9 +114,50 @@ try {
   assert.deepEqual(extractFile(archive, 'shared/runtime-paths.mjs'),
     readFileSync(join(resources, 'runtime/shared/runtime-paths.mjs')))
   if (process.platform === 'darwin') {
-    const helper = macComputerUseExecutable(join(
+    const infoPlist = JSON.parse(await run('/usr/bin/plutil', [
+      '-convert', 'json', '-o', '-', join(appDirectory, 'Contents/Info.plist'),
+    ]))
+    assert.deepEqual(infoPlist.CFBundleLocalizations, ['en', 'zh-Hans'],
+      'macOS must recognize both desktop interface languages')
+    assert.equal(infoPlist.CFBundleName, 'Qwen Audio Agent')
+    assert.equal(infoPlist.CFBundleDisplayName, 'Qwen Audio Agent')
+    for (const locale of infoPlist.CFBundleLocalizations) {
+      const strings = JSON.parse(await run('/usr/bin/plutil', [
+        '-convert', 'json', '-o', '-', join(resources, `${locale}.lproj/InfoPlist.strings`),
+      ]))
+      assert.equal(strings.CFBundleDisplayName, 'Qwen Audio Agent',
+        'The operating system should resolve the same application name in either language')
+      assert.equal(strings.CFBundleName, 'Qwen Audio Agent')
+      assert.ok(strings.NSScreenCaptureUsageDescription)
+      assert.ok(strings.NSMicrophoneUsageDescription)
+    }
+    assert.ok(infoPlist.NSScreenCaptureUsageDescription, 'The host declares its Screen Recording purpose')
+    const screenPermissionAddon = join(resources, 'runtime/native/screen-permission.node')
+    await run('/usr/bin/codesign', ['--verify', '--strict', screenPermissionAddon])
+    const screenPermissionFunction = await run(executable, [
+      '-p', 'typeof require(process.argv[1]).requestScreenRecording', screenPermissionAddon,
+    ], { env: { ...environment, ELECTRON_RUN_AS_NODE: '1' } })
+    assert.equal(screenPermissionFunction, 'function', 'The shipped host can request ScreenCaptureKit access')
+    await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', appDirectory])
+    const signature = await run('/usr/bin/codesign', ['--display', '--verbose=2', appDirectory])
+    const signingIdentifier = signature.match(/^Identifier=(.+)$/m)?.[1]
+    assert.equal(signingIdentifier, infoPlist.CFBundleIdentifier,
+      'macOS microphone consent and Chromium capture must refer to the signed desktop app')
+    const computerUseDirectory = join(
       resources, 'app.asar.unpacked', 'node_modules', '@qwen-code', 'open-computer-use', 'dist',
-    ))
+    )
+    const helperBundle = macComputerUseBundle(computerUseDirectory)
+    const helper = macComputerUseExecutable(computerUseDirectory)
+    const helperInfo = JSON.parse(await run('/usr/bin/plutil', [
+      '-convert', 'json', '-o', '-', join(helperBundle, 'Contents/Info.plist'),
+    ]))
+    assert.equal(helperInfo.CFBundleDisplayName, 'Qwen Audio Agent')
+    assert.equal(helperInfo.CFBundleName, 'Qwen Audio Agent')
+    assert.equal(helperInfo.CFBundleIdentifier, 'com.qwenlm.opencomputeruse',
+      'Preserve the helper identity across existing installs')
+    assert.equal(realpathSync(join(computerUseDirectory, 'Open Computer Use.app')), realpathSync(helperBundle),
+      'The legacy launcher path points at the same helper bundle')
+    await run('/usr/bin/codesign', ['--verify', '--strict', helperBundle])
     const status = await run(helper, ['permission-status'], {
       env: {
         ...environment,

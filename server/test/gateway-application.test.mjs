@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import WebSocket, { WebSocketServer } from 'ws'
 import { createGatewayApplication } from '../src/app/gateway-application.mjs'
+import { createAgentClient } from '../src/backend/adapters/agent-client.mjs'
 import { GATEWAY_CLIENT_REVOKED_CLOSE_CODE } from '../../shared/protocol/gateway-client-protocol.mjs'
 import { GatewayClient } from '../../shared/gateway/client-sdk.mjs'
 import { decodeGatewayDirectConnection } from '../../shared/gateway/remote-access.mjs'
@@ -116,6 +117,40 @@ function disabledBackend() {
     recoverDelegatedWork: async () => null,
   }
 }
+
+test('Gateway stays ready and publishes model verification after real backend work', async t => {
+  let upstream = new Response('invalid_api_key gateway-model-test-key', { status: 401 })
+  const agent = createAgentClient({
+    protocol: 'llm',
+    backends: { llm: { baseUrl: 'https://model.example/v1', model: 'model', apiKey: 'gateway-model-test-key' } },
+    llmFetch: async () => upstream,
+  })
+  Object.defineProperty(agent, 'enabled', { value: true })
+  const application = createTestGatewayApplication({
+    agent,
+    config: { ...config, host: '127.0.0.1', port: 0, gatewayAccessToken: '', gatewayAccessKeys: '' },
+    parentPort: null, autoStart: false, frontendMcp: null, frontendOpenApi: null,
+  })
+  t.after(() => application.close())
+  application.start()
+  if (!application.server.listening) await once(application.server, 'listening')
+  const { port } = application.server.address()
+  const health = () => requestJson({ port, path: '/api/health' })
+  const run = id => application.services.backendRuntime.run({ instruction: 'Say hello' }, {
+    taskId: id, ownerId: 'model-check-owner',
+  })
+  assert.deepEqual((await health()).body.backend.modelVerification, { state: 'untested' })
+  await assert.rejects(run('unauthorized'), /401/)
+  const failed = await health()
+  assert.equal(failed.status, 200)
+  assert.equal(failed.body.ok, true)
+  assert.deepEqual(failed.body.backend.modelVerification, { state: 'failed', reason: 'credentials' })
+  assert.equal(JSON.stringify(failed.body).includes('gateway-model-test-key'), false)
+
+  upstream = Response.json({ choices: [{ message: { content: 'hello' } }] })
+  await run('authorized')
+  assert.deepEqual((await health()).body.backend.modelVerification, { state: 'verified' })
+})
 
 for (const shareClientAssets of [false, true]) {
   test(`Gateway serves only explicitly shared client skins (enabled=${shareClientAssets})`, async t => {

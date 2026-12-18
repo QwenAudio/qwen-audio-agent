@@ -130,6 +130,7 @@ export class AcpProcessClient {
     cwd,
     env = process.env,
     prepare,
+    configure,
     timeoutMs = 300_000,
     spawnImpl = spawn,
     treeSpawnImpl = spawn,
@@ -147,6 +148,7 @@ export class AcpProcessClient {
     this.cwd = cwd
     this.env = env
     this.prepare = prepare
+    this.configure = configure
     this.timeoutMs = timeoutMs
     this.spawn = spawnImpl
     this.treeSpawn = treeSpawnImpl
@@ -312,7 +314,12 @@ export class AcpProcessClient {
             },
           },
           { signal: AbortSignal.timeout(15_000) },
-        ),
+        ).then(async result => {
+          if (result?.protocolVersion === acp.PROTOCOL_VERSION) {
+            await this.configure?.(this.context, result)
+          }
+          return result
+        }),
         exited,
       ])
       processLogger.info('acp.initialized', {

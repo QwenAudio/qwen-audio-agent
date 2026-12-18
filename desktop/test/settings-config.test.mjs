@@ -158,6 +158,8 @@ test('reads desktop-owned settings with friendly defaults', () => {
     ...REALTIME_DEFAULTS,
     agentProtocol: 'none',
     backendModel: '',
+    backendVoiceReuse: '',
+    backendNativePreferences: '',
     ...BACKEND_CONNECTION_DEFAULTS,
     nodePath: '',
     ...DESKTOP_LANGUAGE_DEFAULT,
@@ -178,6 +180,8 @@ test('shows effective client settings when user config is empty', () => {
     ...REALTIME_DEFAULTS,
     agentProtocol: 'none',
     backendModel: '',
+    backendVoiceReuse: '',
+    backendNativePreferences: '',
     ...BACKEND_CONNECTION_DEFAULTS,
     nodePath: '',
     ...DESKTOP_LANGUAGE_DEFAULT,
@@ -262,6 +266,8 @@ test('updates client settings without changing Gateway-owned configuration', () 
     agentProtocol: 'qoder',
     realtimeModel: 'realtime-model',
     backendModel: '',
+    backendVoiceReuse: '',
+    backendNativePreferences: 'qoder',
     ...BACKEND_CONNECTION_DEFAULTS,
     nodePath: '',
     ...DESKTOP_LANGUAGE_DEFAULT,
@@ -318,6 +324,8 @@ test('an explicitly empty key and backend override stale process values', () => 
     ...REALTIME_DEFAULTS,
     agentProtocol: 'none',
     backendModel: '',
+    backendVoiceReuse: '',
+    backendNativePreferences: '',
     ...BACKEND_CONNECTION_DEFAULTS,
     nodePath: '',
     ...DESKTOP_LANGUAGE_DEFAULT,
@@ -702,18 +710,15 @@ test('desktop settings expose external backend connection controls', () => {
   assert.doesNotMatch(html, />全局快捷键</)
   // 后台 Agent 选项按本机可用性动态渲染到可搜索选择器。
   assert.match(html, /id="backend-picker-trigger"/)
-  assert.match(html, /aria-haspopup="listbox"/)
+  assert.match(html, /aria-expanded="false"\s+aria-controls="backend-picker-popover"/)
   assert.match(html, /id="backend-search"/)
-  assert.match(html, /<div\s+id="backend-list"/)
-  assert.match(html, /role="listbox"/)
+  assert.match(html, /<div\s+id="backend-list"\s+role="group"/)
   assert.match(html, /id="refresh-backends"/)
   const settingsRenderer = readFileSync(
     new URL('../src/settings.js', import.meta.url),
     'utf8',
   )
   assert.match(settingsRenderer, /backendPickerName\.title = backendPickerName\.textContent/)
-  assert.match(settingsRenderer, /name\.title = state\.label/)
-  assert.match(settingsRenderer, /status\.title = status\.textContent/)
   // 版本与自动更新状态由主进程推送渲染
   assert.match(html, /id="updater-status"/)
   assert.match(html, /id="check-updates"/)
@@ -787,6 +792,51 @@ test('a cleared setting releases its environment slot', () => {
   const env = { QWEN_AUDIO_AGENT_BACKEND_MODEL: 'pinned-model' }
   applySettingsEnvironment({ backendModel: '' }, env)
   assert.equal('QWEN_AUDIO_AGENT_BACKEND_MODEL' in env, false)
+})
+
+test('stores backend reuse without copying the voice key and drops it when switching backends', () => {
+  const initial = 'QWEN_AUDIO_REALTIME_API_KEY=test-key\n'
+  const saved = updateSettingsContent(initial, {
+    agentProtocol: 'opencode',
+    backendModel: 'qwen3.7-plus',
+    backendVoiceReuse: 'opencode:dashscope',
+  })
+  assert.equal(saved.match(/test-key/g).length, 1)
+  assert.equal(parseSettings(saved).backendVoiceReuse, 'opencode:dashscope')
+  const next = normalizeSettings({ ...parseSettings(saved), agentProtocol: 'qoder' })
+  assert.equal(next.backendVoiceReuse, '')
+})
+
+test('manual LLM settings use the existing backend credential and endpoint slots', () => {
+  const draft = {
+    agentProtocol: 'llm',
+    backendModel: 'sample-model',
+    backendVoiceReuse: '',
+    backendOwnership: 'owned',
+    backendUrl: 'https://gateway.example/v1/',
+    backendCredential: 'model-key-for-test',
+  }
+  const stored = parseSettings(updateSettingsContent('', draft))
+  assert.equal(stored.backendUrl, 'https://gateway.example/v1')
+  assert.equal(stored.backendCredential, draft.backendCredential)
+  assert.equal(stored.backendOwnership, 'owned')
+  assert.throws(() => normalizeSettings({ ...draft, backendUrl: 'wss://gateway.example' }), /模型 API 地址只支持/)
+})
+
+test('backend native choices survive selecting a different backend and can be explicitly cleared', () => {
+  const legacy = 'AGENT_PROTOCOL=opencode\nQWEN_AUDIO_AGENT_VOICE_REUSE=\n'
+  assert.equal(parseSettings(legacy).backendNativePreferences, 'opencode')
+  let stored = updateSettingsContent(legacy, {
+    agentProtocol: 'qwen', backendNativePreferences: 'opencode,qwen,qwen,unknown,none',
+  })
+  assert.equal(parseSettings(stored).backendNativePreferences, 'opencode,qwen')
+  stored = updateSettingsContent(stored, { agentProtocol: 'none' })
+  assert.equal(parseSettings(stored).backendNativePreferences, 'opencode,qwen')
+  stored = updateSettingsContent(stored, { agentProtocol: 'opencode', backendNativePreferences: '' })
+  assert.equal(parseSettings(stored).backendNativePreferences, '')
+  const env = { AGENT_PROTOCOL: 'opencode' }
+  applySettingsEnvironment({ backendNativePreferences: '' }, env)
+  assert.equal(parseSettings('', env).backendNativePreferences, '')
 })
 
 test('saved settings preserve literal backslashes, quotes and comment characters', () => {

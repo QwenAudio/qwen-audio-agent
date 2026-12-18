@@ -73,7 +73,7 @@
           </section>
           <section data-setup-panel="backend" aria-labelledby="setup-backend-title" hidden>
             <h1 id="setup-backend-title" tabindex="-1">添加后台 Agent</h1>
-            <p class="setup-intro">后台 Agent 可以执行任务。只想语音聊天的话，可以直接开始使用。</p>
+            <p class="setup-intro">选择一个后台执行任务，也可以先只使用语音。</p>
             <div id="setup-backend-controls"></div>
             <button id="setup-voice-only" class="row-link" type="button" hidden>仅使用语音</button>
           </section>
@@ -81,6 +81,7 @@
             <h1 id="setup-done-title" tabindex="-1">设置已保存</h1>
             <p class="setup-intro">打开语音助手，说一句「你好」，也可以展开对话面板输入文字。</p>
             <p id="setup-connection-note" class="permission-note" hidden>打开语音助手后，可以在对话界面查看 Gateway 的连接状态。</p>
+            <p id="setup-installed-backend" class="permission-note" hidden></p>
             <p id="setup-shortcut" class="setup-shortcut"></p>
           </section>
         </div>
@@ -143,54 +144,61 @@
           >
             <p class="setting-hint" data-remote-gateway-note hidden>语音和后台 Agent 由远端 Gateway 配置。</p>
             <div class="settings-card backend-settings-card" data-local-gateway-settings>
-              <div class="setting-row backend-list-row">
-                <span class="setting-label" id="backend-list-label">后台 Agent</span>
-                <div class="field-with-action backend-list-action">
-                  <div class="backend-picker">
-                    <button
-                      id="backend-picker-trigger"
-                      class="backend-picker-trigger"
-                      type="button"
-                      aria-haspopup="listbox"
-                      aria-expanded="false"
-                      aria-controls="backend-picker-popover"
-                    >
-                      <span class="backend-picker-selection">
-                        <span id="backend-picker-name">无后台 Agent</span>
-                        <span id="backend-picker-status"></span>
-                      </span>
-                      <span class="backend-picker-chevron" aria-hidden="true"></span>
-                    </button>
-                    <div
-                      id="backend-picker-popover"
-                      class="backend-picker-popover"
-                      hidden
-                    >
-                      <div class="backend-search-wrap">
-                        <input
-                          id="backend-search"
-                          type="search"
-                          autocomplete="off"
-                          spellcheck="false"
-                          placeholder="搜索 Agent"
-                          aria-label="搜索后台 Agent"
-                        />
-                      </div>
-                      <!-- 选项由 settings.js 按本机检测结果动态渲染 -->
-                      <div
-                        id="backend-list"
-                        role="listbox"
-                        aria-labelledby="backend-list-label"
-                      ></div>
-                      <p id="backend-picker-empty" hidden>没有匹配的 Agent</p>
-                    </div>
-                  </div>
+              <div class="backend-list-row">
+                <div class="backend-list-heading">
+                  <span class="setting-label" id="backend-list-label">后台 Agent</span>
                   <button
                     id="refresh-backends"
-                    class="link-button"
+                    class="link-button backend-refresh"
                     type="button"
                     title="重新检测本机已安装的后台 Agent"
                   ><img src="./assets/icons/重试.svg" alt="" />刷新</button>
+                </div>
+                <div id="backend-install-status" class="backend-install-status" hidden>
+                  <div role="status" aria-atomic="true">
+                    <strong id="backend-install-title"></strong>
+                    <p id="backend-install-detail"></p>
+                  </div>
+                  <button id="backend-install-retry" class="link-button" type="button" hidden>重试安装</button>
+                </div>
+                <div class="backend-picker">
+                  <button
+                    id="backend-picker-trigger"
+                    class="backend-picker-trigger"
+                    type="button"
+                    aria-expanded="false"
+                    aria-controls="backend-picker-popover"
+                    aria-labelledby="backend-list-label backend-picker-name"
+                    aria-describedby="backend-picker-status"
+                  >
+                    <span class="backend-picker-selection">
+                      <span id="backend-picker-name">不使用后台 Agent</span>
+                      <span id="backend-picker-status"></span>
+                    </span>
+                    <span class="backend-picker-chevron" aria-hidden="true"></span>
+                  </button>
+                  <div id="backend-picker-popover" class="backend-picker-popover" hidden>
+                    <div class="backend-search-wrap">
+                      <input
+                        id="backend-search"
+                        type="search"
+                        autocomplete="off"
+                        spellcheck="false"
+                        placeholder="搜索后台 Agent"
+                        aria-label="搜索后台 Agent"
+                      />
+                    </div>
+                    <div
+                      id="backend-list"
+                      role="group"
+                      aria-labelledby="backend-list-label"
+                    ></div>
+                    <p id="backend-picker-empty" role="status" hidden>没有匹配的 Agent</p>
+                  </div>
+                </div>
+                <div class="backend-list-details">
+                  <p id="backend-voice-reuse" hidden></p>
+                  <button id="backend-use-voice" class="row-link backend-use-voice" type="button" hidden>改用语音服务</button>
                 </div>
               </div>
 
@@ -399,7 +407,7 @@
               </div>
               <div class="permission-row" data-desktop-permission="accessibility" hidden>
                 <div>
-                  <h3>辅助功能 · Open Computer Use</h3>
+                  <h3>辅助功能 · Qwen Audio Agent</h3>
                   <p>可选。让 Agent 点击控件、输入文字。</p>
                 </div>
                 <div class="permission-controls">
@@ -407,12 +415,31 @@
                   <button class="permission-button" type="button" hidden></button>
                 </div>
               </div>
-              <p id="computer-use-permission-note" class="permission-note" hidden>按系统提示开启录屏。如提示重开应用，请选择「退出并重新打开」。</p>
+              <p id="computer-use-permission-note" class="permission-note" hidden>在系统录屏列表开启 Qwen Audio Agent。如提示重开应用，请选择「退出并重新打开」。</p>
+              <details id="screen-recovery" class="permission-note" hidden>
+                <summary>找不到 Qwen Audio Agent 或仍未授权？</summary>
+                <p>旧版本的录屏授权可能已失效。重新申请后，在系统录屏列表开启 Qwen Audio Agent。</p>
+                <button id="retry-screen-permission" class="row-link" type="button">重新申请录屏</button>
+              </details>
+              <details id="accessibility-recovery" class="permission-note" hidden>
+                <summary>列表里找不到应用，或开启后仍提示待授权？</summary>
+                <p>如果列表里没有 Qwen Audio Agent，请用「+」添加下方定位的组件。</p>
+                <p>如果升级后开关已开启，但应用仍提示待授权，请先移除旧条目（可能显示为 Open Computer Use），再重新添加组件。</p>
+                <button id="reveal-accessibility-helper" class="row-link" type="button">在 Finder 中显示组件</button>
+              </details>
               <p id="permission-error" class="permission-note" role="status" hidden></p>
             </section>
           </section>
         </div>
 
+        <section id="backend-recovery" class="backend-recovery" aria-label="后台连接" hidden>
+          <p id="backend-recovery-message" role="status"></p>
+          <div class="backend-recovery-actions">
+            <button id="backend-change-model" class="row-link" type="button">更换模型</button>
+            <button id="backend-manual-recovery" class="row-link" type="button">手动配置</button>
+            <button id="backend-voice-only" class="row-link" type="button">暂不使用后台</button>
+          </div>
+        </section>
         <footer>
           <button id="setup-exit" class="row-link" type="button" hidden>打开完整设置</button>
           <button id="setup-back" class="row-link" type="button" hidden>上一步</button>

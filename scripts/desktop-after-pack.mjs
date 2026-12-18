@@ -1,7 +1,48 @@
-import { copyFile, mkdir } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { copyFile, cp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, resolve } from 'node:path'
 import { buildDesktopComputerUse } from './build-desktop-computer-use.mjs'
-import { macComputerUseExecutable } from '../desktop/src/computer-use-permissions.mjs'
+import { macComputerUseBundle } from '../desktop/src/computer-use-permissions.mjs'
+
+async function buildMacScreenPermission(projectDir, resources) {
+  const output = join(resources, 'runtime/native/screen-permission.node')
+  await mkdir(dirname(output), { recursive: true })
+  const headers = resolve(dirname(process.execPath), '../include/node')
+  execFileSync('/usr/bin/xcrun', [
+    'clang++', '-bundle', '-undefined', 'dynamic_lookup',
+    '-fobjc-arc', '-fblocks', '-std=c++17', '-mmacosx-version-min=12.0',
+    '-arch', 'arm64', '-arch', 'x86_64', '-I', headers,
+    '-framework', 'Foundation', '-weak_framework', 'ScreenCaptureKit',
+    join(projectDir, 'desktop/build/macos-screen-permission.mm'), '-o', output,
+  ], { stdio: 'inherit' })
+}
+
+async function writeMacApplicationNames(resources) {
+  const descriptions = {
+    en: [
+      'Qwen Audio Agent uses the microphone for real-time voice conversations.',
+      'Qwen Audio Agent uses Screen Recording for live previews and window screenshots.',
+    ],
+    'zh-Hans': [
+      'Qwen Audio Agent 需要使用麦克风进行实时语音对话。',
+      'Qwen Audio Agent 需要使用屏幕录制权限提供实时预览和窗口截图。',
+    ],
+  }
+  for (const [locale, [microphone, screen]] of Object.entries(descriptions)) {
+    const directory = join(resources, `${locale}.lproj`)
+    await mkdir(directory, { recursive: true })
+    // System frameworks may resolve the name through the localised plist
+    // rather than the unlocalised Info.plist or the Electron product name.
+    const strings = {
+      CFBundleDisplayName: 'Qwen Audio Agent',
+      CFBundleName: 'Qwen Audio Agent',
+      NSMicrophoneUsageDescription: microphone,
+      NSScreenCaptureUsageDescription: screen,
+    }
+    await writeFile(join(directory, 'InfoPlist.strings'),
+      Object.entries(strings).map(([key, value]) => `${JSON.stringify(key)} = ${JSON.stringify(value)};`).join('\n') + '\n')
+  }
+}
 
 // extraResources excludes its sources from app.asar, even if `files` includes
 // them. This shared module is needed both inside the app and by external
@@ -12,8 +53,18 @@ export default async function afterPack({ appOutDir, electronPlatformName, packa
   await mkdir(dirname(target), { recursive: true })
   await copyFile(join(packager.projectDir, 'shared/runtime-paths.mjs'), target)
   if (electronPlatformName === 'darwin') {
+    await writeMacApplicationNames(resources)
+    await buildMacScreenPermission(packager.projectDir, resources)
     const built = await buildDesktopComputerUse(packager.projectDir, { universal: true })
     const bundleDirectory = join(resources, 'app.asar.unpacked', 'node_modules', '@qwen-code', 'open-computer-use', 'dist')
-    await copyFile(built, macComputerUseExecutable(bundleDirectory))
+    const bundledApp = macComputerUseBundle(bundleDirectory)
+    await cp(resolve(built, '../../..'), bundledApp, { recursive: true })
+    // Bind Info.plist to the code identity even in local unsigned desktop builds.
+    // Electron Builder replaces this signature when signing a release.
+    execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', bundledApp], { stdio: 'inherit' })
+    // The bundled npm launcher still resolves its original path.
+    const legacyApp = join(bundleDirectory, 'Open Computer Use.app')
+    await rm(legacyApp, { recursive: true, force: true })
+    await symlink(basename(bundledApp), legacyApp, 'dir')
   }
 }

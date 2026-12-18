@@ -2,7 +2,7 @@
 // Replaces scripts/openclaw shell script.
 import { spawnAndProxy, commandAvailable, loadDotEnv } from './launcher.mjs'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, copyFileSync, existsSync, writeFileSync, renameSync, readdirSync, statSync, symlinkSync } from 'node:fs'
+import { mkdirSync, copyFileSync, existsSync, readFileSync, writeFileSync, renameSync, readdirSync, statSync, symlinkSync } from 'node:fs'
 import { resolve, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomInt } from 'node:crypto'
@@ -45,17 +45,21 @@ process.env.QWEN_AUDIO_AGENT_OPENCLAW_STATE_DIR = STATE_DIR
 process.env.QWEN_AUDIO_AGENT_OPENCLAW_WORKSPACE = WORKSPACE
 mkdirSync(STATE_DIR, { recursive: true })
 mkdirSync(WORKSPACE, { recursive: true })
-// ── managed (DashScope) OpenClaw ─────────────────────────────────────────────
+// ── managed OpenClaw ─────────────────────────────────────────────
 
 let managed = false
 const MODEL = (process.env.QWEN_AUDIO_AGENT_BACKEND_MODEL || '').toLowerCase()
+const reuseProvider = process.env.QWEN_AUDIO_AGENT_OPENCLAW_REUSE_PROVIDER
+const reuseKey = process.env.QWEN_AUDIO_AGENT_BACKEND_REUSE_API_KEY
+const hasVoiceModel = Boolean(reuseKey && reuseProvider && process.env.QWEN_AUDIO_AGENT_OPENCLAW_REUSE_BASE_URL)
+const managedModelKey = hasVoiceModel || Boolean(process.env.DASHSCOPE_API_KEY)
 const EXTERNAL_SERVICE = (
   process.env.QWEN_AUDIO_AGENT_BACKEND_OWNERSHIP === 'external'
 )
 if (
   !EXTERNAL_SERVICE
   && !process.env.OPENCLAW_CONFIG_PATH
-  && process.env.DASHSCOPE_API_KEY
+  && managedModelKey
   && MODEL
   && MODEL !== 'auto'
 ) {
@@ -64,12 +68,22 @@ if (
   const templatePath = join(ROOT, 'config', 'backends', 'openclaw', 'openclaw.json5')
   const configPath = join(cfgDir, 'openclaw.json5')
   mkdirSync(cfgDir, { recursive: true })
-  if (templatePath !== configPath) copyFileSync(templatePath, configPath)
+  const provider = hasVoiceModel ? reuseProvider : 'bailian'
+  if (hasVoiceModel) {
+    const template = readFileSync(templatePath, 'utf8')
+    writeFileSync(configPath, template
+      .replace('bailian: {', `${JSON.stringify(provider)}: {`)
+      .replace('QWEN_AUDIO_AGENT_OPENCLAW_BAILIAN_BASE_URL', 'QWEN_AUDIO_AGENT_OPENCLAW_REUSE_BASE_URL')
+      .replace('DASHSCOPE_API_KEY', 'QWEN_AUDIO_AGENT_BACKEND_REUSE_API_KEY')
+      .replace('anthropic-messages', 'openai-completions')
+      .replace('compat: { thinkingFormat: "openai" },', ''))
+  } else if (templatePath !== configPath) copyFileSync(templatePath, configPath)
   process.env.OPENCLAW_CONFIG_PATH = configPath
   const modelId = process.env.QWEN_AUDIO_AGENT_BACKEND_MODEL.includes('/')
     ? process.env.QWEN_AUDIO_AGENT_BACKEND_MODEL.split('/')[1] : process.env.QWEN_AUDIO_AGENT_BACKEND_MODEL
-  process.env.QWEN_AUDIO_AGENT_OPENCLAW_MODEL = `bailian/${modelId}`
+  process.env.QWEN_AUDIO_AGENT_OPENCLAW_MODEL = `${provider}/${modelId}`
   process.env.QWEN_AUDIO_AGENT_OPENCLAW_MODEL_ID = modelId
+  process.env.QWEN_AUDIO_AGENT_OPENCLAW_BAILIAN_BASE_URL ||= 'https://dashscope.aliyuncs.com/apps/anthropic'
 }
 
 // ── gateway-specific setup ───────────────────────────────────────────────────
@@ -160,7 +174,7 @@ async function runPackage() {
   await spawnAndProxy(binary, CLI_ARGS)
 }
 async function runManaged() {
-  if (!process.env.DASHSCOPE_API_KEY) fatal('Automatic OpenClaw setup requires DASHSCOPE_API_KEY.')
+  if (!managedModelKey) fatal('Automatic OpenClaw setup requires DASHSCOPE_API_KEY or a compatible voice reuse configuration.')
   if (!process.env.QWEN_AUDIO_AGENT_BACKEND_MODEL || MODEL === 'auto') {
     fatal('Automatic OpenClaw setup requires QWEN_AUDIO_AGENT_BACKEND_MODEL.')
   }

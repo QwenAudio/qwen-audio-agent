@@ -10,7 +10,12 @@ test('requests macOS microphone access once, then opens privacy settings if deni
     askForMediaAccess: async kind => { calls.push(kind); microphone = 'denied' },
   }
   const shell = { openExternal: async url => { calls.push(url) } }
-  const options = { systemPreferences, shell, getAccessibility: async () => 'granted' }
+  const options = {
+    systemPreferences,
+    shell,
+    getAccessibility: async () => 'granted',
+    onMicrophonePromptClosed: () => calls.push('prompt-closed'),
+  }
   assert.deepEqual(await desktopPermissionStatus('darwin', options), {
     microphone: { status: 'not-determined', action: 'request' },
     screen: { status: 'denied', action: 'request' },
@@ -19,9 +24,9 @@ test('requests macOS microphone access once, then opens privacy settings if deni
   const updated = await requestDesktopPermission('darwin', 'microphone', options)
   assert.deepEqual(updated.microphone, { status: 'denied', action: 'settings' })
   await requestDesktopPermission('darwin', 'microphone', options)
-  await requestDesktopPermission('darwin', 'accessibility', options)
   assert.deepEqual(calls, [
     'microphone',
+    'prompt-closed',
     'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
   ])
 })
@@ -55,25 +60,55 @@ test('requests Screen Recording through the host before falling back to System S
   assert.deepEqual(calls, [sources])
 })
 
-test('requests Accessibility through Open Computer Use and reads Screen Recording on the host', async () => {
+test('requests Screen Recording in the main app and only resets an invalid grant on retry', async () => {
+  let screen = 'denied'
   const calls = []
+  const options = {
+    systemPreferences: { getMediaAccessStatus: kind => kind === 'screen' ? screen : 'granted' },
+    getAccessibility: async () => 'granted',
+    requestScreenRecording: async () => { calls.push('request') },
+    resetScreenRecording: async () => { calls.push('reset') },
+    shell: { openExternal: async () => { calls.push('settings') } },
+  }
+  await requestDesktopPermission('darwin', 'screen', options)
+  assert.deepEqual(calls, ['request', 'settings'])
+
+  calls.length = 0
+  await requestDesktopPermission('darwin', 'screen', options, { retry: true })
+  assert.deepEqual(calls, ['reset', 'request', 'settings'])
+
+  calls.length = 0
+  screen = 'granted'
+  await requestDesktopPermission('darwin', 'screen', options, { retry: true })
+  assert.deepEqual(calls, [], 'A working grant from an earlier installation is preserved')
+})
+
+test('opens Accessibility settings immediately while the helper handles authorization', async () => {
+  const calls = []
+  let finishRequest
+  const nativeRequest = new Promise(resolve => { finishRequest = resolve })
   const options = {
     systemPreferences: { getMediaAccessStatus: () => 'granted' },
     getAccessibility: async request => {
-      if (request) calls.push('Open Computer Use')
-      return calls.length ? 'granted' : 'not-determined'
+      calls.push(request ? 'request' : 'read')
+      return request ? nativeRequest : 'not-determined'
     },
     shell: { openExternal: async pathname => { calls.push(pathname) } },
   }
   const before = await desktopPermissionStatus('darwin', options)
-  assert.deepEqual(before.screen, { status: 'granted', action: null })
   assert.deepEqual(before.accessibility, { status: 'not-determined', action: 'settings' })
-  const after = await requestDesktopPermission('darwin', 'accessibility', options)
-  assert.deepEqual(after.accessibility, { status: 'granted', action: null })
+  calls.length = 0
+
+  const pending = requestDesktopPermission('darwin', 'accessibility', options)
   assert.deepEqual(calls, [
-    'Open Computer Use',
     'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
-  ])
+    'request',
+  ], 'Opening Settings does not wait for a native permission check')
+  finishRequest('granted')
+  const after = await pending
+  assert.deepEqual(after.screen, { status: 'granted', action: null })
+  assert.deepEqual(after.accessibility, { status: 'granted', action: null })
+  assert.equal(calls.length, 2, 'The status returned by the native request needs no second check')
 })
 
 test('uses platform-specific permission controls and rejects unrecognized actions', async () => {

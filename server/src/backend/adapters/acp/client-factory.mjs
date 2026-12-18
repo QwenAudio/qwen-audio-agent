@@ -13,6 +13,7 @@ export function createAcpClient({ connection, ...options }) {
       cwd: connection.cwd,
       env: connection.env,
       prepare: connection.prepare,
+      configure: connection.configure,
     })
   }
   throw new AgentError(

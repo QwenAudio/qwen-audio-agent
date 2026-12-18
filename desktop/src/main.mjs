@@ -18,9 +18,11 @@ import {
   existsSync,
   readFileSync,
 } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { parseEnv } from 'node:util'
+import { parseEnv, promisify } from 'node:util'
 import {
   loadRuntimeEnvironment,
 } from '../../shared/runtime-environment.mjs'
@@ -73,6 +75,7 @@ import {
   realtimeSettingsConfiguration,
   realtimeSettingsChanged,
   updateSettingsContent,
+  validateBackendVoiceReuse,
 } from './settings-config.mjs'
 import { runtimePathEnvironment, userConfigDirectory } from '../../shared/runtime-paths.mjs'
 import { assertRealtimeFrontendModel } from '../../shared/realtime-provider-catalog.mjs'
@@ -172,9 +175,16 @@ const webRoot = resolve(sourceRoot, 'web/dist')
 const initialSettings = desktopSettingsStore.load()
 let desktopLanguage = initialSettings.language
 let desktopWakeWordEnabled = initialSettings.wakeWordEnabled
+
+function systemDesktopLanguage() {
+  // Chromium's locale may disagree with the macOS language preference.
+  const preferred = process.platform === 'darwin' ? app.getPreferredSystemLanguages()[0] : ''
+  return effectiveDesktopLanguage('auto', preferred || app.getLocale())
+}
+
 const desktopText = (text, params) => desktopTranslator(
   desktopLanguage,
-  app.getLocale(),
+  systemDesktopLanguage(),
 )(text, params)
 let configuredGatewayOrigin = validateAppUrl(initialSettings.gatewayUrl)
 let appOrigin = configuredGatewayOrigin
@@ -493,7 +503,7 @@ async function runtimeStatus(target = appOrigin) {
     realtimeConfigurationSignature: health?.realtimeConfigurationSignature || '',
     voiceConfigured: health?.voiceConfigured === true,
     realtimeConnection: health?.voiceClients?.realtime || null,
-    backend: health?.backend
+    backend: health?.backend && health.backend.enabled !== false
       ? {
           protocol: health.backend.kind || health.backend.protocol || null,
           label: health.backend.label || null,
@@ -503,6 +513,7 @@ async function runtimeStatus(target = appOrigin) {
           status: health.backend.status || null,
           code: health.backend.code || null,
           error: health.backend.error || null,
+          modelVerification: health.backend.modelVerification || null,
         }
       : null,
   }
@@ -568,7 +579,7 @@ async function loadQwenAudioAgent(window) {
       orbSkin: effectiveOrbSkin(settings.orbSkin),
       autoHideSeconds: settings.autoHideSeconds,
       wakeWordEnabled: settings.wakeWordEnabled,
-      language: effectiveDesktopLanguage(settings.language, app.getLocale()),
+      language: effectiveDesktopLanguage(settings.language, systemDesktopLanguage()),
       surfaceMode: desktopSurfaceMode,
       sessionId: desktopConversationSessionId,
     }))
@@ -585,7 +596,7 @@ function sendDesktopClientSettings(window, settings) {
     orbSkin: effectiveOrbSkin(settings.orbSkin),
     autoHideSeconds: settings.autoHideSeconds,
     wakeWordEnabled: settings.wakeWordEnabled,
-    language: effectiveDesktopLanguage(settings.language, app.getLocale()),
+    language: effectiveDesktopLanguage(settings.language, systemDesktopLanguage()),
   })
   computerUsePreview.renderFrame()
 }
@@ -616,10 +627,33 @@ function computerUseExecutable() {
   })
 }
 
+async function requestMacScreenRecording() {
+  app.focus({ steal: true })
+  const [major, minor] = process.getSystemVersion().split('.').map(Number)
+  if (app.isPackaged && (major > 12 || (major === 12 && minor >= 3))) {
+    try {
+      // ScreenCaptureKit can register the app even if the older CoreGraphics
+      // request used by desktopCapturer returns denied without a prompt.
+      const require = createRequire(import.meta.url)
+      const native = require(resolve(process.resourcesPath, 'runtime/native/screen-permission.node'))
+      await native.requestScreenRecording()
+      return
+    } catch (error) {
+      logger.warn('desktop.screen_permission_request_failed', { error })
+    }
+  }
+  // Electron requests permission in the host process on older systems.
+  await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 } })
+}
+
 const desktopPermissionOptions = {
   systemPreferences,
   desktopCapturer,
   shell,
+  requestScreenRecording: requestMacScreenRecording,
+  resetScreenRecording: app.isPackaged ? () => promisify(execFile)('/usr/bin/tccutil', [
+    'reset', 'ScreenCapture', 'ai.qwenaudio.agent',
+  ]) : undefined,
   getAccessibility: request => computerUseAccessibility(computerUseExecutable(), request).catch(error => {
     logger.warn('computer_use.accessibility_check_failed', { error })
     return 'unknown'
@@ -633,7 +667,7 @@ async function showComputerUsePermissions() {
     const permissions = await desktopPermissionStatus('darwin', desktopPermissionOptions)
     const owners = [
       ['screen', '屏幕录制 · Qwen Audio Agent'],
-      ['accessibility', '辅助功能 · Open Computer Use'],
+      ['accessibility', '辅助功能 · Qwen Audio Agent'],
     ]
     const missing = owners.filter(([kind]) => permissions[kind].action)
     const statusLabel = kind => desktopText({
@@ -812,7 +846,7 @@ function createSettingsWindow() {
       if (micToggleShortcutPaused) resumeMicToggleShortcut()
     }
   })
-  void window.loadFile(settingsPage)
+  void window.loadFile(settingsPage, { query: { systemLanguage: systemDesktopLanguage() } })
   return window
 }
 
@@ -1157,8 +1191,28 @@ ipcMain.handle('qwen-audio-agent:settings-permissions', event => {
 })
 
 ipcMain.handle('qwen-audio-agent:settings-permission-request', (event, kind) => {
+  const requestingWindow = settingsWindow
+  if (event.sender !== requestingWindow?.webContents) throw new Error('无权请求系统权限')
+  return requestDesktopPermission(process.platform, kind, {
+    ...desktopPermissionOptions,
+    onMicrophonePromptClosed: () => {
+      if (settingsWindow !== requestingWindow || requestingWindow.isDestroyed()) return
+      app.focus({ steal: true })
+      showSettings()
+    },
+  })
+})
+
+ipcMain.handle('qwen-audio-agent:settings-screen-permission-retry', event => {
   if (event.sender !== settingsWindow?.webContents) throw new Error('无权请求系统权限')
-  return requestDesktopPermission(process.platform, kind, desktopPermissionOptions)
+  return requestDesktopPermission(process.platform, 'screen', desktopPermissionOptions, { retry: true })
+})
+
+ipcMain.handle('qwen-audio-agent:settings-reveal-accessibility-helper', event => {
+  if (event.sender !== settingsWindow?.webContents) throw new Error('无权读取设置')
+  const executable = computerUseExecutable()
+  if (!executable) throw new Error(desktopText('无法找到桌面操作组件。'))
+  shell.showItemInFolder(resolve(executable, '../../..'))
 })
 
 ipcMain.handle('qwen-audio-agent:settings-open-assistant', event => {
@@ -1276,6 +1330,7 @@ async function applyDesktopSettings(settings) {
   const previous = desktopSettingsStore.load()
   const content = updateSettingsContent(current, settings, { scope: 'gateway', effectiveSettings: previous })
   const normalized = desktopSettingsStore.preview(settings)
+  if (!remote) validateBackendVoiceReuse(normalized)
   const modelCatalogs = remote ? undefined : desktopSettingsStore.modelCatalogs()
   const connection = await prepareDesktopGatewayConnection(target, {
     profileStore: desktopGatewayProfiles,
@@ -1305,10 +1360,12 @@ async function applyDesktopSettings(settings) {
   )
   const backendChanged = previous.agentProtocol !== normalized.agentProtocol
   const backendModelChanged = previous.backendModel !== normalized.backendModel
+  const backendReuseChanged = previous.backendVoiceReuse !== normalized.backendVoiceReuse
   const backendConnectionChanged = (
     previous.backendOwnership !== normalized.backendOwnership
     || previous.backendUrl !== normalized.backendUrl
     || previous.backendCredential !== normalized.backendCredential
+    || backendReuseChanged
   )
   const orbSkinChanged = previous.orbSkin !== normalized.orbSkin
   const autoHideChanged = (
@@ -1329,9 +1386,16 @@ async function applyDesktopSettings(settings) {
     || backendModelChanged
     || backendConnectionChanged
   )
+  if (!remote && connection.connected && gatewayChanged
+    && nextOrigin !== embeddedGateway?.origin && backendReuseChanged && normalized.backendVoiceReuse) {
+    throw new Error('当前 Gateway 由其他进程管理，请先停止它再切换后台凭据。')
+  }
   if (!remote && nextOrigin === borrowedGatewayOrigin && gatewayRuntimeChanged) {
     const borrowedHealth = await readDesktopGatewayHealth(borrowedGatewayOrigin)
     if (borrowedHealth) {
+      if (backendReuseChanged) {
+        throw new Error('当前 Gateway 由其他进程管理，请先停止它再切换后台凭据。')
+      }
       const nextEnvironment = desktopGatewayEnvironment({
         env: process.env,
         configured: parseEnv(content),

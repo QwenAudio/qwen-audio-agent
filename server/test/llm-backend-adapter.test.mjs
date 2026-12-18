@@ -50,6 +50,32 @@ function adapterOptions(fetchImpl) {
   }
 }
 
+test('reports model verification from actual backend calls without publishing provider error bodies', async t => {
+  let nextResponse = new Response('invalid_api_key key-for-this-test', { status: 401 })
+  let calls = 0
+  const client = createAgentClient({
+    protocol: 'llm',
+    backends: { llm: { baseUrl: 'https://example.test/v1', model: 'test-model', apiKey: 'key-for-this-test' } },
+    llmFetch: async () => { calls += 1; return nextResponse },
+  })
+  t.after(() => client.close())
+  assert.equal((await client.health()).ok, true)
+  assert.deepEqual(client.status().modelVerification, { state: 'untested' })
+  assert.equal(calls, 0, 'Health does not make a model request')
+
+  await assert.rejects(client.submit(work(1)), /401/)
+  assert.deepEqual(client.status().modelVerification, { state: 'failed', reason: 'credentials' })
+  assert.equal(JSON.stringify(client.status()).includes('key-for-this-test'), false)
+  assert.equal(client.status('unrelated-task').modelVerification, undefined)
+
+  nextResponse = Response.json({ choices: [{ message: { content: 'model verified' } }] })
+  assert.equal((await client.submit(work(2))).content, 'model verified')
+  assert.deepEqual(client.status().modelVerification, { state: 'verified' })
+  await assert.rejects(client.submit({}), /requires task id/)
+  assert.deepEqual(client.status().modelVerification, { state: 'verified' })
+  assert.equal(calls, 2)
+})
+
 test('LLM backend adapter satisfies the public BackendPort contract', async () => {
   await verifyBackendAdapterConformance({
     createFixture: ({ hold }) => {

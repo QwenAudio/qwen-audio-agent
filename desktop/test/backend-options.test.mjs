@@ -380,8 +380,8 @@ test('preserves an env-selected ACP backend without claiming it is ready', () =>
   }
 })
 
-test('does not offer unselected generic ACP even when its command is available', () => {
+test('offers an already configured generic ACP command even when another backend is selected', () => {
   const detection = report([backend({ id: 'acp', ready: true })])
-  assert.equal(backendOptionStates(detection).some(item => item.id === 'acp'), false)
-  assert.equal(backendSelectionAvailable(detection, 'acp'), false)
+  assert.equal(backendOptionStates(detection).some(item => item.id === 'acp'), true)
+  assert.equal(backendSelectionAvailable(detection, 'acp'), true)
 })

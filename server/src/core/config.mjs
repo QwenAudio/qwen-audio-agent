@@ -4,6 +4,7 @@ import {
   loadRuntimeEnvironment,
 } from '../../../shared/runtime-environment.mjs'
 import { defaultBackendWorkspace } from '../../../shared/runtime-paths.mjs'
+import { backendVoiceReuse, voiceReuseBackend, voiceReuseMarkerFromEnvironment } from '../../../shared/backend/voice-reuse.mjs'
 import {
   backendDefinition,
   backendNames,
@@ -126,22 +127,24 @@ export function resolveBackendModels(env = process.env) {
   ).trim()
   const common = configured.toLowerCase() === 'auto' ? '' : configured
   const name = backendModelName(common)
+  const reuseId = voiceReuseBackend(voiceReuseMarkerFromEnvironment(env))
+  const reuse = backendVoiceReuse(reuseId, env)
   return {
     common,
-    openCode: common ? `alibaba-cn/${name}` : '',
-    openClaw: common ? `bailian/${name}` : '',
+    openCode: common ? `${(reuseId === 'opencode' ? reuse?.provider : '') || 'alibaba-cn'}/${name}` : '',
+    openClaw: common ? `${reuse && reuseId === 'openclaw' && reuse.voiceProvider !== 'dashscope' ? reuse.managedProvider : 'bailian'}/${name}` : '',
     qoder: common,
     qwen: common,
-    minimax: common,
+    minimax: reuse && reuseId === 'minimax' ? `custom_provider:${reuse.managedProvider}/${name}` : common,
     kimi: common,
-    hermes: common,
-    codeBuddy: common,
+    hermes: reuse && reuseId === 'hermes' ? '' : common,
+    codeBuddy: reuse && reuseId === 'codebuddy' ? `custom-local:${name}` : common,
     codex: common,
     claude: common,
-    deepSeekHarness: String(
+    deepSeekHarness: reuse && reuseId === 'deepseek' ? JSON.stringify([reuse.managedProvider, name]) : String(
       common || env.DEEPSEEK_HARNESS_MODEL || '',
     ).trim(),
-    pi: common,
+    pi: reuse && reuseId === 'pi' ? `${reuse.managedProvider}/${name}` : common,
     muse: common,
     acp: common,
     llm: common,
@@ -178,6 +181,8 @@ const backendOwnership = configuredAgentProtocol
     })
   : 'owned'
 const backendModels = resolveBackendModels()
+const reusedCodex = backendVoiceReuse('codex', process.env)
+const reusedLlm = backendVoiceReuse('llm', process.env)
 const museArgs = resolveCommandArgs(process.env.MUSE_CODE_ARGS, 'MUSE_CODE_ARGS')
 const museConfiguredWorkspace = String(
   process.env.MUSE_CODE_WORKSPACE || '',
@@ -188,10 +193,10 @@ const museWorkspaceRoot = museConfiguredWorkspace
     ? museConfiguredWorkspace
     : resolve(root, museConfiguredWorkspace)
   : museHostWorkspace
-const managedOpenClawBailian = (
+const managedOpenClawModel = (
   configuredAgentProtocol === 'openclaw'
   && Boolean(backendModels.common)
-  && Boolean(process.env.DASHSCOPE_API_KEY)
+  && Boolean(process.env.DASHSCOPE_API_KEY || backendVoiceReuse('openclaw', process.env))
   && !process.env.OPENCLAW_CONFIG_PATH
 )
 const requestedBackendPermissionMode = String(
@@ -358,7 +363,7 @@ export const config = {
           process.env.OPENCLAW_COORDINATOR_AGENT,
           'voice-coordinator',
         )
-        || (managedOpenClawBailian ? 'qwen-audio-agent-backend' : '')
+        || (managedOpenClawModel ? 'qwen-audio-agent-backend' : '')
       ),
     },
     qoder: {
@@ -402,7 +407,7 @@ export const config = {
     codex: {
       model: String(backendModels.codex).trim(),
       modelUrl: (
-        process.env.CODEX_BASE_URL || ''
+        reusedCodex?.openAiUrl || process.env.CODEX_BASE_URL || ''
       ).replace(/\/+$/, ''),
       directory: resolveBackendWorkspace('codex'),
       cliPath: String(process.env.CODEX_ACP_BIN || '').trim(),
@@ -446,13 +451,15 @@ export const config = {
     llm: {
       model: String(backendModels.llm).trim(),
       baseUrl: String(
-        process.env.QWEN_AUDIO_AGENT_LLM_BASE_URL
+        reusedLlm?.openAiUrl
+        || process.env.QWEN_AUDIO_AGENT_LLM_BASE_URL
         || process.env.OPENAI_BASE_URL
         || process.env.DASHSCOPE_BASE_URL
         || defaultLlmBaseUrl(),
       ).trim().replace(/\/+$/, ''),
       apiKey: String(
-        process.env.QWEN_AUDIO_AGENT_LLM_API_KEY
+        reusedLlm?.apiKey
+        || process.env.QWEN_AUDIO_AGENT_LLM_API_KEY
         || process.env.DASHSCOPE_API_KEY
         || process.env.OPENAI_API_KEY
         || '',

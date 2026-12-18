@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { backendSetupCommandEnvironment } from '../../../shared/backend/environment.mjs'
 import { backendConfigurationAction } from '../../../shared/backend/onboarding.mjs'
 
 function appleScriptString(value) {
@@ -8,8 +9,9 @@ function appleScriptString(value) {
 function configurationLaunches(id, {
   env = process.env,
   platform = process.platform,
+  native = false,
 } = {}) {
-  const action = backendConfigurationAction(id, { env, platform })
+  const action = backendConfigurationAction(id, { env, platform, native })
   if (!action || action.kind !== 'terminal') return []
   const command = action.command
   if (platform === 'darwin') {
@@ -48,8 +50,9 @@ export async function openBackendConfiguration(id, {
   env = process.env,
   platform = process.platform,
   spawnImpl = spawn,
+  native = false,
 } = {}) {
-  const launches = configurationLaunches(id, { env, platform })
+  const launches = configurationLaunches(id, { env, platform, native })
   if (!launches.length) throw new Error('该后台 Agent 没有可用的配置入口')
   return new Promise((resolve, reject) => {
     const attempt = index => {
@@ -61,6 +64,7 @@ export async function openBackendConfiguration(id, {
       let child
       try {
         child = spawnImpl(launch.command, launch.args, {
+          env: backendSetupCommandEnvironment(process.env),
           detached: true,
           stdio: 'ignore',
           windowsHide: false,

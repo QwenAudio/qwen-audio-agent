@@ -28,6 +28,18 @@ test('builds fixed backend-owned configuration commands', () => {
   assert.match(codebuddy.args.join(' '), /codebuddy/)
 })
 
+test('OpenCode retains its other-provider login when DashScope reuse is active', () => {
+  const env = {
+    AGENT_PROTOCOL: 'opencode',
+    QWEN_AUDIO_AGENT_BACKEND_MODEL: 'qwen3.7-plus',
+    QWEN_AUDIO_AGENT_BAILIAN_REUSE_BACKEND: 'opencode',
+    QWEN_AUDIO_REALTIME_API_KEY: 'test-key',
+  }
+  assert.equal(configurationLaunch('opencode', { env, platform: 'darwin' }), null)
+  const native = configurationLaunch('opencode', { env, platform: 'darwin', native: true })
+  assert.equal(native.action.command, 'opencode auth login')
+})
+
 test('maps trusted configuration actions on Linux and Windows', () => {
   const linux = configurationLaunch('deepseek', {
     env: {},

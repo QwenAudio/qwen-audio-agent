@@ -6,8 +6,12 @@ import { computerUseLauncher } from '../../shared/computer-use-launcher.mjs'
 
 const run = promisify(execFile)
 
+export function macComputerUseBundle(directory) {
+  return join(directory, 'Qwen Audio Agent.app')
+}
+
 export function macComputerUseExecutable(directory) {
-  return join(directory, 'Open Computer Use.app', 'Contents', 'MacOS', 'OpenComputerUse')
+  return join(macComputerUseBundle(directory), 'Contents', 'MacOS', 'OpenComputerUse')
 }
 
 export function desktopComputerUseExecutable({ platform, packaged, resourcesPath, sourceRoot }) {

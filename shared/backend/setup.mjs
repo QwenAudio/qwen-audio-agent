@@ -12,6 +12,9 @@ import {
 } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { inspectBackendRuntimePackage } from './runtime-package.mjs'
+import { usesAutomaticBackendConfiguration } from './onboarding.mjs'
+import { backendVoiceReuse } from './voice-reuse.mjs'
+import { backendSetupCommandEnvironment } from './environment.mjs'
 import {
   backendDefinition,
   backendNames,
@@ -115,9 +118,17 @@ function versionAtLeast(actual, minimum) {
   return true
 }
 
+function versionProbeEnvironment(env) {
+  return {
+    ...backendSetupCommandEnvironment(env),
+    MUSE_NO_AUTO_UPDATE: '1',
+    MUSE_LAUNCHER_INSTALL: '0',
+  }
+}
+
 function defaultReadVersion(command, { env, platform }) {
   const result = spawnSync(windowsShellCommand(command, platform), ['--version'], {
-    env,
+    env: versionProbeEnvironment(env),
     encoding: 'utf8',
     timeout: 5000,
     shell: platform === 'win32',
@@ -144,7 +155,7 @@ function defaultReadVersionAsync(command, {
     let child
     try {
       child = spawn(windowsShellCommand(command, platform), ['--version'], {
-        env,
+        env: versionProbeEnvironment(env),
         windowsHide: true,
         shell: platform === 'win32',
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -335,7 +346,8 @@ function inspectBackend(id, {
   if (!spec) throw new Error(`后台 ${id} 缺少 setup 配置`)
   if (spec.integration === 'llm') {
     const apiKey = clean(
-      env.QWEN_AUDIO_AGENT_LLM_API_KEY
+      backendVoiceReuse(id, env)?.apiKey
+      || env.QWEN_AUDIO_AGENT_LLM_API_KEY
       || env.DASHSCOPE_API_KEY
       || env.OPENAI_API_KEY,
     )
@@ -382,12 +394,8 @@ function inspectBackend(id, {
   const runtime = runtimeEnvironment
     ? clean(env[runtimeEnvironment] || 'auto').toLowerCase()
     : ''
-  const automaticBailian = (
-    ['opencode', 'openclaw'].includes(id)
-    && Boolean(clean(env.DASHSCOPE_API_KEY))
-    && Boolean(clean(env.QWEN_AUDIO_AGENT_BACKEND_MODEL))
-    && clean(env.QWEN_AUDIO_AGENT_BACKEND_MODEL).toLowerCase() !== 'auto'
-  )
+  const voiceReuse = backendVoiceReuse(id, env)
+  const automaticConfiguration = usesAutomaticBackendConfiguration(id, env)
   // 桌面版运行时不做 npx 自动部署，检测同样关闭 managed 回退分支。
   const installedOnly = clean(env.QWEN_AUDIO_AGENT_DESKTOP_INSTALLED_ONLY) === '1'
   let backend = explicitRuntime(id, env, find)
@@ -414,7 +422,7 @@ function inspectBackend(id, {
       && runtime === 'auto'
     ) {
       const npx = find('npx')
-      if (npx && automaticBailian) {
+      if (npx && automaticConfiguration) {
         backend = {
           ready: true,
           source: 'managed',
@@ -442,10 +450,13 @@ function inspectBackend(id, {
     }
   }
 
-  if (backend.ready && id !== 'opencode' && spec.minimumVersion) {
+  if (backend.ready && id !== 'opencode' && (spec.minimumVersion || spec.voiceReuseMinimumVersion)) {
     const version = readVersion(backend.path)
     backend.version = version
-    if (!versionAtLeast(version, spec.minimumVersion)) {
+    if (spec.voiceReuseMinimumVersion) {
+      backend.voiceReuseAvailable = versionAtLeast(version, spec.voiceReuseMinimumVersion)
+    }
+    if (spec.minimumVersion && !versionAtLeast(version, spec.minimumVersion)) {
       backend.ready = false
       backend.issue = version
         ? `${definition.label} ${version} 低于最低版本 ${spec.minimumVersion}`
@@ -472,7 +483,7 @@ function inspectBackend(id, {
     integration: spec.integration,
     configuration: id === 'acp'
       ? 'command-managed'
-      : automaticBailian ? 'automatic-bailian' : 'preserved',
+      : voiceReuse ? 'automatic-voice' : automaticConfiguration ? 'automatic-bailian' : 'preserved',
     authentication: 'backend-managed',
     issues,
     platform,
@@ -516,13 +527,11 @@ export async function inspectBackendSetupsAsync({
     readVersion: () => '',
   })
   const commands = [...new Set(preliminary.backends
-    .filter(item => (
-      (item.id === 'opencode' && item.backend.source === 'installed')
-      || (
-        item.id !== 'opencode'
-        && Boolean(backendDefinition(item.id)?.setup?.minimumVersion)
-      )
-    ))
+    .filter(item => {
+      if (item.id === 'opencode') return item.backend.source === 'installed'
+      const setup = backendDefinition(item.id)?.setup
+      return Boolean(setup?.minimumVersion || setup?.voiceReuseMinimumVersion)
+    })
     .map(item => item.backend.path)
     .filter(Boolean))]
   const versions = new Map(await Promise.all(commands.map(async command => [
@@ -573,7 +582,9 @@ export function formatBackendSetup(report) {
       ? [
           backendText(item),
           integrationText(item),
-          item.configuration === 'automatic-bailian'
+          item.configuration === 'automatic-voice'
+            ? '自动复用当前语音 API Key 与后台模型'
+            : item.configuration === 'automatic-bailian'
             ? '自动配置百炼 API Key 与后台模型'
             : item.configuration === 'api'
               ? '无会话历史、无工具的纯文本 LLM'

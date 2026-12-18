@@ -34,8 +34,13 @@ Gateway. Open Computer Use draws the cursor in the target app. The window previe
 directly beneath it. Its header uses the selected orb palette and shows a pointer icon and the current
 action. Closing it keeps the task running. Reopen it from the orb controls or the conversation header.
 Choose **Computer Use Permissions…** from the Qwen Audio Agent menu bar icon to check both permissions.
-In System Settings, grant **Screen Recording** to **Qwen Audio Agent** and **Accessibility** to
-**Open Computer Use**. Qwen Audio Agent captures the target window for both the live preview and
+In System Settings, grant **Screen Recording** and **Accessibility** to **Qwen Audio Agent**.
+Click **Enable Accessibility** in the setup guide to open the system Accessibility pane directly.
+If the app is missing from the list or still reports that permission is missing after you turn the switch on,
+expand the troubleshooting section and use **Show component in Finder** to locate the component.
+Add it using **+** in the system pane. For a stale grant after an upgrade, first remove the old component
+entry, which may appear as **Open Computer Use** or **Qwen Audio Agent**.
+Qwen Audio Agent captures the target window for both the live preview and
 the agent’s screenshots. The agent can request a screenshot while the preview is closed.
 
 ## Backend Agent Connection

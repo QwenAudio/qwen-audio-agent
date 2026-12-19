@@ -2039,7 +2039,7 @@ test('can expose permission context before its response queue becomes idle', asy
     '<permission_request>operation=test</permission_request>',
     'permission',
     { authorizationId: 'permission-1' },
-    { route: 'respond', contextTiming: 'immediate' },
+    { route: 'respond', contextTiming: 'immediate', instructions: null },
   )
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(sent.map(event => event.type), ['conversation.item.create'])
@@ -2056,6 +2056,7 @@ test('can expose permission context before its response queue becomes idle', asy
   })
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(sent[1].type, 'response.create')
+  assert.equal(Object.hasOwn(sent[1].response, 'instructions'), false)
   frontend.handleLifecycle({
     type: 'response.created',
     response: { id: 'response-permission' },

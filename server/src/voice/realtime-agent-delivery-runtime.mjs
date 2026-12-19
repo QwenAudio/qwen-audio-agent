@@ -51,7 +51,7 @@ export class RealtimeAgentDeliveryRuntime {
       {
         route: delivery.mode,
         injectContext,
-        instructions: delivery.presentation?.instructions || '',
+        instructions: delivery.presentation?.instructions,
         allowTools: delivery.presentation?.allowTools === true,
         contextTiming: delivery.presentation?.contextTiming || 'response',
         shouldRespond: shouldDeliver,

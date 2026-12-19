@@ -1118,6 +1118,20 @@ test('pending permission tool exposure and input-busy retry use the production c
     id: 'auth_1', status: 'pending', summary: 'read a file',
   } })
   await until(() => f.deliveries.some(delivery => delivery.origin === 'permission'))
+  const permissionDelivery = f.deliveries.find(delivery => delivery.origin === 'permission')
+  assert.equal(permissionDelivery.text, [
+    '<permission_request>',
+    'permission_id=auth_1',
+    `task_id=${task.id}`,
+    'recipient=customer; state=waiting_for_customer; nothing_is_completed_by_this_request',
+    'kind=authorization',
+    'operation=read a file',
+    'allowed_decisions=task,always,reject',
+    'response_guidance=这是后台 Agent 的权限请求。自然、简短地说明待执行的工作，并询问用户是否同意授权此任务及其后续操作。不要规定具体回答方式，也不要提供或要求复述固定口令。不要调用工具或朗读内部字段，等待用户回答',
+    '</permission_request>',
+  ].join('\n'))
+  assert.equal(permissionDelivery.settings.instructions, null)
+  assert.equal(permissionDelivery.settings.contextTiming, 'immediate')
   assert.ok(f.updates.at(-1).context.frontend.capabilities.includes('permission.respond'))
   assert.doesNotThrow(() => f.emit({ type: 'error', __voiceOrigin: 'permission', error: { message: 'input busy' } }))
   assert.equal(h.manager.get(task.id).authorization.status, 'pending')
@@ -1265,6 +1279,9 @@ for (const [kind, request] of [['permission', 'a permission request'], ['input',
       speak(f, 'talk-on', '顺便说说今天几号')
       reply('reply')
       await pending.ask()
+      if (kind === 'input') {
+        assert.match(f.deliveries.find(delivery => delivery.origin === 'backend-input')?.settings.instructions, /update_agent_task/u)
+      }
       const early = await pending.answer('early')
       if (!fullDuplex) {
         assert.equal(early.status, pending.accepted)

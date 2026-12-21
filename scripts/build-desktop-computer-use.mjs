@@ -35,6 +35,9 @@ export async function buildDesktopComputerUse(root, { universal = false } = {}) 
       sources = await mkdtemp(join(tmpdir(), 'qwa-open-computer-use-'))
       run('git', ['init', '--quiet'], sources)
       run('git', ['fetch', '--quiet', '--depth=1', upstream, revision], sources)
+      // All targets in the pinned Package.swift live here. Documentation
+      // archives use Git LFS and are not inputs to the desktop helper.
+      run('git', ['sparse-checkout', 'set', '--cone', 'apps', 'packages', 'experiments'], sources)
       run('git', ['checkout', '--quiet', '--detach', 'FETCH_HEAD'], sources)
       run('git', ['apply', '--whitespace=nowarn', patchFile], sources)
 

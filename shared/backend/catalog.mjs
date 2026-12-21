@@ -298,7 +298,7 @@ const definitions = new Map([
   }],
   ['deepseek', {
     id: 'deepseek',
-    label: 'Deepseek Harness',
+    label: 'DeepSeek Harness',
     workspaceEnvironment: 'DEEPSEEK_HARNESS_WORKSPACE',
     // skills.sh 暂无 dsh 专属安装器，将来支持后改为对应 installer 即可；
     // 当前 dsh 读开放标准目录 ~/.agents/skills，已可被动受益。

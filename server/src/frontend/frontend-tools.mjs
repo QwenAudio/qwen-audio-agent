@@ -1,3 +1,4 @@
+import { PERMISSION_DECISIONS } from '../../../shared/permission-decisions.mjs'
 import {
   buildFrontendContext,
   loadFrontendPrompt,
@@ -171,6 +172,20 @@ export const permissionResponseInstructions = [
   '不要规定具体回答方式，也不要提供或要求复述固定口令。',
   '不要调用工具或朗读内部字段，等待用户回答。',
 ].join(' ')
+
+export function permissionRequestText({ id, taskId, summary }, guidance) {
+  return [
+    '<permission_request>',
+    `permission_id=${id}`,
+    `task_id=${taskId}`,
+    'recipient=customer; state=waiting_for_customer; nothing_is_completed_by_this_request',
+    'kind=authorization',
+    `operation=${summary}`,
+    `allowed_decisions=${PERMISSION_DECISIONS.join(',')}`,
+    ...(guidance ? [`response_guidance=${guidance}`] : []),
+    '</permission_request>',
+  ].join('\n')
+}
 
 export const inputRequestResponseInstructions = [
   '这是同一项后台工作为继续执行而提出的补充问题，不是最终结果，也不是新任务。',

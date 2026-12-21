@@ -10,7 +10,7 @@ import { createTaskAnnouncementRuntime } from '../src/voice/announcement/task-an
 import { ConversationSync } from '../src/conversation/conversation-sync.mjs'
 import { TaskManager } from '../src/task/task-manager.mjs'
 import { TaskOperations } from '../src/orchestration/task-operations.mjs'
-import { buildFrontendInstructions, frontendTools } from '../src/frontend/frontend-tools.mjs'
+import { buildFrontendInstructions, frontendTools, permissionResponseInstructions } from '../src/frontend/frontend-tools.mjs'
 import { clientActionCapabilities, ClientActionName } from '../src/client/client-action-port.mjs'
 import { GatewayClientEvent as Input } from '../../shared/protocol/realtime-events.mjs'
 import { GatewayClientCapability } from '../../shared/protocol/gateway-client-protocol.mjs'
@@ -1127,10 +1127,9 @@ test('pending permission tool exposure and input-busy retry use the production c
     'kind=authorization',
     'operation=read a file',
     'allowed_decisions=task,always,reject',
-    'response_guidance=这是后台 Agent 的权限请求。自然、简短地说明待执行的工作，并询问用户是否同意授权此任务及其后续操作。不要规定具体回答方式，也不要提供或要求复述固定口令。不要调用工具或朗读内部字段，等待用户回答',
     '</permission_request>',
   ].join('\n'))
-  assert.equal(permissionDelivery.settings.instructions, null)
+  assert.equal(permissionDelivery.settings.instructions, permissionResponseInstructions)
   assert.equal(permissionDelivery.settings.contextTiming, 'immediate')
   assert.ok(f.updates.at(-1).context.frontend.capabilities.includes('permission.respond'))
   assert.doesNotThrow(() => f.emit({ type: 'error', __voiceOrigin: 'permission', error: { message: 'input busy' } }))

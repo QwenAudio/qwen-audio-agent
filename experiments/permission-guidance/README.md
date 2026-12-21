@@ -33,7 +33,7 @@ QWAUDIO_CONFIG_DIR=/path/to/local-config-directory \
 node experiments/permission-guidance/analyze.mjs /path/to/output/trials.jsonl
 ```
 
-需要 `say`、`ffmpeg` 和 Node.js 22。`ab.mjs` 会生成可复用的 WAV、PCM、逐次结果 JSONL 与不含凭据的清单。顺序均衡复测的原始结果在 `results/2026-12-14-balanced/`；初测在 `results/2026-12-14/`。各目录包含六条 WAV、`manifest.json` 和 `trials.jsonl`。
+需要 `say`、`ffmpeg` 和 Node.js 22。`ab.mjs` 会生成可复用的 WAV、PCM、逐次结果 JSONL 与不含凭据的清单。顺序均衡复测的原始结果在 `results/2026-12-14-balanced/`；初测在 `results/2026-12-14/`。两轮各自保留 `manifest.json` 和 `trials.jsonl`，六条完全相同的输入 WAV 统一放在 `results/2026-12-14-balanced/audio/`。
 
 ## 隔离前端链路回归
 

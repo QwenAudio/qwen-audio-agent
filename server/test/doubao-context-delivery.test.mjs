@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { RealtimeFrontend } from '../src/voice/realtime-provider.mjs'
+import { RealtimeAgentDeliveryRuntime } from '../src/voice/realtime-agent-delivery-runtime.mjs'
+import { createRealtimeTaskPresentation } from '../src/voice/realtime-task-presentation.mjs'
 import { doubaoSeeduplexProvider } from '../src/voice/providers/doubao-seeduplex.mjs'
 
 const tick = () => new Promise(resolve => setImmediate(resolve))
@@ -66,6 +68,27 @@ test('Doubao preserves permission identity even when its spoken question is skip
   assert.equal(sent[0].type, 'conversation.item.create')
   assert.match(sent[0].items[0].content[0].text, /permission_id=auth_1/)
   assert.match(sent[0].items[0].content[0].text, /task_id=task_2/)
+})
+
+test('Doubao does not commit a task permission question answered before its turn', async t => {
+  const { frontend, sent } = fixture(t)
+  const getFrontend = () => frontend
+  const presentation = createRealtimeTaskPresentation({
+    getFrontend,
+    deliveryRuntime: new RealtimeAgentDeliveryRuntime({ getFrontend }),
+  })
+  let pending = true
+  frontend.activeResponses.add('previous')
+  const reply = presentation.presentRequest('permission', {
+    id: 'task_2', authorization: { id: 'auth_1', summary: 'read system memory' },
+  }, { shouldDeliver: () => pending })
+  await tick()
+  assert.deepEqual(sent.map(message => message.type), ['conversation.item.create'])
+  assert.match(sent[0].items[0].content[0].text, /permission_id=auth_1/)
+  pending = false
+  frontend.handleLifecycle({ type: 'response.done', response: { id: 'previous', status: 'completed' } })
+  assert.equal((await reply).skipped, true)
+  assert.equal(sent.length, 1)
 })
 
 test('Doubao asynchronous announcement preserves context separately from reply guidance', async t => {

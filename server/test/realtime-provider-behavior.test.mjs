@@ -5,6 +5,9 @@ import test from 'node:test'
 import { WebSocketServer } from 'ws'
 import { config } from '../src/core/config.mjs'
 import { RealtimeFrontend } from '../src/voice/realtime-provider.mjs'
+import { RealtimeAgentDeliveryRuntime } from '../src/voice/realtime-agent-delivery-runtime.mjs'
+import { createRealtimeTaskPresentation } from '../src/voice/realtime-task-presentation.mjs'
+import { permissionResponseInstructions } from '../src/frontend/frontend-tools.mjs'
 import { RealtimeProviderSession } from '../src/voice/realtime-provider-session.mjs'
 import { defaultRealtimeProviderRegistry } from '../src/voice/providers/registry.mjs'
 import {
@@ -407,6 +410,46 @@ for (const { key, model, provider } of cases) {
       assert.ok(identity >= 0)
       assert.ok(JSON.stringify(peer.messages[identity]).includes('job_1'))
     })
+
+    if (!nativeDelegation && defaultRealtimeProviderRegistry.resolve(key).capabilities?.clientResponses !== false) {
+      await t.test('task permission delivery injects the identity and triggers one spoken question', async t => {
+        const { frontend, peer, flush } = await connect(t, key)
+        const getFrontend = () => frontend
+        const presentation = createRealtimeTaskPresentation({
+          getFrontend,
+          deliveryRuntime: new RealtimeAgentDeliveryRuntime({ getFrontend }),
+        })
+        const outcome = await presentation.presentRequest('permission', {
+          id: 'task_2', authorization: { id: 'auth_1', summary: 'read system memory' },
+        })
+        await flush()
+        assert.equal(outcome.completed, true)
+        assert.equal(peer.replies, 1)
+        const messages = peer.messages.filter(message => JSON.stringify(message).includes('permission_id=auth_1'))
+        assert.equal(messages.length, 1)
+        const envelope = JSON.stringify(messages[0])
+        assert.match(envelope, /task_id=task_2/)
+        assert.match(envelope, /state=waiting_for_customer/)
+        assert.match(envelope, /operation=read system memory/)
+        assert.match(envelope, /allowed_decisions=task,always,reject/)
+        if (key === 'dashscope') {
+          assert.ok(envelope.includes(`response_guidance=${permissionResponseInstructions}`))
+          const { response } = peer.messages.find(message => message.type === 'response.create')
+          assert.equal(response.tool_choice, 'none')
+          assert.equal(Object.hasOwn(response, 'instructions'), false)
+        } else {
+          assert.doesNotMatch(envelope, /response_guidance=/)
+          if (key === 'doubao-seeduplex') {
+            const commits = peer.messages.filter(message => message.type === 'speech_text_buffer.commit')
+            assert.deepEqual(commits.map(message => message.text), [permissionResponseInstructions])
+          }
+          if (key === 'openai-realtime') {
+            const { response } = peer.messages.find(message => message.type === 'response.create')
+            assert.equal(response.instructions, permissionResponseInstructions)
+          }
+        }
+      })
+    }
 
     await t.test('cancel releases the response slot and the next turn can complete', async t => {
       const { frontend, peer, events, flush } = await connect(t, key)

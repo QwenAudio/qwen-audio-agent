@@ -33,6 +33,7 @@ const CAPABILITY_FLAGS = [
   'requiresResponseCreated',
   'responseMetadataCorrelation',
   'perResponseInstructions',
+  'permissionGuidanceInEnvelope',
   'conversationItemIdEcho',
   'acknowledgesConversationItems',
   'sessionOutputVoice',

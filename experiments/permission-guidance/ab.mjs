@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import WebSocket from 'ws'
 import { dashscopeProvider } from '../../server/src/voice/providers/dashscope.mjs'
-import { buildFrontendInstructions, frontendTools, permissionResponseInstructions,
+import { buildFrontendInstructions, frontendTools, permissionRequestText, permissionResponseInstructions,
   PERMISSION_RESPONSE_CAPABILITY } from '../../server/src/frontend/frontend-tools.mjs'
 
 const cases = [
@@ -54,17 +54,9 @@ function synthesize(item) {
 }
 
 function envelope(item, arm, index) {
-  return [
-    '<permission_request>',
-    `permission_id=permission_eval_${index}`,
-    `task_id=task_eval_${index}`,
-    'recipient=customer; state=waiting_for_customer; nothing_is_completed_by_this_request',
-    'kind=authorization',
-    `operation=${item.operation}`,
-    'allowed_decisions=task,always,reject',
-    ...(arm === 'envelope_guidance' ? [`response_guidance=${guidance}`] : []),
-    '</permission_request>',
-  ].join('\n')
+  return permissionRequestText({
+    id: `permission_eval_${index}`, taskId: `task_eval_${index}`, summary: item.operation,
+  }, arm === 'envelope_guidance' ? guidance : undefined)
 }
 
 function grade(item, events) {

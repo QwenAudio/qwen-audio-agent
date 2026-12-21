@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
@@ -96,8 +97,8 @@ export class ComputerUsePreview {
 
   async startSocket() {
     // A short path fits sockaddr_un even when Darwin's per-user TMPDIR is long.
-    const directory = await mkdtemp('/tmp/qwa-cua-')
-    const path = join(directory, 'events.sock')
+    const directory = process.platform === 'win32' ? null : await mkdtemp('/tmp/qwa-cua-')
+    const path = directory ? join(directory, 'events.sock') : `\\\\.\\pipe\\qwa-cua-${randomUUID()}`
     const server = createServer(socket => this.connect(socket))
     try {
       await new Promise((resolve, reject) => {
@@ -110,7 +111,7 @@ export class ComputerUsePreview {
       server.on('error', error => this.logger.warn('computer_use.preview_socket_failed', { error }))
       return path
     } catch (error) {
-      await rm(directory, { recursive: true, force: true })
+      if (directory) await rm(directory, { recursive: true, force: true })
       throw error
     }
   }

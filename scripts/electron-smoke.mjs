@@ -20,9 +20,14 @@ const child = spawn(executable, [fixture], {
 })
 let stdout = ''
 let stderr = ''
-child.stdout.on('data', chunk => { stdout += chunk })
-child.stderr.on('data', chunk => { stderr += chunk })
+// Bound startup and each fixture separately. Several fixtures exercise real
+// polling intervals; their cumulative duration is not a stalled renderer.
 const timer = setTimeout(() => child.kill('SIGKILL'), 20_000)
+child.stdout.on('data', chunk => {
+  stdout += chunk
+  if (chunk.includes('QWEN_AUDIO_DESKTOP_SMOKE_STAGE ')) timer.refresh()
+})
+child.stderr.on('data', chunk => { stderr += chunk })
 const [code, signal] = await new Promise(resolvePromise => {
   child.once('error', error => {
     stderr += error.stack || error.message

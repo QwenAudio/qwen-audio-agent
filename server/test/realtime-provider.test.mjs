@@ -16,7 +16,7 @@ import {
 import { validateRealtimeProvider } from '../src/voice/providers/registry.mjs'
 import { permissionResponseGate } from '../src/voice/realtime-session-runtime.mjs'
 import { buildFrontendToolContext } from '../src/frontend/tools/frontend-tool-context.mjs'
-import { inputRequestResponseInstructions } from '../src/frontend/frontend-tools.mjs'
+import { inputRequestResponseInstructions, permissionResponseInstructions } from '../src/frontend/frontend-tools.mjs'
 import {
   DASHSCOPE_AUDIO_30_REALTIME_MODEL,
   DASHSCOPE_AUDIO_31_REALTIME_MODEL,
@@ -1221,12 +1221,14 @@ test('builds cache-friendly policy, identity, memory and reconnect context', () 
   assert.match(permissionText, /permission_id=permission-one/)
   assert.match(permissionText, /task_id=task_42/)
   assert.doesNotMatch(permissionText, /authorization_id/)
-  assert.match(permission.response.instructions, /自然、简短地说明待执行的工作/)
-  assert.match(permission.response.instructions, /是否同意授权/)
-  assert.doesNotMatch(permission.response.instructions, /用一句完整的话/)
-  assert.match(permission.response.instructions, /不要提供或要求复述固定口令/)
-  assert.doesNotMatch(permission.response.instructions, /后续权限会自动允许/)
-  assert.doesNotMatch(permission.response.instructions, /必须明确告诉用户/)
+  assert.ok(permissionText.includes(`response_guidance=${permissionResponseInstructions}`))
+  assert.equal(Object.hasOwn(permission.response, 'instructions'), false)
+  assert.match(permissionText, /自然、简短地说明待执行的工作/)
+  assert.match(permissionText, /是否同意授权/)
+  assert.doesNotMatch(permissionText, /用一句完整的话/)
+  assert.match(permissionText, /不要提供或要求复述固定口令/)
+  assert.doesNotMatch(permissionText, /后续权限会自动允许/)
+  assert.doesNotMatch(permissionText, /必须明确告诉用户/)
 })
 
 test('refreshes live session instructions after frontend context changes', async () => {
@@ -2056,6 +2058,7 @@ test('can expose permission context before its response queue becomes idle', asy
   })
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(sent[1].type, 'response.create')
+  assert.equal(Object.hasOwn(sent[1].response, 'instructions'), false)
   frontend.handleLifecycle({
     type: 'response.created',
     response: { id: 'response-permission' },
@@ -2695,6 +2698,7 @@ test('the Qwen provider exposes its supported realtime capabilities', () => {
     requiresResponseCreated: true,
     responseMetadataCorrelation: false,
     perResponseInstructions: true,
+    permissionGuidanceInEnvelope: true,
     sessionOutputVoice: true,
     conversationItemIdEcho: true,
     acknowledgesConversationItems: true,
@@ -2726,6 +2730,7 @@ test('per-response instructions require explicit provider opt-in', () => {
   })
 
   assert.equal(frontend.capabilities.perResponseInstructions, false)
+  assert.equal(frontend.capabilities.permissionGuidanceInEnvelope, false)
   assert.equal(frontend.capabilities.sessionOutputVoice, false)
 })
 

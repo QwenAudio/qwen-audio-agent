@@ -37,6 +37,7 @@ createGatewayApplication({
 - `connectionMessages()` 在 WebSocket 打开后、`session.update` 之前发送原始握手帧。
 - 其余事件通过 `encodeOutgoing()` 与 `normalizeIncoming()` 转换，Gateway 的工具调用、任务和客户端协议保持不变。
 - 不支持临时回复指令的协议可实现 `responseInstructionsItem(response)`，将内部回复指令转为普通对话项。Gateway 等待确认后调用 `responseCreate(response)`，后者负责去掉上游不支持的参数。此时 `perResponseInstructions` 为 `false`，指令会进入会话历史。
+- 默认通过本轮指令引导权限播报。`permissionGuidanceInEnvelope: true` 将引导放进权限消息的 `response_guidance`。启用时，Provider 的 `buildResultInjection(content, { origin })` 在 `origin === 'permission'` 时应保留协议需要的回复触发参数，不要套用任务完成提示。当前仅 DashScope Realtime 启用。
 - `conversationItemCreate(item, { contextOnly })` 区分上下文投递和用户交互输入。对于消息项，`contextOnly: true` 必须写入上下文且不触发回复，不能只缓存到下一次 `responseCreate`；用户主动发送文本或文件时，Gateway 传入 `false`。工具回执仍遵循供应商原生的续答语义。
 - `automaticUserResponses: true` 表示真实用户消息项会触发原生回复，无需 `response.create`（Qwen Live），默认关闭；不意味着可以把上下文更新作为用户请求发送。
 - `contextOnlyItems: false` 禁止把用户消息项当作静默上下文注入，避免服务将其视为新输入；默认开启。Qwen Live 关闭此能力，历史通过建连提示词恢复。

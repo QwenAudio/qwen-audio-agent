@@ -12,6 +12,8 @@ import {
   realtimeStatusLabel,
 } from './realtime-status.mjs'
 import { realtimeSettingsValues } from '../../shared/realtime-provider-definitions.mjs'
+import { backendDefinition } from '../../shared/backend/catalog.mjs'
+import { backendVoiceConnection, voiceReuseBackend } from '../../shared/backend/voice-reuse.mjs'
 import { createRealtimeSettingsForm } from './realtime-settings-form.mjs'
 import { updaterButtonState, updaterStatusText } from './update-status.mjs'
 import { isLoopbackUrl } from './security.mjs'
@@ -47,9 +49,22 @@ const backendPickerPopover = document.querySelector('#backend-picker-popover')
 const backendPickerName = document.querySelector('#backend-picker-name')
 const backendPickerStatus = document.querySelector('#backend-picker-status')
 const backendPickerEmpty = document.querySelector('#backend-picker-empty')
+const backendInstallStatus = document.querySelector('#backend-install-status')
+const backendInstallTitle = document.querySelector('#backend-install-title')
+const backendInstallDetail = document.querySelector('#backend-install-detail')
+const backendInstallRetry = document.querySelector('#backend-install-retry')
+const setupInstalledBackend = document.querySelector('#setup-installed-backend')
 const backendSearch = document.querySelector('#backend-search')
 const refreshBackends = document.querySelector('#refresh-backends')
+const settingsFooter = form.querySelector('footer')
 const backendModel = document.querySelector('#backend-model')
+const backendVoiceReuseNote = document.querySelector('#backend-voice-reuse')
+const backendUseVoice = document.querySelector('#backend-use-voice')
+const backendRecovery = document.querySelector('#backend-recovery')
+const backendRecoveryMessage = document.querySelector('#backend-recovery-message')
+const backendChangeModel = document.querySelector('#backend-change-model')
+const backendManualRecovery = document.querySelector('#backend-manual-recovery')
+const backendVoiceOnly = document.querySelector('#backend-voice-only')
 const backendOwnership = document.querySelector('#backend-ownership')
 const backendUrl = document.querySelector('#backend-url')
 const backendCredential = document.querySelector('#backend-credential')
@@ -66,18 +81,63 @@ const currentBackend = document.querySelector('#current-backend')
 const updaterStatus = document.querySelector('#updater-status')
 const checkUpdates = document.querySelector('#check-updates')
 const openLogs = document.querySelector('#open-logs')
-const submit = form.querySelector('button[type="submit"]')
+const submit = document.querySelector('#apply-settings')
 const settingsTabs = [...document.querySelectorAll('[data-settings-tab]')]
 const settingsPanels = [...document.querySelectorAll('[data-settings-panel]')]
+const setupGuide = document.querySelector('#setup-guide')
+const setupProgress = document.querySelector('#setup-progress')
+const setupPanels = [...document.querySelectorAll('[data-setup-panel]')]
+const settingsChrome = ['#settings-header', '#runtime-status', '.settings-tabs', '#settings-groups']
+  .map(selector => document.querySelector(selector))
+const setupContinue = document.querySelector('#setup-continue')
+const setupExit = document.querySelector('#setup-exit')
+const setupBack = document.querySelector('#setup-back')
+const setupVoiceOnly = document.querySelector('#setup-voice-only')
+const openSetupGuide = document.querySelector('#open-setup-guide')
+const gatewayDetails = document.querySelector('#setup-gateway')
+const permissionList = document.querySelector('#desktop-permissions')
+const permissionError = document.querySelector('#permission-error')
+const accessibilityRecovery = document.querySelector('#accessibility-recovery')
+const screenRecovery = document.querySelector('#screen-recovery')
+const permissionRows = [...permissionList.querySelectorAll('[data-desktop-permission]')]
+const setupControls = [
+  ['.realtime-settings-card', '#setup-voice-controls'],
+  ['.backend-settings-card', '#setup-backend-controls'],
+  ['#gateway-settings-row', '#setup-gateway'],
+  ['#desktop-permissions', '#setup-permissions-controls'],
+].map(([source, destination]) => {
+  const control = document.querySelector(source)
+  return {
+    control,
+    parent: control.parentElement,
+    next: control.nextElementSibling,
+    destination: document.querySelector(destination),
+  }
+})
 
-let translate = desktopTranslator('auto', navigator.language)
+function renderOrbAppearance(appearance) {
+  document.body.dataset.orbSkin = appearance?.skin || 'fluid'
+  if (appearance?.skinColor) document.body.style.setProperty('--orb-skin-color', appearance.skinColor)
+  else document.body.style.removeProperty('--orb-skin-color')
+}
+
+window.qwenAudioAgentDesktop.onSettingsOrbAppearance(renderOrbAppearance)
+
+let setupStep = ''
+let permissionRequest = ''
+let permissionRead = 0
+let accessibilitySettingsOpened = false
+let screenSettingsOpened = false
+
+const systemLanguage = new URLSearchParams(window.location.search).get('systemLanguage') || navigator.language
+let translate = desktopTranslator('auto', systemLanguage)
 const t = (text, params) => translate(text, params)
 
 function applyLanguage(value) {
-  translate = desktopTranslator(value, navigator.language)
-  const effective = effectiveDesktopLanguage(value, navigator.language)
+  translate = desktopTranslator(value, systemLanguage)
+  const effective = effectiveDesktopLanguage(value, systemLanguage)
   localizeDesktopDocument(document, translate, effective)
-  document.title = t('设置')
+  document.title = t(setupStep ? '设置向导' : '设置')
 }
 
 applyLanguage('auto')
@@ -90,6 +150,8 @@ let skins = []
 let runtime
 let backendReport = null
 let pendingBackendConfiguration = ''
+let backendVoiceReuse = ''
+let nativeBackends = new Set()
 let appliedFingerprint = ''
 let applying = false
 let refreshingRuntime = false
@@ -106,7 +168,7 @@ const realtimeForm = createRealtimeSettingsForm({
   panel: document.querySelector('#realtime-settings-panel'),
   translate: t,
   openExternal: url => window.qwenAudioAgentDesktop.openExternal(url),
-  onChange: () => { showMessage(''); updateApplyState() },
+  onChange: refreshBackendVoiceReuse,
 })
 
 function selectSettingsTab(value, { focus = false } = {}) {
@@ -123,7 +185,9 @@ function selectSettingsTab(value, { focus = false } = {}) {
   for (const panel of settingsPanels) {
     panel.hidden = panel.dataset.settingsPanel !== selected
   }
+  if (selected !== 'backend') setBackendPickerOpen(false)
   localStorage.setItem('qwen-audio-agent.settings-tab', selected)
+  if (settings && selected === 'app') void refreshPermissions()
 }
 
 for (const tab of settingsTabs) {
@@ -414,7 +478,7 @@ function friendlyError(error, fallback) {
 }
 
 function localizeUpdaterStatus(status) {
-  if (effectiveDesktopLanguage(desktopLanguage?.value, navigator.language) !== 'en') {
+  if (effectiveDesktopLanguage(desktopLanguage?.value, systemLanguage) !== 'en') {
     return updaterStatusText(status)
   }
   const version = status?.currentVersion || ''
@@ -436,36 +500,156 @@ function truncate(text, max = 80) {
 
 let installingBackend = ''
 let pendingNodePathBackend = ''
-let installProgressText = ''
+let pendingNodePathManual = false
+let backendInstall = null
+
+const installStatusCopy = {
+  preparing: ['准备安装…', '正在准备安装 {backend}', '正在检查本机环境。'],
+  installing: ['正在安装…', '正在安装 {backend}', '安装可能需要几分钟，请保持应用打开。'],
+  verifying: ['正在检查…', '正在检查 {backend}', '安装步骤已结束，正在确认后台可以使用。'],
+  installed: ['已安装', '{backend} 已安装。', '你可以从列表中选择它。'],
+  applying: ['正在应用…', '{backend} 已安装，正在应用设置', '保存后即可把它用作后台 Agent。'],
+  applied: ['已安装', '已将 {backend} 设为后台 Agent。', ''],
+  'apply-failed': ['应用失败', '{backend} 已安装，但应用设置失败', '请再次应用设置。'],
+  failed: ['安装失败', '{backend} 安装未完成', '请检查网络连接后重试。'],
+  cancelled: ['安装已取消', '{backend} 安装已取消', '你可以随时重试。'],
+}
+
+function renderBackendInstallStatus() {
+  backendInstallStatus.hidden = !backendInstall
+  if (!backendInstall) return
+  const { id, phase, step, totalSteps, detail, retry } = backendInstall
+  const [badge, title, defaultDetail] = installStatusCopy[phase]
+  const localizedDetail = t(detail ?? defaultDetail)
+  const nextDetail = phase === 'installing' && totalSteps > 1
+    ? `${t('第 {step} 步，共 {total} 步。', { step, total: totalSteps })} ${localizedDetail}`
+    : localizedDetail
+  backendInstallStatus.dataset.state = phase
+  backendInstallStatus.classList.toggle('busy', Boolean(installingBackend) || phase === 'applying')
+  const nextTitle = t(title, { backend: backendLabel(id) })
+  if (backendInstallTitle.textContent !== nextTitle) backendInstallTitle.textContent = nextTitle
+  if (backendInstallDetail.textContent !== nextDetail) backendInstallDetail.textContent = nextDetail
+  backendInstallRetry.hidden = !retry
+  const badgeText = t(badge)
+  const row = backendList.querySelector('.backend-row.with-install-status .backend-progress')
+  if (row) {
+    row.closest('.backend-row').dataset.installState = phase
+    if (row.textContent !== badgeText) row.textContent = badgeText
+  }
+  if ((installingBackend && backendInstall.showInPicker)
+    || (phase === 'applying' && selectedBackend() === id)) {
+    backendPickerStatus.textContent = badgeText
+    backendPickerStatus.title = badgeText
+    backendPickerStatus.className = 'installing'
+  }
+}
+
+backendInstallRetry.addEventListener('click', () => {
+  if (backendInstall?.retry) void installBackendRow(backendInstall.id, { manual: backendInstall.manual })
+})
 
 function setBackendPickerOpen(open, { focus = false } = {}) {
+  if (open) {
+    backendSearch.value = ''
+    renderBackendOptions(selectedBackend())
+    backendList.scrollTop = 0
+  }
   backendPickerPopover.hidden = !open
   backendPickerTrigger.setAttribute('aria-expanded', String(open))
-  if (open && focus) {
-    requestAnimationFrame(() => backendSearch.focus())
+  if (open) {
+    sizeBackendPicker({ keepVisible: true })
+    if (focus) backendSearch.focus({ preventScroll: true })
   }
+}
+
+function sizeBackendPicker({ keepVisible = false } = {}) {
+  if (backendPickerPopover.hidden || !backendList.childElementCount) return
+  const room = () => window.innerHeight - settingsFooter.offsetHeight
+    - backendList.getBoundingClientRect().top - 16
+  const minimum = 144
+  if (keepVisible && room() < minimum) {
+    backendList.style.setProperty('--backend-list-height', `${minimum}px`)
+    window.scrollBy(0, minimum - room())
+  }
+  backendList.style.setProperty('--backend-list-height', `${Math.min(296, Math.max(72, room()))}px`)
 }
 
 function selectedBackend() {
-  return backendList.querySelector('input[name="agent-protocol"]:checked')
-    ?.value || 'none'
+  return backendPickerTrigger.dataset.backend || 'none'
+}
+
+function voiceReuseOption(state) {
+  if (!state || destinationIsRemote() || state.voiceReuseAvailable === false) return null
+  return backendVoiceConnection(state.id, realtimeForm.values())
+}
+
+function canReuseVoice(state) {
+  return state?.ready || state?.id === 'llm' ? voiceReuseOption(state) : null
+}
+
+function activeVoiceReuse(id) {
+  if (voiceReuseBackend(backendVoiceReuse) !== id || backendOwnership.value === 'external'
+    || nativeBackends.has(id) || destinationIsRemote()) return null
+  const reuse = backendVoiceConnection(id, realtimeForm.values())
+  return reuse?.marker === backendVoiceReuse ? reuse : null
+}
+
+function refreshBackendVoiceReuse() {
+  showMessage('')
+  const id = selectedBackend()
+  if (voiceReuseBackend(backendVoiceReuse) === id) {
+    const voice = realtimeForm.values()
+    const reuse = backendVoiceConnection(id, voice)
+    if (reuse && backendVoiceReuse !== reuse.marker) {
+      backendVoiceReuse = reuse.marker
+      backendModel.value = reuse.models[0]
+    } else if (reuse && !backendModel.value.trim()) {
+      backendModel.value = reuse.models[0]
+    } else if (!reuse && backendVoiceReuse !== `${id}:${voice.realtimeProvider}`) {
+      backendModel.value = ''
+    }
+  }
+  renderBackendOptions(id)
+  renderBackendConnection()
+  updateApplyState()
+}
+
+function needsBackendAuthentication(state) {
+  return state?.configurationRequired || state?.authenticationStatus === 'unauthenticated'
+}
+
+function backendSetupLabel(state, runtimeReady) {
+  if (state.id === 'none') return ''
+  if (!state.ready && !state.installable && state.id !== 'llm') return state.statusLabel || state.reason || ''
+  const reuse = canReuseVoice(state) || (state.installable && voiceReuseOption(state))
+  if (!nativeBackends.has(state.id) && reuse) {
+    return t(state.id === 'acp' ? '尝试复用 {provider}' : '默认复用 {provider}', { provider: t(reuse.label) })
+  }
+  if (needsBackendAuthentication(state)) return t('需要登录或认证')
+  if (nativeBackends.has(state.id)) return t('使用后台原生配置')
+  if (runtimeReady || state.configurationReady) return t('已就绪')
+  if (state.id === 'llm') return t('需要填写模型配置')
+  if (state.manualConfiguration) return t('使用后台原生配置')
+  return state.statusLabel || state.reason || ''
 }
 
 function renderBackendConnection() {
+  const id = selectedBackend()
   const state = backendOptionStates(backendReport)
-    .find(option => option.id === selectedBackend())
+    .find(option => option.id === id)
   const externalService = state?.externalService
   const supported = externalService?.supported === true
   backendConnectionRow.hidden = !supported
-  if (!supported) backendOwnership.value = 'owned'
+  if (state && !supported) backendOwnership.value = 'owned'
   const external = supported && backendOwnership.value === 'external'
-  backendUrlRow.hidden = !external
+  const manualLlm = id === 'llm' && !activeVoiceReuse(id)
+  backendUrlRow.hidden = !external && !manualLlm
   backendCredentialRow.hidden = !(
-    external && externalService?.credential
+    manualLlm || (external && externalService?.credential)
   )
-  if (externalService?.defaultBaseUrl) {
-    backendUrl.placeholder = externalService.defaultBaseUrl
-  }
+  backendUrl.placeholder = manualLlm ? 'https://example.com/v1' : externalService?.defaultBaseUrl || ''
+  backendCredentialRow.querySelector('label').textContent = t(manualLlm ? '模型 API Key' : '访问令牌')
+  backendCredential.placeholder = manualLlm ? '' : t('留空表示不使用令牌')
 }
 
 // 按本机检测结果重建后台 Agent 列表：每行 = 单选钮 + 名称 + 状态徽标
@@ -494,30 +678,33 @@ function renderBackendOptions(currentValue) {
     selectedBackend: settings?.agentProtocol,
     runtimeBackend: runtime?.backend,
   })
-  backendPickerName.textContent = selectedState?.id === 'none'
-    ? t('无后台 Agent')
-    : selectedState?.label || backendLabel(selected)
+  const pendingChoice = installingBackend && backendInstall?.showInPicker
+  backendPickerName.textContent = pendingChoice
+    ? backendLabel(installingBackend) : t(selectedState.label || backendLabel(selected))
   backendPickerName.title = backendPickerName.textContent
-  backendPickerStatus.textContent = selectedState?.id === 'none'
-    ? ''
-    : selectedRuntimeReady
-      ? t('已就绪')
-      : t(selectedState?.statusLabel || selectedState?.reason || '')
+  backendPickerTrigger.dataset.backend = selected
+  const selectedReuse = activeVoiceReuse(selected)
+  backendPickerStatus.textContent = selectedReuse
+    ? t('复用 {provider}', { provider: t(selectedReuse.label) })
+    : nativeBackends.has(selected) && selectedState.ready
+      ? t('使用后台原生配置') : backendSetupLabel(selectedState, selectedRuntimeReady)
   backendPickerStatus.title = backendPickerStatus.textContent
-  backendPickerStatus.className = selectedRuntimeReady
-    || selectedState?.configurationReady
-    ? 'ready'
-    : selectedState?.configurationRequired ? 'attention' : ''
+  backendPickerStatus.className = !selectedReuse && needsBackendAuthentication(selectedState)
+    ? 'attention' : selectedRuntimeReady || selectedState.configurationReady ? 'ready' : ''
 
   const query = backendSearch.value.trim().toLocaleLowerCase()
   const visibleStates = states.filter(state => {
     if (!query) return true
-    return [state.label, state.id, state.statusLabel, state.reason]
+    return [state.label, state.id, state.statusLabel, state.reason, backendSetupLabel(state, false)]
       .some(value => String(value || '').toLocaleLowerCase().includes(query))
   })
+  const firstBackend = visibleStates.find(state => state.id === 'deepseek')
   const standalone = visibleStates.filter(state => state.id === 'none')
-  const installed = visibleStates.filter(state => state.id !== 'none' && state.ready)
-  const available = visibleStates.filter(state => state.id !== 'none' && !state.ready)
+  if (firstBackend) standalone.unshift(firstBackend)
+  const otherBackends = visibleStates.filter(state => state.id !== 'none' && state !== firstBackend)
+  const installed = otherBackends.filter(state => state.ready || canReuseVoice(state))
+  const available = otherBackends.filter(state => state.installable)
+  const unavailable = otherBackends.filter(state => !state.installable && !state.ready && !canReuseVoice(state))
   const children = []
   const appendGroup = (label, items) => {
     if (!items.length) return
@@ -527,102 +714,119 @@ function renderBackendOptions(currentValue) {
       heading.textContent = label
       children.push(heading)
     }
-    children.push(...items.map(state => {
-    const row = document.createElement('label')
-    row.className = 'backend-row'
-    row.setAttribute('role', 'option')
-    row.setAttribute('aria-selected', String(state.id === selected))
-    row.classList.toggle('selected', state.id === selected)
-    row.classList.toggle('installing', installingBackend === state.id)
-    row.classList.toggle(
-      'unavailable',
-      !state.ready && state.id !== 'none',
-    )
-    if (state.title) row.title = state.title
-
-    const input = document.createElement('input')
-    input.type = 'radio'
-    input.name = 'agent-protocol'
-    input.value = state.id
-    input.checked = state.id === selected
-    input.disabled = !state.selectable
-    row.append(input)
-
-    const name = document.createElement('span')
-    name.className = 'backend-name'
-    name.textContent = state.label
-    name.title = state.label
-    row.append(name)
-
-    const runtimeReady = backendRuntimeReady(state, {
-      selectedBackend: settings?.agentProtocol,
-      runtimeBackend: runtime?.backend,
-    })
-    if (installingBackend === state.id) {
-      const progress = document.createElement('span')
-      progress.className = 'backend-progress'
-      progress.textContent = installProgressText || t('正在安装…')
-      progress.title = progress.textContent
-      row.append(progress)
-    } else if (state.id !== 'none') {
-      const status = document.createElement('span')
-      status.className = `backend-status${
-        runtimeReady || state.configurationReady
-          ? ' ready'
-          : state.configurationRequired ? ' attention' : (
-            state.ready ? ' installed' : ''
-          )
-      }`
-      status.textContent = runtimeReady
-        ? t('已就绪')
-        : t(state.statusLabel || state.reason)
-      status.title = status.textContent
-      row.append(status)
-    }
-
-    if (state.installable) {
-      const button = document.createElement('button')
-      button.className = 'backend-install'
-      button.type = 'button'
-      button.dataset.backend = state.id
-      button.disabled = Boolean(installingBackend)
-      button.textContent = t(state.installLabel || '安装')
-      button.title = state.requiresConfirmation
-        ? t('该后台需要通过官方脚本安装，执行前会再次确认')
-        : t('一键安装到本机')
-      row.append(button)
-    }
-    if (state.configurable && !runtimeReady) {
-      const button = document.createElement('button')
-      button.className = 'backend-configure'
-      button.type = 'button'
-      button.dataset.backend = state.id
-      button.disabled = Boolean(installingBackend)
-      button.textContent = t(state.configurationLabel || '配置')
-      button.title = t(
-        state.configurationHint || '打开该 Agent 自己提供的配置入口',
-      )
-      row.append(button)
-    }
-    return row
-    }))
+    children.push(...items.map(state => renderBackendRow(state, pendingChoice ? '' : selected)))
   }
   appendGroup('', standalone)
   appendGroup(t('已安装'), installed)
   appendGroup(t('可安装'), available)
+  appendGroup(t('当前不可用'), unavailable)
   backendList.replaceChildren(...children)
   backendPickerEmpty.hidden = visibleStates.length > 0
+  renderBackendInstallStatus()
+  sizeBackendPicker()
   renderBackendConnection()
 }
 
+function renderBackendRow(state, selected) {
+  const row = document.createElement('div')
+  row.className = 'backend-row'
+  row.classList.toggle('selected', state.id === selected)
+  row.classList.toggle('installing', installingBackend === state.id)
+  if (state.title) row.title = state.title
+
+  const choice = document.createElement('label')
+  choice.className = 'backend-choice'
+  const input = document.createElement('input')
+  input.type = 'radio'
+  input.name = 'agent-protocol'
+  input.value = state.id
+  input.checked = state.id === selected
+  const canReuse = canReuseVoice(state)
+  input.disabled = applying || Boolean(installingBackend) || (!state.selectable && !canReuse)
+  const marker = document.createElement('span')
+  marker.className = 'backend-radio-mark'
+  marker.setAttribute('aria-hidden', 'true')
+  const copy = document.createElement('span')
+  copy.className = 'backend-row-copy'
+  const name = document.createElement('span')
+  name.className = 'backend-name'
+  name.textContent = t(state.label)
+  copy.append(name)
+  choice.append(input, marker, copy)
+  row.append(choice)
+
+  const runtimeReady = backendRuntimeReady(state, {
+    selectedBackend: settings?.agentProtocol,
+    runtimeBackend: runtime?.backend,
+  })
+  const installPhase = backendInstall?.id === state.id ? backendInstall.phase : ''
+  if (installPhase && !['installed', 'applied'].includes(installPhase)) {
+    row.classList.add('with-install-status')
+    row.dataset.installState = backendInstall.phase
+    const progress = document.createElement('span')
+    progress.className = 'backend-progress'
+    copy.append(progress)
+  }
+  if (state.id !== 'none' && !row.classList.contains('with-install-status')) {
+    const status = document.createElement('span')
+    status.className = 'backend-status'
+    const setupLabel = backendSetupLabel(state, runtimeReady)
+    status.classList.toggle('attention', setupLabel === t('需要登录或认证'))
+    status.classList.toggle('ready', Boolean(canReuse || runtimeReady || state.configurationReady))
+    status.textContent = setupLabel
+    copy.append(status)
+  }
+
+  const actions = document.createElement('div')
+  actions.className = 'backend-row-actions'
+  if (state.installable && state.id !== installingBackend) {
+    const button = document.createElement('button')
+    button.className = 'backend-install'
+    button.type = 'button'
+    button.dataset.backend = state.id
+    button.disabled = applying || Boolean(installingBackend)
+    button.textContent = t(setupStep === 'backend' && voiceReuseOption(state) && !nativeBackends.has(state.id)
+      ? '安装并使用' : state.installLabel || '安装')
+    button.title = state.requiresConfirmation
+      ? t('该后台需要通过官方脚本安装，执行前会再次确认')
+      : t('一键安装到本机')
+    actions.append(button)
+  }
+
+  const otherOpenCodeProvider = state.id === 'opencode'
+  const manualInSettings = state.id === 'acp' || state.id === 'llm'
+  const installAndConfigure = state.installable && state.manualConfiguration && voiceReuseOption(state)
+  if (state.id === 'llm' || (state.ready && (state.manualConfiguration || otherOpenCodeProvider || manualInSettings))
+    || installAndConfigure) {
+    const button = document.createElement('button')
+    button.className = 'backend-configure'
+    button.type = 'button'
+    button.dataset.backend = state.id
+    button.disabled = applying || Boolean(installingBackend)
+    if (installAndConfigure) button.dataset.installFirst = 'true'
+    button.textContent = t(installAndConfigure ? '安装后配置' : otherOpenCodeProvider ? '使用其他供应商' : '手动配置')
+    button.title = t(
+      state.configurationHint || (manualInSettings
+        ? '在设置中使用后台自己的配置' : '打开该 Agent 自己提供的配置入口'),
+    )
+    actions.append(button)
+  }
+  for (const button of actions.children) {
+    button.setAttribute('aria-label', `${t(state.label)} · ${button.textContent}`)
+  }
+  if (actions.childElementCount) row.append(actions)
+  return row
+}
+
 // npm 缺失时的引导：错误文案 + 指定路径入口 + Node.js 下载链接。
-function showNodejsInstallGuidance(text, backendId) {
+function showNodejsInstallGuidance(text, backendId, manual) {
   showMessage(
     text || t('未找到 npm，请先安装 Node.js（自带 npm）后重试。'),
     'error',
   )
   // 记住是哪个后台 Agent 需要安装，路径确认后自动重试
   pendingNodePathBackend = backendId || ''
+  pendingNodePathManual = manual
   // 指定路径入口
   if (nodePathRow && nodePathRow.hidden) {
     const specifyBtn = document.createElement('button')
@@ -646,120 +850,201 @@ function showNodejsInstallGuidance(text, backendId) {
   message.append(' ', link)
 }
 
-async function installBackendRow(id) {
-  if (installingBackend) return
+async function installBackendRow(id, { manual = false } = {}) {
+  if (installingBackend || applying) return
+  const state = backendOptionStates(backendReport).find(option => option.id === id)
+  const useAfterInstall = !manual && !nativeBackends.has(id) && voiceReuseOption(state)
+  const startingSetupStep = setupStep
+  const focused = document.activeElement
+  const startedInPicker = backendPickerPopover.contains(focused)
+  let useInstalledBackend = false
+  let configureInstalledBackend = false
   installingBackend = id
-  installProgressText = t('正在安装…')
+  backendInstall = {
+    id, phase: 'preparing', manual,
+    showInPicker: Boolean(useAfterInstall),
+  }
   showMessage('')
   renderBackendOptions(selectedBackend())
+  if (startedInPicker) backendSearch.focus({ preventScroll: true })
+  else if (focused === backendInstallRetry) backendPickerTrigger.focus({ preventScroll: true })
+  updateApplyState()
+  sizeBackendPicker({ keepVisible: true })
   try {
     const result = await window.qwenAudioAgentDesktop.installBackend(id)
     if (result?.report) backendReport = result.report
     if (!result?.ok) {
-      // 用户在确认框取消属于正常操作，不提示；其余失败行内 + 消息条。
-      if (result?.error?.code === 'NPM_MISSING') {
-        showNodejsInstallGuidance(result.error.message, id)
-      } else if (result?.error?.code !== 'DECLINED') {
-        showMessage(result?.error?.message || t('安装失败'), 'error')
+      const code = result?.error?.code
+      backendInstall.phase = ['DECLINED', 'CANCELLED'].includes(code) ? 'cancelled' : 'failed'
+      backendInstall.retry = !['NPM_MISSING', 'UNSUPPORTED'].includes(code)
+      const details = {
+        NPM_MISSING: '请先安装 Node.js，或指定已安装的 Node.js 路径。',
+        UNSUPPORTED: '当前系统不支持一键安装这个后台。',
+        STEP_TIMEOUT: '安装超时。请检查网络连接后重试。',
+        VERIFY_FAILED: '暂时无法运行后台命令。请重试检查。',
       }
+      backendInstall.detail = details[code]
+      if (code === 'NPM_MISSING') showNodejsInstallGuidance(result.error.message, id, manual)
       return
     }
-    showMessage(
-      result.authentication?.required
-        ? t('{backend} 已安装，请完成配置。', { backend: backendLabel(id) })
-        : result.alreadyInstalled
-          ? t('{backend} 已安装。', { backend: backendLabel(id) })
-          : t('{backend} 安装成功。', { backend: backendLabel(id) }),
-      'success',
-    )
+    const installed = backendOptionStates(backendReport).find(option => option.id === id)
+    useInstalledBackend = useAfterInstall && startingSetupStep === setupStep && canReuseVoice(installed)
+    configureInstalledBackend = manual && startingSetupStep === setupStep && installed?.ready === true
+    backendInstall.phase = 'installed'
+    if (useInstalledBackend && !setupStep) {
+      backendInstall.detail = '点击「应用」后即可使用。'
+    } else if (result.authentication?.required) {
+      backendInstall.detail = '请通过列表中的配置入口完成登录或认证。'
+    }
   } catch (error) {
+    backendInstall.phase = 'failed'
+    backendInstall.retry = true
     showMessage(friendlyError(error, t('安装失败')), 'error')
   } finally {
     installingBackend = ''
-    installProgressText = ''
     renderBackendOptions(selectedBackend())
     updateApplyState()
+    sizeBackendPicker({ keepVisible: true })
   }
+  if (useInstalledBackend) selectBackend(id)
+  if (configureInstalledBackend) await openManualBackend(id)
 }
 
-// 安装进度由主进程流式推送：行内只保留最近一行输出（截断显示）。
 window.qwenAudioAgentDesktop.onBackendInstallProgress(progress => {
-  if (!progress || progress.backend !== installingBackend) return
+  if (!installingBackend || progress?.backend !== installingBackend) return
   if (progress.phase === 'start') {
-    installProgressText = progress.title || t('正在安装…')
-  } else if (progress.phase === 'skip') {
-    installProgressText = `${progress.title || t('步骤')} ${t('已就绪，跳过')}`
-  } else if (progress.phase === 'output') {
-    const line = String(progress.chunk || '')
-      .split('\n')
-      .map(part => part.trim())
-      .filter(Boolean)
-      .pop()
-    if (line) installProgressText = truncate(line, 60)
-  } else if (progress.phase === 'done') {
-    installProgressText = `${progress.title || t('步骤')} ${t('完成')}`
+    backendInstall.phase = 'installing'
+    backendInstall.step = progress.step + 1
+    backendInstall.totalSteps = progress.totalSteps
+  } else if (progress.phase === 'verify') {
+    backendInstall.phase = 'verifying'
+  } else {
+    return
   }
-  const target = backendList.querySelector(
-    '.backend-row.installing .backend-progress',
-  )
-  if (target) {
-    target.textContent = installProgressText
-    target.title = installProgressText
-  }
+  renderBackendInstallStatus()
+  sizeBackendPicker({ keepVisible: true })
 })
 
 backendList.addEventListener('change', event => {
   if (!event.target.matches('input[name="agent-protocol"]')) return
+  selectBackend(event.target.value)
+})
+
+function selectBackend(id, { manual = false, useVoice = false } = {}) {
+  if (applying || installingBackend) return
+  if (backendInstall?.id !== id) backendInstall = null
+  const previous = backendPickerTrigger.dataset.backend
   showMessage('')
-  for (const row of backendList.querySelectorAll('.backend-row')) {
-    row.classList.toggle(
-      'selected',
-      row.querySelector('input')?.checked === true,
-    )
-  }
   backendSearch.value = ''
   setBackendPickerOpen(false)
-  renderBackendOptions(selectedBackend())
+  if (manual) nativeBackends.add(id)
+  if (useVoice) nativeBackends.delete(id)
+  const state = backendOptionStates(backendReport).find(option => option.id === id)
+  if (id !== previous) {
+    const useSavedModel = settings?.agentProtocol === id && (!settings.backendVoiceReuse || !nativeBackends.has(id))
+    backendModel.value = useSavedModel ? settings.backendModel || '' : ''
+    backendOwnership.value = settings?.agentProtocol === id ? settings.backendOwnership || 'owned' : 'owned'
+    backendUrl.value = settings?.agentProtocol === id ? settings.backendUrl || '' : ''
+    backendCredential.value = settings?.agentProtocol === id ? settings.backendCredential || '' : ''
+  }
+  const reuse = !nativeBackends.has(id) && backendOwnership.value !== 'external' && canReuseVoice(state)
+  if (reuse) {
+    const modelFromCurrentVoice = [backendVoiceReuse, settings?.backendVoiceReuse].includes(reuse.marker)
+    if (!modelFromCurrentVoice || !backendModel.value.trim()) backendModel.value = reuse.models[0]
+    backendVoiceReuse = reuse.marker
+    backendOwnership.value = 'owned'
+  } else if (backendVoiceReuse) {
+    if (voiceReuseBackend(backendVoiceReuse) === id) backendModel.value = ''
+    backendVoiceReuse = ''
+  }
+  renderBackendOptions(id)
   backendPickerTrigger.focus()
   renderBackendConnection()
   updateApplyState()
-})
+  if (manual) {
+    showMessage(t('手动配置后，点击应用或继续以保存。'), 'notice')
+    return
+  }
+  if (!reuse && id === 'llm' && !state?.configurationReady) return
+  if (!reuse && needsBackendAuthentication(state)) {
+    showMessage(t('此后台需要登录或认证，请使用列表中的配置入口。'), 'notice')
+    return
+  }
+  if (setupStep === 'backend' && !setupContinue.disabled && id !== 'none'
+    && (reuse || backendSelectionAvailable(backendReport, id))) {
+    form.requestSubmit(setupContinue)
+  }
+}
 
 backendPickerTrigger.addEventListener('click', () => {
   setBackendPickerOpen(backendPickerPopover.hidden, { focus: true })
 })
 
 backendPickerTrigger.addEventListener('keydown', event => {
-  if (!['ArrowDown', 'Enter', ' '].includes(event.key)) return
+  if (event.key !== 'ArrowDown') return
   event.preventDefault()
-  setBackendPickerOpen(true, { focus: true })
+  if (backendPickerPopover.hidden) setBackendPickerOpen(true, { focus: true })
+  else backendSearch.focus()
 })
 
 backendSearch.addEventListener('input', () => {
   renderBackendOptions(selectedBackend())
+  backendList.scrollTop = 0
 })
 
-backendSearch.addEventListener('keydown', event => {
-  if (event.key !== 'Escape') return
+backendPickerPopover.addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    setBackendPickerOpen(false)
+    backendPickerTrigger.focus()
+    return
+  }
+  if (event.key === 'Enter' && event.target === backendSearch) {
+    event.preventDefault()
+    return
+  }
+  if (event.key === 'Enter' && event.target.matches('input[name="agent-protocol"]')) {
+    event.preventDefault()
+    event.target.click()
+    return
+  }
+  if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return
+  const choices = [backendSearch, ...backendList.querySelectorAll('input:not(:disabled), button:not(:disabled)')]
+  const active = choices.indexOf(document.activeElement)
+  if (active < 0) return
   event.preventDefault()
-  setBackendPickerOpen(false)
-  backendPickerTrigger.focus()
+  const direction = event.key === 'ArrowDown' ? 1 : -1
+  choices[(active + direction + choices.length) % choices.length].focus()
 })
 
-document.addEventListener('pointerdown', event => {
-  if (!backendPickerPopover.hidden && !backendPicker.contains(event.target)) {
+window.addEventListener('resize', () => sizeBackendPicker({ keepVisible: true }))
+
+document.addEventListener('click', event => {
+  const path = event.composedPath()
+  if (!backendPickerPopover.hidden && !path.includes(backendPicker) && !path.includes(refreshBackends)) {
     setBackendPickerOpen(false)
   }
 })
 
 backendOwnership.addEventListener('change', () => {
+  if (backendOwnership.value === 'external') {
+    nativeBackends.add(selectedBackend())
+    if (backendVoiceReuse) {
+      backendVoiceReuse = ''
+      backendModel.value = ''
+    }
+  }
   showMessage('')
   renderBackendConnection()
   updateApplyState()
 })
 
-// 安装按钮在 <label> 行内，必须阻止默认行为，避免触发行选中。
 backendList.addEventListener('click', event => {
+  if (event.target.matches('input[name="agent-protocol"]') && event.target.value === selectedBackend()) {
+    setBackendPickerOpen(false)
+    backendPickerTrigger.focus()
+    return
+  }
   const button = event.target.closest('.backend-install')
   if (button && !button.disabled) {
     event.preventDefault()
@@ -769,47 +1054,39 @@ backendList.addEventListener('click', event => {
   const configuration = event.target.closest('.backend-configure')
   if (!configuration || configuration.disabled) return
   event.preventDefault()
-  window.qwenAudioAgentDesktop.configureBackend(configuration.dataset.backend)
-    .then(result => {
-      // The backend owns its native configuration flow. We only remember that
-      // it was opened and re-run the shared read-only probe when the user
-      // returns; no backend credentials or completion callbacks cross layers.
-      pendingBackendConfiguration = configuration.dataset.backend
-      showMessage(
-        result?.action?.hint
-          ? t(result.action.hint)
-          : t('已打开 {backend} 配置入口。', {
-              backend: backendLabel(configuration.dataset.backend),
-            }),
-        'notice',
-      )
-    })
-    .catch(error => showMessage(
-      friendlyError(error, t('无法打开配置入口')),
-      'error',
-    ))
+  const id = configuration.dataset.backend
+  if (configuration.dataset.installFirst === 'true') {
+    void installBackendRow(id, { manual: true })
+    return
+  }
+  void openManualBackend(id)
 })
+
+async function openManualBackend(id) {
+  if (id === 'acp' || id === 'llm') {
+    selectBackend(id, { manual: true })
+    return
+  }
+  try {
+    const result = await window.qwenAudioAgentDesktop.configureBackend(id, { native: true })
+    pendingBackendConfiguration = id
+    selectBackend(id, { manual: true })
+    showMessage(result?.action?.hint
+      ? t(result.action.hint)
+      : t('已打开 {backend} 配置入口。', { backend: backendLabel(id) }), 'notice')
+  } catch (error) {
+    showMessage(friendlyError(error, t('无法打开配置入口')), 'error')
+  }
+}
 
 function backendLabel(value) {
   if (!value || value === 'none') return t('未配置')
-  if (value === 'opencode') return 'OpenCode'
-  if (value === 'openclaw') return 'OpenClaw'
-  if (value === 'qoder') return 'Qoder'
-  if (value === 'qwen') return 'Qwen Code'
-  if (value === 'minimax') return 'MiniMax Code'
-  if (value === 'kimi') return 'Kimi Code'
-  if (value === 'hermes') return 'Hermes'
-  if (value === 'codebuddy') return 'CodeBuddy'
-  if (value === 'codex') return 'Codex'
-  if (value === 'claude') return 'Claude Code'
-  if (value === 'deepseek') return 'DeepSeek'
-  if (value === 'pi') return 'Pi'
-  if (value === 'muse') return 'Muse Code'
-  if (value === 'acp') return 'ACP Agent'
-  return value
+  return backendDefinition(value)?.label || value
 }
 
 function formSettings() {
+  const agentProtocol = selectedBackend()
+  const reuse = activeVoiceReuse(agentProtocol)
   return {
     gatewayUrl: gatewayUrl.value,
     orbSkin: orbSkinSelect.value,
@@ -818,11 +1095,12 @@ function formSettings() {
     micToggleShortcut: micToggleShortcut.value,
     wakeWordEnabled: wakeWordEnabled.checked,
     ...realtimeForm.values(),
-    agentProtocol: selectedBackend(),
+    agentProtocol,
     backendModel: backendModel.value,
+    backendVoiceReuse: reuse?.marker || '',
+    backendNativePreferences: [...nativeBackends].sort().join(','),
     backendOwnership: backendOwnership.value,
-    backendUrl: backendUrl.value,
-    backendCredential: backendCredential.value,
+    ...(!reuse ? { backendUrl: backendUrl.value, backendCredential: backendCredential.value } : {}),
     nodePath: nodePathInput.value.trim(),
     language: desktopLanguage.value,
   }
@@ -839,6 +1117,8 @@ function fingerprint(value) {
     ...realtimeSettingsValues(value),
     agentProtocol: value.agentProtocol,
     backendModel: value.backendModel,
+    backendVoiceReuse: value.backendVoiceReuse || '',
+    backendNativePreferences: value.backendNativePreferences || '',
     backendOwnership: value.backendOwnership,
     backendUrl: value.backendUrl,
     backendCredential: value.backendCredential,
@@ -847,8 +1127,253 @@ function fingerprint(value) {
   })
 }
 
+function renderPermissions(statuses) {
+  const labels = {
+    granted: '已授权',
+    denied: '未授权',
+    restricted: '系统限制',
+    'not-determined': '待授权',
+    'first-use': '使用时检查',
+  }
+  document.querySelector('#computer-use-permission-note').hidden = !statuses.screen?.action
+  if (!statuses.screen?.action) {
+    screenSettingsOpened = false
+    screenRecovery.open = false
+  }
+  screenRecovery.hidden = !screenSettingsOpened
+  if (!statuses.accessibility?.action) {
+    accessibilitySettingsOpened = false
+    accessibilityRecovery.open = false
+  }
+  accessibilityRecovery.hidden = !accessibilitySettingsOpened
+  for (const row of permissionRows) {
+    const kind = row.dataset.desktopPermission
+    const access = statuses[kind]
+    row.hidden = !access
+    if (!access) continue
+    const status = row.querySelector('.permission-state')
+    const button = row.querySelector('button')
+    status.dataset.status = access.status
+    status.textContent = t(labels[access.status] || '状态未知')
+    button.hidden = !access.action
+    const requestLabel = { microphone: '允许麦克风', screen: '允许录屏', accessibility: '开启辅助功能' }[kind]
+    const hasSpecificLabel = access.action === 'request' || kind === 'accessibility'
+    button.textContent = t(hasSpecificLabel ? requestLabel : '打开系统设置')
+    const permission = row.querySelector('h3').textContent.trim()
+    button.setAttribute('aria-label', t(hasSpecificLabel ? requestLabel : '打开系统设置（{permission}）', { permission }))
+  }
+}
+
+async function refreshPermissions() {
+  if (permissionRequest || !permissionList.getClientRects().length) return
+  const read = ++permissionRead
+  try {
+    const statuses = await window.qwenAudioAgentDesktop.loadDesktopPermissions()
+    if (read !== permissionRead) return
+    renderPermissions(statuses)
+    permissionError.hidden = true
+  } catch {
+    if (read !== permissionRead) return
+    permissionError.hidden = false
+    permissionError.textContent = t('无法读取权限状态，请在系统设置中检查。')
+  }
+}
+
+document.querySelector('#reveal-accessibility-helper').addEventListener('click', async () => {
+  try {
+    await window.qwenAudioAgentDesktop.revealAccessibilityHelper()
+  } catch (error) {
+    permissionError.hidden = false
+    permissionError.textContent = friendlyError(error, t('无法找到桌面操作组件。'))
+  }
+})
+
+permissionList.addEventListener('click', async event => {
+  const button = event.target.closest('.permission-button, #retry-screen-permission')
+  if (!button || permissionRequest) return
+  const retryScreen = button.id === 'retry-screen-permission'
+  permissionRead += 1
+  permissionRequest = retryScreen ? 'screen' : button.closest('[data-desktop-permission]').dataset.desktopPermission
+  button.disabled = true
+  permissionError.hidden = true
+  try {
+    const statuses = retryScreen
+      ? await window.qwenAudioAgentDesktop.retryScreenPermission()
+      : await window.qwenAudioAgentDesktop.requestDesktopPermission(permissionRequest)
+    if (permissionRequest === 'accessibility') accessibilitySettingsOpened = true
+    if (permissionRequest === 'screen') screenSettingsOpened = true
+    renderPermissions(statuses)
+    if (button.hidden && setupStep === 'permissions') setupContinue.focus()
+  } catch {
+    permissionError.hidden = false
+    permissionError.textContent = t('无法打开权限设置，请在系统设置中检查。')
+  } finally {
+    permissionRequest = ''
+    button.disabled = false
+  }
+})
+
+window.addEventListener('focus', () => { void refreshPermissions() })
+
+function destinationIsRemote() {
+  return Boolean(gatewayUrl.value.trim() && !isLoopbackUrl(gatewayUrl.value))
+}
+
+function setSetupStep(step) {
+  const changingMode = Boolean(setupStep) !== Boolean(step)
+  setupStep = step
+  if (step !== 'backend') setBackendPickerOpen(false)
+  if (changingMode) {
+    for (const { control, parent, next, destination } of setupControls) {
+      if (step) destination.append(control)
+      else parent.insertBefore(control, next)
+    }
+    for (const element of settingsChrome) element.hidden = Boolean(step)
+    setupGuide.hidden = !step
+    form.noValidate = Boolean(step)
+    submit.hidden = Boolean(step)
+    submit.type = step ? 'button' : 'submit'
+    setupContinue.type = step ? 'submit' : 'button'
+    realtimeForm.setGuided(Boolean(step))
+    gatewayDetails.open = Boolean(step && destinationIsRemote())
+    document.title = t(step ? '设置向导' : '设置')
+  }
+  for (const panel of setupPanels) {
+    panel.hidden = panel.dataset.setupPanel !== step
+    if (!panel.hidden) panel.querySelector('h1').focus()
+  }
+  if (!step) openSetupGuide.focus()
+  showMessage('')
+  updateApplyState()
+  void refreshPermissions()
+}
+
+function renderSetupControls(remote, backendAvailable) {
+  const done = setupStep === 'done'
+  setupProgress.hidden = done
+  const steps = ['permissions', 'voice', 'backend']
+  for (const item of setupProgress.children) {
+    const key = item.dataset.setupProgress
+    item.hidden = remote && key === 'backend'
+    item.dataset.completed = String(steps.indexOf(key) < steps.indexOf(setupStep))
+    if (key === setupStep) item.setAttribute('aria-current', 'step')
+    else item.removeAttribute('aria-current')
+  }
+  document.querySelector('#setup-local-intro').hidden = remote
+  document.querySelector('#setup-remote-intro').hidden = !remote
+  document.querySelector('#setup-connection-note').hidden = !remote || Boolean(runtime?.gatewayConnected)
+  document.querySelector('#setup-shortcut').textContent = t('下次可按 {shortcut} 打开语音助手。', {
+    shortcut: wakeShortcutLabel(settings.wakeShortcut),
+  })
+  document.querySelector('#setup-shortcut').hidden = recordWakeShortcut.classList.contains('invalid')
+  setupBack.hidden = !['voice', 'backend'].includes(setupStep)
+  setupExit.hidden = !setupBack.hidden
+  setupContinue.hidden = false
+  setupBack.disabled = setupExit.disabled = applying
+  setupVoiceOnly.hidden = selectedBackend() === 'none' || !backendRecovery.hidden
+  setupVoiceOnly.disabled = applying || Boolean(installingBackend)
+  setupContinue.disabled = applying || (setupStep === 'backend' && (!backendAvailable || Boolean(installingBackend)))
+  const labels = { voice: remote ? '连接 Gateway' : '继续', backend: '开始使用', done: '打开语音助手' }
+  if (setupStep === 'backend' && installingBackend) {
+    setupContinue.textContent = t('正在安装…')
+  } else if (setupStep === 'backend' && backendInstall?.phase === 'applying') {
+    setupContinue.textContent = t('正在应用…')
+  } else {
+    setupContinue.textContent = setupStep === 'backend' && selectedBackend() !== 'none'
+      ? t('使用 {backend}', { backend: backendLabel(selectedBackend()) })
+      : t(labels[setupStep] || '继续')
+  }
+}
+
+openSetupGuide.addEventListener('click', () => setSetupStep('permissions'))
+setupExit.addEventListener('click', () => {
+  selectSettingsTab('app')
+  setSetupStep('')
+})
+setupBack.addEventListener('click', () => setSetupStep(setupStep === 'backend' ? 'voice' : 'permissions'))
+function continueWithVoiceOnly() {
+  if (applying || installingBackend || recordingWakeShortcut || recordingMicToggleShortcut
+    || destinationIsRemote()) return
+  if (setupStep === 'done') setSetupStep('backend')
+  selectBackend('none')
+  const action = setupStep === 'backend' ? setupContinue : submit
+  if (!action.disabled) form.requestSubmit(action)
+}
+
+setupVoiceOnly.addEventListener('click', continueWithVoiceOnly)
+backendVoiceOnly.addEventListener('click', continueWithVoiceOnly)
+backendUseVoice.addEventListener('click', () => {
+  backendOwnership.value = 'owned'
+  selectBackend(selectedBackend(), { useVoice: true })
+})
+
+function focusBackendSettings() {
+  if (setupStep === 'done') setSetupStep('backend')
+  else if (!setupStep) selectSettingsTab('backend')
+}
+
+backendChangeModel.addEventListener('click', () => {
+  focusBackendSettings()
+  backendModel.focus()
+  backendModel.select()
+})
+backendManualRecovery.addEventListener('click', () => {
+  focusBackendSettings()
+  void openManualBackend(selectedBackend())
+})
+
+function validateSetupStep() {
+  const panel = setupPanels.find(element => element.dataset.setupPanel === setupStep)
+  const invalid = [...panel.querySelectorAll('input, select')].find(field => (
+    field.willValidate && !field.closest('[hidden]') && (!field.validity.valid || (field.required && !field.value.trim()))
+  ))
+  if (!invalid) return true
+  const details = invalid.closest('details')
+  if (details) details.open = true
+  if (invalid.validity.valid) {
+    showMessage(t('请填写语音服务所需的配置。'), 'error')
+    invalid.focus()
+  } else {
+    invalid.reportValidity()
+  }
+  return false
+}
+
+function renderBackendRecovery(state, { incompatible = false, needsAuthentication = false } = {}) {
+  const id = state?.id
+  const checkingCurrentBackend = id && id !== 'none' && runtime?.backend?.protocol === id
+    && settings?.agentProtocol === id
+    && backendModel.value.trim() === (settings.backendModel || '')
+    && (activeVoiceReuse(id)?.marker || '') === (settings.backendVoiceReuse || '')
+  const phase = checkingCurrentBackend && backendRuntimePhase(null, runtime.backend)
+  const connectionFailed = phase === 'connection-failed' || phase === 'disconnected'
+  const verification = checkingCurrentBackend && runtime.backend.modelVerification
+  const failure = verification?.state === 'failed'
+    ? {
+        credentials: '后台模型认证失败，请检查 API Key 的模型访问权限。',
+        model: '当前凭据无法使用所选后台模型。',
+        quota: '后台模型的请求频率或额度已达上限。',
+        connection: '后台无法连接模型服务。',
+      }[verification.reason]
+    : ''
+  const problem = incompatible
+    ? '当前语音服务无法与这个后台共用凭据。你可以先保存语音配置。'
+    : needsAuthentication && (setupStep !== 'backend' || checkingCurrentBackend)
+      ? '后台需要登录或认证。你可以先继续使用语音。'
+      : failure || (connectionFailed ? '后台连接失败，你可以先继续使用语音。' : '')
+  const visibleStep = !setupStep || ['backend', 'done'].includes(setupStep)
+  backendRecovery.hidden = destinationIsRemote() || !visibleStep || !problem
+  if (backendRecovery.hidden) return
+  const detail = t(problem)
+  if (backendRecoveryMessage.textContent !== detail) backendRecoveryMessage.textContent = detail
+  backendChangeModel.hidden = !(failure || connectionFailed) || incompatible
+  backendManualRecovery.hidden = !(state?.manualConfiguration || ['opencode', 'acp', 'llm'].includes(id))
+  backendChangeModel.disabled = backendManualRecovery.disabled = backendVoiceOnly.disabled
+    = applying || Boolean(installingBackend) || recordingWakeShortcut || recordingMicToggleShortcut
+}
+
 function updateApplyState() {
-  const remote = !isLoopbackUrl(gatewayUrl.value)
+  const remote = destinationIsRemote()
   for (const section of document.querySelectorAll('[data-local-gateway-settings]')) {
     section.hidden = remote
     // Hidden URL fields must not fail browser form validation on a remote connect.
@@ -860,15 +1385,43 @@ function updateApplyState() {
   for (const note of document.querySelectorAll('[data-remote-gateway-note]')) {
     note.hidden = !remote
   }
-  const backendAvailable = backendSelectionAvailable(
-    backendReport,
-    selectedBackend(),
-  )
+  const backend = selectedBackend()
+  const states = backendOptionStates(backendReport)
+  const state = states.find(option => option.id === backend)
+  const activeReuse = activeVoiceReuse(backend)
+  const usesNative = nativeBackends.has(backend)
+  const incompatible = !activeReuse && voiceReuseBackend(backendVoiceReuse) === backend
+  const needsAuthentication = !activeReuse && needsBackendAuthentication(state)
+  let backendAvailable = !incompatible && (Boolean(activeReuse)
+    || (backendSelectionAvailable(backendReport, backend) && !needsAuthentication))
+  if (backend === 'llm' && !activeReuse && !incompatible) {
+    const model = backendModel.value.trim().toLowerCase()
+    backendAvailable = Boolean(backendUrl.value.trim() && backendCredential.value.trim() && model && model !== 'auto')
+  }
+  const canReturnToVoice = usesNative && Boolean(canReuseVoice(state))
+  backendUseVoice.hidden = remote || !canReturnToVoice
+  backendUseVoice.disabled = applying || Boolean(installingBackend)
+  backendVoiceReuseNote.hidden = remote || !(usesNative || incompatible || needsAuthentication
+    || state?.manualConfiguration || states.some(voiceReuseOption))
+  let note = '兼容的后台可复用当前语音 API Key。'
+  if (activeReuse) note = '使用 {provider} 的语音 API Key。'
+  else if (incompatible) note = '当前语音服务无法与这个后台共用凭据。你可以先保存语音配置。'
+  else if (needsAuthentication) note = '此后台需要登录或认证，请使用列表中的配置入口。'
+  else if (usesNative || (state?.manualConfiguration && !canReuseVoice(state))) {
+    note = '此后台使用原生配置。首次使用可从列表打开配置入口。'
+  }
+  backendVoiceReuseNote.textContent = t(note, { provider: t(activeReuse?.label || '') })
+  renderBackendRecovery(state, { incompatible, needsAuthentication })
+  openSetupGuide.disabled = !settings || applying || Boolean(installingBackend)
+  backendModel.closest('.setting-row').hidden = backend === 'none'
+  if (setupStep) renderSetupControls(remote, backendAvailable)
+  else setupBack.hidden = setupExit.hidden = setupContinue.hidden = true
   submit.disabled = (
     applying
+    || Boolean(installingBackend)
     || recordingWakeShortcut
     || recordingMicToggleShortcut
-    || (!remote && gatewayUrl.value === settings?.gatewayUrl && !backendAvailable)
+    || (!remote && (incompatible || (gatewayUrl.value === settings?.gatewayUrl && !backendAvailable)))
     || (fingerprint(formSettings()) === appliedFingerprint && (remote || !realtimeConfigurationPending))
   )
 }
@@ -941,7 +1494,13 @@ function renderRuntime() {
   const state = isLoopbackUrl(runtime.gatewayUrl)
     ? backendOptionStates(backendReport).find(option => option.id === runtime.backend.protocol)
     : null
-  const phase = backendRuntimePhase(state, runtime.backend)
+  const phase = backendRuntimePhase(settings?.backendVoiceReuse ? null : state, runtime.backend)
+  const verification = runtime.backend.modelVerification
+  if (phase === 'connected' && verification?.state === 'failed') {
+    currentBackend.title = ''
+    setBackendStatus(`${label} · ${t('模型连接失败')}`, false)
+    return
+  }
   if (phase === 'configuration-required') {
     setBackendStatus(`${label} · ${t('待配置')}`, false)
     currentBackend.title = state?.configurationHint || ''
@@ -962,21 +1521,26 @@ function renderRuntime() {
     return
   }
   currentBackend.title = ''
-  setBackendStatus(
-    `${label} · ${t(phase === 'connected' ? '已就绪' : '未连接')}`,
-    phase === 'connected',
-  )
+  const connectedLabel = {
+    verified: '模型已验证',
+    untested: '等待首次任务验证模型',
+  }[verification?.state] || '已就绪'
+  setBackendStatus(`${label} · ${t(phase === 'connected' ? connectedLabel : '未连接')}`, phase === 'connected')
 }
 
 async function refreshRuntime() {
   if (refreshingRuntime || applying) return
   refreshingRuntime = true
   try {
-    runtime = await window.qwenAudioAgentDesktop.loadRuntimeStatus()
+    const appliedSettings = settings
+    const nextRuntime = await window.qwenAudioAgentDesktop.loadRuntimeStatus()
+    if (applying || settings !== appliedSettings) return
+    runtime = nextRuntime
     renderRuntime()
-    if (backendReport && !installingBackend) {
+    if (backendReport && !installingBackend && backendPickerPopover.hidden) {
       renderBackendOptions(selectedBackend() || settings?.agentProtocol)
     }
+    updateApplyState()
     if (
       startupError
       && runtime.gatewayConnected
@@ -987,8 +1551,8 @@ async function refreshRuntime() {
       startupError = null
       showMessage(t('Gateway 已自动恢复。'), 'success')
     } else if (
-      runtime.gatewayConnected
-      && (!runtime.backend || runtime.backend.connected)
+      !setupStep && runtime.gatewayConnected
+      && (!runtime.backend || (runtime.backend.connected && runtime.backend.modelVerification?.state !== 'failed'))
       && message.className === 'notice'
     ) {
       showMessage(t('配置已应用，Gateway 已启动。'), 'success')
@@ -1080,7 +1644,7 @@ function render() {
     const custom = document.createElement('option')
     custom.value = hideValue
     custom.dataset.custom = 'true'
-    custom.textContent = effectiveDesktopLanguage(desktopLanguage.value, navigator.language) === 'en'
+    custom.textContent = effectiveDesktopLanguage(desktopLanguage.value, systemLanguage) === 'en'
       ? `Custom · ${hideValue} seconds`
       : `自定义 · ${hideValue} 秒`
     autoHideSeconds.append(custom)
@@ -1096,12 +1660,13 @@ function render() {
   recordingMicToggleShortcut = false
   renderMicToggleShortcut()
   realtimeForm.load(settings, realtimeModelCatalogs)
-  renderBackendOptions(settings.agentProtocol || 'none')
+  backendVoiceReuse = settings.backendVoiceReuse || ''
+  nativeBackends = new Set((settings.backendNativePreferences || '').split(',').filter(Boolean))
   backendModel.value = settings.backendModel || ''
   backendOwnership.value = settings.backendOwnership || 'owned'
   backendUrl.value = settings.backendUrl || ''
   backendCredential.value = settings.backendCredential || ''
-  renderBackendConnection()
+  renderBackendOptions(settings.agentProtocol || 'none')
   nodePathInput.value = settings.nodePath || ''
   renderRuntime()
   appliedFingerprint = fingerprint(formSettings())
@@ -1133,6 +1698,7 @@ for (const control of [
       renderSkinOptions(orbSkinSelect.value)
       realtimeForm.render()
       renderRuntime()
+      void refreshPermissions()
     }
     updateApplyState()
   })
@@ -1193,7 +1759,9 @@ applyNodePath.addEventListener('click', async () => {
   applyNodePath.disabled = true
   showMessage(t('正在保存路径…'))
   const retryId = pendingNodePathBackend
+  const retryManual = pendingNodePathManual
   pendingNodePathBackend = ''
+  pendingNodePathManual = false
   try {
     await window.qwenAudioAgentDesktop.setNodePath(path)
     nodePathRow.hidden = true
@@ -1204,7 +1772,7 @@ applyNodePath.addEventListener('click', async () => {
       showMessage(t('正在重新安装 {backend}…', {
         backend: backendLabel(retryId),
       }))
-      await installBackendRow(retryId)
+      await installBackendRow(retryId, { manual: retryManual })
     }
   } catch (err) {
     showMessage(
@@ -1224,20 +1792,58 @@ form.addEventListener('invalid', event => {
 
 form.addEventListener('submit', async event => {
   event.preventDefault()
+  if (applying || installingBackend || !settings) return
+  if (setupStep) {
+    if (setupContinue.disabled || !validateSetupStep()) return
+    if (setupStep === 'permissions') {
+      setSetupStep('voice')
+      return
+    }
+    if (setupStep === 'voice' && !destinationIsRemote()) {
+      setSetupStep('backend')
+      return
+    }
+    if (setupStep === 'done') {
+      try {
+        await window.qwenAudioAgentDesktop.openSetupAssistant()
+      } catch {
+        showMessage(t('无法打开语音助手'), 'error')
+      }
+      return
+    }
+  }
+  const applyingInstalledBackend = ['installed', 'apply-failed'].includes(backendInstall?.phase)
+    && backendInstall.id === selectedBackend() && !destinationIsRemote()
   applying = true
+  if (applyingInstalledBackend) {
+    backendInstall.phase = 'applying'
+    delete backendInstall.detail
+    renderBackendInstallStatus()
+  }
   updateApplyState()
   showMessage(t('正在应用…'))
   try {
+    const previousReuse = settings.backendVoiceReuse || ''
     const result = await window.qwenAudioAgentDesktop.saveSettings(formSettings())
+    if (applyingInstalledBackend) backendInstall.phase = 'applied'
     settings = result.settings
+    renderOrbAppearance(result.orbAppearance || { skin: settings.orbSkin })
     realtimeModelCatalogs = result.realtimeModelCatalogs
     realtimeConfigurationPending = result.realtimeConfigurationPending === true
     runtime = result.runtime
     renderWakeShortcutStatus(result.wakeShortcutRegistered)
     renderMicToggleShortcutStatus(result.micToggleShortcutRegistered)
     render()
-    if (!runtime.gatewayConnected) {
+    if (previousReuse !== (settings.backendVoiceReuse || '')) void detectBackendOptions(true)
+    if (setupStep) {
+      setupInstalledBackend.hidden = !applyingInstalledBackend
+      setupInstalledBackend.textContent = applyingInstalledBackend
+        ? t(installStatusCopy.applied[1], { backend: backendLabel(settings.agentProtocol) }) : ''
+      setSetupStep('done')
+    } else if (!runtime.gatewayConnected) {
       showMessage(t('配置已保存，Gateway 正在启动…'), 'notice')
+    } else if (runtime.backend?.modelVerification?.state === 'failed') {
+      showMessage(t('设置已保存'), 'notice')
     } else if (runtime.backend && !runtime.backend.connected) {
       showMessage(t('Gateway 已启动，后台 Agent 正在连接…'), 'notice')
     } else {
@@ -1247,6 +1853,9 @@ form.addEventListener('submit', async event => {
       )
     }
   } catch (error) {
+    if (applyingInstalledBackend) {
+      backendInstall.phase = 'apply-failed'
+    }
     if (
       String(error?.message || '').includes('快捷键')
       && String(error?.message || '').includes('占用')
@@ -1260,6 +1869,7 @@ form.addEventListener('submit', async event => {
     showMessage(friendlyError(error, t('应用失败')), 'error')
   } finally {
     applying = false
+    if (applyingInstalledBackend) renderBackendOptions(selectedBackend())
     updateApplyState()
   }
 })
@@ -1267,24 +1877,26 @@ form.addEventListener('submit', async event => {
 window.qwenAudioAgentDesktop.loadSettings().then(value => {
   renderMicToggleShortcutStatus(value.micToggleShortcutRegistered)
   settings = value.settings
+  renderOrbAppearance(value.orbAppearance || { skin: settings.orbSkin })
   realtimeModelCatalogs = value.realtimeModelCatalogs
   realtimeConfigurationPending = value.realtimeConfigurationPending === true
+  const guidedSetup = value.setupRequired && !value.runtimeError
   settings.agentProtocol = initialBackendSelection({
     configuredBackend: settings.agentProtocol,
-    firstRun: value.firstRun,
+    firstRun: value.firstRun && value.setupRequired && !guidedSetup,
   })
   skins = value.skins || []
   runtime = value.runtime
   renderWakeShortcutStatus(value.wakeShortcutRegistered)
   render()
+  if (guidedSetup) setSetupStep('permissions')
+  else void refreshPermissions()
   void detectBackendOptions()
   if (value.runtimeError) {
     startupError = value.runtimeError
     showMessage(t('当前配置启动失败：{error}', {
       error: localizeDesktopError(value.runtimeError, t),
     }), 'error')
-  } else if (value.setupRequired) {
-    showMessage(t('首次使用，请配置语音引擎并选择后台 Agent。'), 'notice')
   }
 }).catch(error => {
   showMessage(friendlyError(error, t('读取设置失败')), 'error')

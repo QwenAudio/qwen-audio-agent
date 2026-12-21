@@ -7,6 +7,9 @@ export const DESKTOP_TASK_CARD_HEIGHT = 54
 export const DESKTOP_TASK_CARD_GAP = 8
 export const DESKTOP_TASK_STACK_PADDING = 8
 export const DESKTOP_TASK_STACK_LIFT = 14
+const PREVIEW_WIDTH = 256
+const PREVIEW_HEIGHT = 174
+const PREVIEW_GAP = 6
 const DESKTOP_TASK_PLACEMENT_HYSTERESIS = 48
 
 function clamp(value, minimum, maximum) {
@@ -74,6 +77,7 @@ function taskSurfaceHeight(taskCount) {
 export function desktopSurfaceSize(taskCount, {
   taskAreaHeight = Number.POSITIVE_INFINITY,
   workAreaHeight,
+  followsPreview = false,
 } = {}) {
   const count = normalizedTaskCount(taskCount)
   if (count === 0) {
@@ -88,7 +92,7 @@ export function desktopSurfaceSize(taskCount, {
   return {
     width: DESKTOP_TASK_SURFACE_WIDTH,
     height: DESKTOP_ORB_HEIGHT + Math.min(
-      taskSurfaceHeight(count),
+      taskSurfaceHeight(count) + (followsPreview ? DESKTOP_TASK_STACK_LIFT : 0),
       availableHeight,
     ),
   }
@@ -98,15 +102,16 @@ export function desktopOrbBounds(bounds, {
   taskCount = 0,
   placement = 'below',
   orbOffsetX,
+  previewInset = 0,
 } = {}) {
   const hasTaskSurface = normalizedTaskCount(taskCount) > 0
-  const horizontalOffset = hasTaskSurface && Number.isFinite(orbOffsetX)
+  const horizontalOffset = (hasTaskSurface || previewInset > 0) && Number.isFinite(orbOffsetX)
     ? orbOffsetX
     : Math.round((bounds.width - DESKTOP_ORB_WIDTH) / 2)
   return {
     x: bounds.x + horizontalOffset,
     y: hasTaskSurface && placement === 'above'
-      ? bounds.y + bounds.height - DESKTOP_ORB_HEIGHT
+      ? bounds.y + bounds.height - DESKTOP_ORB_HEIGHT - previewInset
       : bounds.y,
     width: DESKTOP_ORB_WIDTH,
     height: DESKTOP_ORB_HEIGHT,
@@ -118,16 +123,17 @@ export function desktopTaskPlacement({
   workArea,
   taskCount,
   placement = 'below',
+  previewInset = 0,
 }) {
   if (normalizedTaskCount(taskCount) === 0) return placement
   const requestedHeight = taskSurfaceHeight(taskCount)
   const availableAbove = Math.max(0, orbBounds.y - workArea.y)
   const availableBelow = Math.max(0, (
     workArea.y + workArea.height
-    - orbBounds.y - orbBounds.height
+    - orbBounds.y - orbBounds.height - previewInset
   ))
   const aboveFits = availableAbove >= requestedHeight
-  const belowFits = availableBelow >= requestedHeight
+  const belowFits = availableBelow >= requestedHeight + (previewInset ? DESKTOP_TASK_STACK_LIFT : 0)
 
   if (aboveFits && !belowFits) return 'above'
   if (belowFits && !aboveFits) return 'below'
@@ -148,23 +154,32 @@ export function desktopSurfaceLayout({
   placement = 'below',
   orbOffsetX,
   workArea,
+  previewOpen = false,
+  currentPreviewInset = 0,
 }) {
   const currentOrb = desktopOrbBounds(bounds, {
     taskCount: currentTaskCount,
     placement,
     orbOffsetX,
+    previewInset: currentPreviewInset,
   })
+  const previewHeight = previewOpen
+    ? Math.max(0, Math.min(PREVIEW_HEIGHT, workArea.height - DESKTOP_ORB_HEIGHT - PREVIEW_GAP))
+    : 0
+  const previewWidth = previewHeight ? Math.min(PREVIEW_WIDTH, workArea.width) : 0
+  const previewInset = previewHeight ? previewHeight + PREVIEW_GAP : 0
+  const sideInset = Math.max(0, Math.floor((previewWidth - DESKTOP_ORB_WIDTH) / 2))
   const orbBounds = {
     ...currentOrb,
     x: clamp(
       currentOrb.x,
-      workArea.x,
-      workArea.x + workArea.width - DESKTOP_ORB_WIDTH,
+      workArea.x + sideInset,
+      workArea.x + workArea.width - DESKTOP_ORB_WIDTH - sideInset,
     ),
     y: clamp(
       currentOrb.y,
       workArea.y,
-      workArea.y + workArea.height - DESKTOP_ORB_HEIGHT,
+      workArea.y + workArea.height - DESKTOP_ORB_HEIGHT - previewInset,
     ),
   }
   const nextPlacement = desktopTaskPlacement({
@@ -172,25 +187,39 @@ export function desktopSurfaceLayout({
     workArea,
     taskCount,
     placement,
+    previewInset,
   })
   const taskAreaHeight = nextPlacement === 'above'
     ? orbBounds.y - workArea.y
-    : workArea.y + workArea.height - orbBounds.y - orbBounds.height
-  const size = desktopSurfaceSize(taskCount, { taskAreaHeight })
+    : workArea.y + workArea.height - orbBounds.y - orbBounds.height - previewInset
+  const taskSize = desktopSurfaceSize(taskCount, {
+    taskAreaHeight,
+    followsPreview: previewInset > 0 && nextPlacement === 'below',
+  })
+  const size = { width: Math.max(taskSize.width, previewWidth), height: taskSize.height + previewInset }
   const x = clamp(
     orbBounds.x - Math.round((size.width - DESKTOP_ORB_WIDTH) / 2),
     workArea.x,
     workArea.x + workArea.width - size.width,
   )
   const y = normalizedTaskCount(taskCount) > 0 && nextPlacement === 'above'
-    ? orbBounds.y + DESKTOP_ORB_HEIGHT - size.height
+    ? orbBounds.y + DESKTOP_ORB_HEIGHT + previewInset - size.height
     : orbBounds.y
 
   return {
     bounds: { x, y, width: size.width, height: size.height },
     placement: nextPlacement,
-    orbOffsetX: normalizedTaskCount(taskCount) > 0
+    orbOffsetX: normalizedTaskCount(taskCount) > 0 || previewInset > 0
       ? orbBounds.x - x
       : 0,
+    ...(previewInset && {
+      previewInset,
+      preview: {
+        x: orbBounds.x - sideInset,
+        y: orbBounds.y + DESKTOP_ORB_HEIGHT + PREVIEW_GAP,
+        width: previewWidth,
+        height: previewHeight,
+      },
+    }),
   }
 }

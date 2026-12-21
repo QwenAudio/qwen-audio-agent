@@ -24,6 +24,7 @@ import {
   parseSettings,
   realtimeSettingsConfiguration,
   updateSettingsContent,
+  validateBackendVoiceReuse,
 } from './settings-config.mjs'
 import { normalizeConversationSessionId } from '../../shared/conversation-session.mjs'
 import { BUILTIN_REALTIME_MODEL_CATALOGS } from '../../shared/realtime-model-catalog.mjs'
@@ -176,6 +177,9 @@ export function createSettingsStore({
           if (scope === 'gateway' && realtimeChanged) {
             nextSettings = normalizeSettings(mergeSettingsPatch(load(), settings))
             assertRealtimeFrontendModel(realtimeSettingsConfiguration(nextSettings, modelCatalogs()).active)
+          }
+          if (scope === 'gateway' && settings.backendVoiceReuse) {
+            validateBackendVoiceReuse(nextSettings)
           }
           const next = updateSettingsContent(current, settings, { scope, effectiveSettings: nextSettings })
           if (next === current || (!current && !next.trim())) return

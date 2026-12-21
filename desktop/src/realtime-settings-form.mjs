@@ -38,6 +38,7 @@ export function createRealtimeSettingsForm({ pickerRoot, panel, onChange, openEx
   }
   let state = draft()
   let modelCatalogs = null
+  let guided = false
   const values = () => realtimeSettingsFromProfileState(state)
   const currentProvider = () => REALTIME_PROVIDERS.find(provider => provider.key === state.activeProvider) || REALTIME_PROVIDERS[0]
   const picker = createSettingsPicker(pickerRoot, {
@@ -90,6 +91,7 @@ export function createRealtimeSettingsForm({ pickerRoot, panel, onChange, openEx
       return row
     }
     input.dataset.setting = field.key
+    input.required = guided && field.key === provider.requiredConfiguration.field
     const modelProfiles = field.type === 'model'
       ? realtimeModelCatalog(provider.key, modelCatalogs)?.profiles || [] : []
     if (field.type === 'model') {
@@ -167,12 +169,28 @@ export function createRealtimeSettingsForm({ pickerRoot, panel, onChange, openEx
     state.activeProvider = provider.key
     renderPicker()
     const fields = realtimeSettingsFields(provider, values(), modelCatalogs)
+    if (guided) {
+      const advanced = make('details', 'setup-disclosure setup-voice-advanced')
+      advanced.open = panel.querySelector('details')?.open || false
+      advanced.append(make('summary', '', '更多语音选项'))
+      const required = fields.find(field => field.key === provider.requiredConfiguration.field)
+      advanced.append(...fields.filter(field => !field.disabled && field !== required)
+        .map(field => renderField(field, provider)))
+      const children = [renderField(required, provider), advanced]
+      if (required.slot === 'endpoint') children.push(make('p', 'provider-attribution', provider.description))
+      panel.replaceChildren(...children)
+      return
+    }
     const children = fields.map(field => renderField(field, provider))
     children.push(make('p', 'provider-attribution', provider.description))
     panel.replaceChildren(...children)
   }
 
   return {
+    setGuided(value) {
+      guided = value
+      render()
+    },
     load(settings, catalogs) {
       state = draft(settings)
       // Missing IPC snapshots must not silently fall back to renderer defaults.

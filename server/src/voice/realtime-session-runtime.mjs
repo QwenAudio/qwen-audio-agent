@@ -81,7 +81,7 @@ export function createRealtimeSessionRuntime({
   onTaskEvent, onResponseDone = () => {},
   frontendToolSourcesReady = Promise.resolve(),
   memoryService, sessionDigests, notesStore,
-  taskManager, taskOperations, backendRuntime, backendAvailability,
+  taskManager, taskOperations, backendRuntime, backendAvailability, backendComputerUse,
   respondAuthorization, respondInput, permissionPolicy,
   inputAssets, conversationSync, config, realtimeProviderRegistry,
   defaultRealtimeProvider, realtimeFrontendFactory,
@@ -193,6 +193,7 @@ export function createRealtimeSessionRuntime({
     client: clientContext,
     frontend: {
       ...(spawnThinkingDescription ? { spawnThinkingDescription } : {}),
+      ...(backendComputerUse ? { computerUse: true } : {}),
       ...buildFrontendToolContext({
         disabledTools: config.frontendDisabledTools || [],
         backendAvailability,

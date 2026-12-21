@@ -7,31 +7,38 @@ import {
   spriteGeometry,
 } from './sprite-orb.js'
 
-// 精灵皮肤渲染器：从同源 skins/<id>/ 加载 Codex pet 包，canvas 直接
-// 从整张 spritesheet 裁帧绘制。状态机与窗口交互都在组件外层，
-// 这里只负责把共享的语音状态翻译成精灵动画。
-export default function DesktopSpriteOrb({
-  skin,
-  state,
-  baseWorking = false,
-  dragDirection = '',
-  cue = null,
-  onCueComplete,
-  onError,
-}) {
-  const canvasRef = useRef(null)
-  const onErrorRef = useRef(onError)
-  const onCueCompleteRef = useRef(onCueComplete)
-  const playbackRef = useRef(null)
-  const [assets, setAssets] = useState(null)
-  onErrorRef.current = onError
-  onCueCompleteRef.current = onCueComplete
+function idleFrameColor(image, geometry, idle) {
+  const { x, y, width, height } = frameRect(geometry, idle.frames[0].spriteIndex)
+  const sample = document.createElement('canvas')
+  sample.width = sample.height = 16
+  const context = sample.getContext('2d')
+  if (!context) return null
+  context.drawImage(image, x, y, width, height, 0, 0, sample.width, sample.height)
+  const { data } = context.getImageData(0, 0, sample.width, sample.height)
+  let weight = 0
+  const totals = [0, 0, 0]
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i]
+    const g = data[i + 1]
+    const b = data[i + 2]
+    // Transparent pixels contribute nothing. Favor colored pixels over outlines and highlights.
+    const influence = (data[i + 3] / 255) * (24 + Math.max(r, g, b) - Math.min(r, g, b))
+    totals[0] += r * influence
+    totals[1] += g * influence
+    totals[2] += b * influence
+    weight += influence
+  }
+  if (!weight) return null
+  return `#${totals.map(total => Math.round(total / weight).toString(16).padStart(2, '0')).join('')}`
+}
 
+export function useDesktopSpriteSkin(skin) {
+  const [loaded, setLoaded] = useState(null)
   useEffect(() => {
+    if (!skin) return undefined
     let cancelled = false
-    setAssets(null)
-    const fail = error => {
-      if (!cancelled) onErrorRef.current?.(error)
+    const fail = () => {
+      if (!cancelled) setLoaded({ skin, failed: true, color: null })
     }
     fetch(`skins/${encodeURIComponent(skin)}/pet.json`)
       .then(response => {
@@ -53,12 +60,18 @@ export default function DesktopSpriteOrb({
             image.naturalWidth !== geometry.width * geometry.columns
             || image.naturalHeight !== geometry.height * geometry.rows
           ) {
-            fail(new Error(`皮肤 ${skin} 的贴图尺寸与网格不符`))
+            fail()
             return
           }
-          setAssets({ image, geometry, animations })
+          let color = null
+          try {
+            color = idleFrameColor(image, geometry, animations.idle)
+          } catch {
+            // An unreadable color still allows the sprite to render.
+          }
+          setLoaded({ skin, assets: { image, geometry, animations }, color })
         }
-        image.onerror = () => fail(new Error(`皮肤 ${skin} 的贴图加载失败`))
+        image.onerror = fail
         image.src = `skins/${encodeURIComponent(skin)}/${spritesheet}`
       })
       .catch(fail)
@@ -66,6 +79,22 @@ export default function DesktopSpriteOrb({
       cancelled = true
     }
   }, [skin])
+  return loaded?.skin === skin ? loaded : null
+}
+
+// 精灵皮肤渲染器从整张 spritesheet 裁帧绘制，把共享的语音状态映射到动画。
+export default function DesktopSpriteOrb({
+  assets,
+  state,
+  baseWorking = false,
+  dragDirection = '',
+  cue = null,
+  onCueComplete,
+}) {
+  const canvasRef = useRef(null)
+  const onCueCompleteRef = useRef(onCueComplete)
+  const playbackRef = useRef(null)
+  onCueCompleteRef.current = onCueComplete
 
   const playback = spritePlaybackSelection({
     state,

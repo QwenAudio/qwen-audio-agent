@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('qwenAudioAgentDesktop', {
         orbOffsetX: Number.isFinite(layout?.orbOffsetX)
           ? layout.orbOffsetX
           : 0,
+        previewInset: Number.isFinite(layout?.previewInset) ? layout.previewInset : 0,
       })
     }
     ipcRenderer.on('qwen-audio-agent:task-card-placement', listener)
@@ -31,6 +32,16 @@ contextBridge.exposeInMainWorld('qwenAudioAgentDesktop', {
   },
   openSettings: () => ipcRenderer.send('qwen-audio-agent:open-settings'),
   loadSurface: () => ipcRenderer.invoke('qwen-audio-agent:surface-load'),
+  loadComputerUseActivity: () => ipcRenderer.invoke('qwen-audio-agent:computer-use-load'),
+  setComputerUsePreview: visible => ipcRenderer.send('qwen-audio-agent:computer-use-set-preview', visible === true),
+  setComputerUseSkinColor: (skin, color) => ipcRenderer.send('qwen-audio-agent:computer-use-skin-color', skin, color),
+  onComputerUseActivity: callback => {
+    if (typeof callback !== 'function') return () => {}
+    const channel = 'qwen-audio-agent:computer-use-activity'
+    const listener = (_event, activity) => callback(activity)
+    ipcRenderer.on(channel, listener)
+    return () => ipcRenderer.removeListener(channel, listener)
+  },
   setSurface: mode => ipcRenderer.invoke(
     'qwen-audio-agent:surface-set',
     mode,
@@ -90,9 +101,21 @@ contextBridge.exposeInMainWorld('qwenAudioAgentDesktop', {
     )
   },
   loadSettings: () => ipcRenderer.invoke('qwen-audio-agent:settings-load'),
+  onSettingsOrbAppearance: callback => {
+    if (typeof callback !== 'function') return () => {}
+    const channel = 'qwen-audio-agent:settings-orb-appearance'
+    const listener = (_event, appearance) => callback(appearance)
+    ipcRenderer.on(channel, listener)
+    return () => ipcRenderer.removeListener(channel, listener)
+  },
   loadRuntimeStatus: () => ipcRenderer.invoke(
     'qwen-audio-agent:settings-runtime-status',
   ),
+  loadDesktopPermissions: () => ipcRenderer.invoke('qwen-audio-agent:settings-permissions'),
+  requestDesktopPermission: kind => ipcRenderer.invoke('qwen-audio-agent:settings-permission-request', kind),
+  retryScreenPermission: () => ipcRenderer.invoke('qwen-audio-agent:settings-screen-permission-retry'),
+  revealAccessibilityHelper: () => ipcRenderer.invoke('qwen-audio-agent:settings-reveal-accessibility-helper'),
+  openSetupAssistant: () => ipcRenderer.invoke('qwen-audio-agent:settings-open-assistant'),
   detectBackends: options => ipcRenderer.invoke(
     'qwen-audio-agent:settings-detect-backends',
     { force: options?.force === true },
@@ -101,9 +124,9 @@ contextBridge.exposeInMainWorld('qwenAudioAgentDesktop', {
     'qwen-audio-agent:backend-install',
     { backend },
   ),
-  configureBackend: backend => ipcRenderer.invoke(
+  configureBackend: (backend, options) => ipcRenderer.invoke(
     'qwen-audio-agent:backend-configure',
-    { backend },
+    { backend, native: options?.native === true },
   ),
   onBackendInstallProgress: callback => {
     if (typeof callback !== 'function') return () => {}

@@ -12,6 +12,8 @@ const translations = {
   '打开处理页面': 'Open requested page',
   '处理页面地址无效。': 'The requested page address is invalid.',
   '请在外部页面完成操作，是否完成由后台确认。': 'Complete the action on the external page. The backend will confirm its status.',
+  '打开桌面预览': 'Open window preview',
+  '关闭桌面预览': 'Close window preview',
   '拍照': 'Take photo',
   '拍摄照片': 'Capture photo',
   '照片预览': 'Photo preview',

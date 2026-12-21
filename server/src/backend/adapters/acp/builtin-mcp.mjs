@@ -8,63 +8,38 @@
 // open-computer-use ships three platform runtimes in one npm package and
 // provides click/type/screenshot-style tools, giving every backend a
 // computer-use baseline even when the user has not configured one.
-import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
-import { dirname, join, sep } from 'node:path'
-import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { computerUseLauncher, unpackedAsarPath } from '../../../../../shared/computer-use-launcher.mjs'
 
-const require = createRequire(import.meta.url)
 const lifecycleMetadata = Symbol('qwen-audio-agent.builtin-mcp-lifecycle')
 const APP_AGENT_MARKER = '__open-computer-use-app-agent'
 const APP_AGENT_DISCOVERY_MS = 500
 const APP_AGENT_POLL_MS = 50
 
-function settingEnabled(value, fallback = true) {
-  const normalized = String(value ?? '').trim().toLowerCase()
-  if (!normalized) return fallback
-  return !['false', 'off', '0', 'no', 'disabled'].includes(normalized)
-}
-
-// Inside Electron, require.resolve returns paths within the asar archive.
-// Backend Agents are external processes that cannot read archived files, so
-// point them at the asarUnpack mirror instead.
-function externallyReadable(path) {
-  return path.replace(
-    `${sep}app.asar${sep}`,
-    `${sep}app.asar.unpacked${sep}`,
-  )
-}
-
-function resolvePackageBin(specifier, binName) {
-  try {
-    const packagePath = require.resolve(`${specifier}/package.json`)
-    const manifest = require(`${specifier}/package.json`)
-    const relative = typeof manifest.bin === 'string'
-      ? manifest.bin
-      : manifest.bin?.[binName]
-    if (!relative) return null
-    const binPath = externallyReadable(join(dirname(packagePath), relative))
-    return existsSync(binPath) ? binPath : null
-  } catch {
-    return null
-  }
-}
-
 export function computerUseMcpServer(env = process.env) {
-  if (!settingEnabled(env.QWEN_AUDIO_AGENT_COMPUTER_USE)) return null
-  const binPath = resolvePackageBin(
-    '@qwen-code/open-computer-use',
-    'open-computer-use',
-  )
+  const binPath = computerUseLauncher(env)
   if (!binPath) return null
+  const desktopSocket = env.QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET
+  const { QWEN_AUDIO_DESKTOP_COMPUTER_USE_NATIVE: desktopNative } = env
+  // A desktop-owned Mac Gateway always uses host capture. If it could not
+  // start, avoid falling through to the helper's standalone Screen Recording.
+  if (desktopNative !== undefined && (!desktopSocket || !desktopNative)) return null
+  const observerPath = unpackedAsarPath(fileURLToPath(
+    new URL('./computer-use-mcp-observer.mjs', import.meta.url),
+  ))
   const descriptor = {
     name: 'open-computer-use',
     type: 'stdio',
     command: process.execPath,
-    args: [binPath, 'mcp'],
+    args: desktopSocket ? [observerPath, desktopNative || binPath] : [binPath, 'mcp'],
     // The bin is a Node script; when the Gateway runs inside Electron the
     // backend inherits execPath, so force plain Node semantics.
-    env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }],
+    env: [
+      { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
+      ...(desktopSocket ? [{ name: 'QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET', value: desktopSocket }] : []),
+      ...(desktopNative ? [{ name: 'OPEN_COMPUTER_USE_HOST_CAPTURE_SOCKET', value: desktopSocket }] : []),
+    ],
   }
   Object.defineProperty(descriptor, lifecycleMetadata, {
     value: { kind: 'open-computer-use' },

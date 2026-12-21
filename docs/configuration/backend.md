@@ -1,6 +1,6 @@
 # Common Backend Settings
 
-First make the Agent work through its native interface, then connect it to the Gateway. It uses the Agent's native configuration as its starting point. Model, tool, MCP, Skill, and authentication reuse depends on backend capabilities; see the specific integration guide.
+When connecting a backend with its own credentials, sign in through its native interface first. Model, tool, MCP, Skill, and authentication reuse depends on backend capabilities. See the specific integration guide for details.
 
 ## Select a Backend
 
@@ -13,6 +13,12 @@ QWEN_AUDIO_AGENT_BACKEND_PERMISSION_MODE=native
 ```
 
 See [Backend Agents](../backends/overview.md) for names and requirements. Leave the selection empty or use `none` to disable the backend while keeping chat and enabled frontend tools.
+
+In desktop setup, selecting a backend marked “Reuses [provider] by default” uses the current voice service’s API key and selects its default text model. Choose “Install and use” if the backend is missing. DashScope, OpenAI, Google, and StepFun use `qwen3.7-plus`, `gpt-5-mini`, `gemini-3.5-flash-lite`, and `step-3.5-flash` by default.
+
+Reuse depends on the backend’s supported model APIs and the key’s model access. For backends marked “Sign-in or authentication required,” open “Configure manually.” OpenCode’s “Use another provider” action opens its terminal login. You can also enter a model, API URL, and key for the built-in LLM in Settings.
+
+A configured generic ACP Agent checks its advertised provider interfaces before trying reuse. CodeBuddy requires an existing `CODEBUDDY_API_KEY` for session authentication and uses the current voice service’s key for model requests.
 
 For one run, use `qwenaudio gateway --backend qwen`. After changing persistent settings, [restart the actual Gateway](../operations/gateway.md#applying-configuration-changes).
 

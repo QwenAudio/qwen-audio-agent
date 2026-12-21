@@ -1,6 +1,7 @@
 import {
   app,
   BrowserWindow,
+  desktopCapturer,
   dialog,
   globalShortcut,
   ipcMain,
@@ -10,15 +11,18 @@ import {
   safeStorage,
   screen,
   shell,
+  systemPreferences,
   Tray,
 } from 'electron'
 import {
   existsSync,
   readFileSync,
 } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { parseEnv } from 'node:util'
+import { parseEnv, promisify } from 'node:util'
 import {
   loadRuntimeEnvironment,
 } from '../../shared/runtime-environment.mjs'
@@ -71,6 +75,7 @@ import {
   realtimeSettingsConfiguration,
   realtimeSettingsChanged,
   updateSettingsContent,
+  validateBackendVoiceReuse,
 } from './settings-config.mjs'
 import { runtimePathEnvironment, userConfigDirectory } from '../../shared/runtime-paths.mjs'
 import { assertRealtimeFrontendModel } from '../../shared/realtime-provider-catalog.mjs'
@@ -96,6 +101,9 @@ import {
 import { createGracefulShutdown } from './graceful-shutdown.mjs'
 import { DesktopPresence } from './desktop-presence.mjs'
 import { createElectronGatewayCredentialStore } from './gateway-credential-store.mjs'
+import { ComputerUsePreview } from './computer-use-preview.mjs'
+import { computerUseAccessibility, desktopComputerUseExecutable } from './computer-use-permissions.mjs'
+import { desktopPermissionStatus, requestDesktopPermission } from './onboarding-permissions.mjs'
 
 // Gateway paths belong to the Gateway; Electron's userData holds only client
 // preferences, credentials, presentation assets and local caches.
@@ -167,9 +175,16 @@ const webRoot = resolve(sourceRoot, 'web/dist')
 const initialSettings = desktopSettingsStore.load()
 let desktopLanguage = initialSettings.language
 let desktopWakeWordEnabled = initialSettings.wakeWordEnabled
+
+function systemDesktopLanguage() {
+  // Chromium's locale may disagree with the macOS language preference.
+  const preferred = process.platform === 'darwin' ? app.getPreferredSystemLanguages()[0] : ''
+  return effectiveDesktopLanguage('auto', preferred || app.getLocale())
+}
+
 const desktopText = (text, params) => desktopTranslator(
   desktopLanguage,
-  app.getLocale(),
+  systemDesktopLanguage(),
 )(text, params)
 let configuredGatewayOrigin = validateAppUrl(initialSettings.gatewayUrl)
 let appOrigin = configuredGatewayOrigin
@@ -192,6 +207,9 @@ let desktopOrbOffsetX = 0
 // anchor on collapse unless the panel has since moved.
 let desktopOrbAnchor = null
 let desktopPanelBounds = null
+let desktopPreviewInset = 0
+let desktopPreviewBounds = null
+let desktopPreviewOrigin = null
 let desktopSurfaceMode = 'orb'
 let reconnectTimer = null
 let embeddedGateway = null
@@ -207,6 +225,20 @@ let gatewayAccessToken = String(
 ).trim()
 let gatewayTransport = { fetchImpl: fetch, getTlsOptions: async () => ({}) }
 let pendingGatewayPairingCode = null
+
+const computerUsePreview = new ComputerUsePreview({
+  BrowserWindow, desktopCapturer, ipcMain, systemPreferences,
+  getOrb: () => mainWindow,
+  getSkin: () => effectiveOrbSkin(desktopSettingsStore.load().orbSkin),
+  onAppearanceChange: appearance => {
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.webContents.send('qwen-audio-agent:settings-orb-appearance', appearance)
+    }
+  },
+  canDock: () => desktopSurfaceMode === 'orb' && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible(),
+  reserveDock: reserveDesktopPreview,
+  translate: desktopText, logger,
+})
 
 // Global voice on/off shortcut: forwards an IPC message to the orb window so
 // the renderer toggles the microphone through the same state machine as
@@ -307,6 +339,8 @@ function configuredGatewayEnvironment() {
       ...configured,
       ...runtimePathEnvironment(runtimeEnvironment),
       QWEN_AUDIO_DESKTOP_AUTO_HIDE_SECONDS: String(settings.autoHideSeconds),
+      QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET: computerUsePreview.socketPath || '',
+      ...(process.platform === 'darwin' && { QWEN_AUDIO_DESKTOP_COMPUTER_USE_NATIVE: computerUseExecutable() || '' }),
     },
     runtimeRoot,
     sourceRoot,
@@ -355,12 +389,20 @@ async function startLocalGateway(origin, accessToken = gatewayAccessToken) {
   }
   borrowedGatewayOrigin = ''
   if (!embeddedGateway) {
+    if (process.platform === 'darwin') {
+      await computerUsePreview.start().catch(error => logger.warn('computer_use.preview_unavailable', { error }))
+    }
+    if (embeddedGateway) return embeddedGateway.start()
     embeddedGateway = new EmbeddedGateway({
       preferredPort: gatewayPort(origin),
       envFactory: configuredGatewayEnvironment,
       logger: logger.child({ subsystem: 'embedded_gateway' }),
     })
     embeddedGateway.onGatewayMessage = message => {
+      if (message?.type === 'qwen-audio-agent:computer-use-idle') {
+        computerUsePreview.finishActivity()
+        return
+      }
       if (message?.type !== 'qwen-audio-agent:offline-notification') return
       const task = message.task || {}
       new Notification({
@@ -369,6 +411,7 @@ async function startLocalGateway(origin, accessToken = gatewayAccessToken) {
       }).show()
     }
     embeddedGateway.onUnexpectedExit = () => {
+      computerUsePreview.reset()
       lastRuntimeError = '内置 Gateway 意外退出'
       if (gatewayCrashCount >= MAX_GATEWAY_CRASH_RESTARTS) return
       gatewayCrashCount += 1
@@ -460,7 +503,7 @@ async function runtimeStatus(target = appOrigin) {
     realtimeConfigurationSignature: health?.realtimeConfigurationSignature || '',
     voiceConfigured: health?.voiceConfigured === true,
     realtimeConnection: health?.voiceClients?.realtime || null,
-    backend: health?.backend
+    backend: health?.backend && health.backend.enabled !== false
       ? {
           protocol: health.backend.kind || health.backend.protocol || null,
           label: health.backend.label || null,
@@ -470,6 +513,7 @@ async function runtimeStatus(target = appOrigin) {
           status: health.backend.status || null,
           code: health.backend.code || null,
           error: health.backend.error || null,
+          modelVerification: health.backend.modelVerification || null,
         }
       : null,
   }
@@ -515,8 +559,9 @@ function configurePermissions(window) {
 
 async function showUnavailable(window) {
   if (window.isDestroyed()) return
+  const { skin, skinColor } = computerUsePreview.appearance()
   await window.loadFile(fallbackPage, {
-    query: { target: appOrigin },
+    query: { target: appOrigin, skin, ...(skinColor ? { skinColor } : {}) },
   })
   clearTimeout(reconnectTimer)
   reconnectTimer = setTimeout(() => {
@@ -534,7 +579,7 @@ async function loadQwenAudioAgent(window) {
       orbSkin: effectiveOrbSkin(settings.orbSkin),
       autoHideSeconds: settings.autoHideSeconds,
       wakeWordEnabled: settings.wakeWordEnabled,
-      language: effectiveDesktopLanguage(settings.language, app.getLocale()),
+      language: effectiveDesktopLanguage(settings.language, systemDesktopLanguage()),
       surfaceMode: desktopSurfaceMode,
       sessionId: desktopConversationSessionId,
     }))
@@ -551,8 +596,9 @@ function sendDesktopClientSettings(window, settings) {
     orbSkin: effectiveOrbSkin(settings.orbSkin),
     autoHideSeconds: settings.autoHideSeconds,
     wakeWordEnabled: settings.wakeWordEnabled,
-    language: effectiveDesktopLanguage(settings.language, app.getLocale()),
+    language: effectiveDesktopLanguage(settings.language, systemDesktopLanguage()),
   })
+  computerUsePreview.renderFrame()
 }
 
 function showDesktop(reason = 'tray') {
@@ -573,6 +619,76 @@ function showDesktop(reason = 'tray') {
   })
 }
 
+let checkingComputerUsePermissions = false
+
+function computerUseExecutable() {
+  return desktopComputerUseExecutable({
+    platform: process.platform, packaged: app.isPackaged, resourcesPath: process.resourcesPath, sourceRoot,
+  })
+}
+
+async function requestMacScreenRecording() {
+  app.focus({ steal: true })
+  const [major, minor] = process.getSystemVersion().split('.').map(Number)
+  if (app.isPackaged && (major > 12 || (major === 12 && minor >= 3))) {
+    try {
+      // ScreenCaptureKit can register the app even if the older CoreGraphics
+      // request used by desktopCapturer returns denied without a prompt.
+      const require = createRequire(import.meta.url)
+      const native = require(resolve(process.resourcesPath, 'runtime/native/screen-permission.node'))
+      await native.requestScreenRecording()
+      return
+    } catch (error) {
+      logger.warn('desktop.screen_permission_request_failed', { error })
+    }
+  }
+  // Electron requests permission in the host process on older systems.
+  await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 } })
+}
+
+const desktopPermissionOptions = {
+  systemPreferences,
+  desktopCapturer,
+  shell,
+  requestScreenRecording: requestMacScreenRecording,
+  resetScreenRecording: app.isPackaged ? () => promisify(execFile)('/usr/bin/tccutil', [
+    'reset', 'ScreenCapture', 'ai.qwenaudio.agent',
+  ]) : undefined,
+  getAccessibility: request => computerUseAccessibility(computerUseExecutable(), request).catch(error => {
+    logger.warn('computer_use.accessibility_check_failed', { error })
+    return 'unknown'
+  }),
+}
+
+async function showComputerUsePermissions() {
+  if (checkingComputerUsePermissions) return
+  checkingComputerUsePermissions = true
+  try {
+    const permissions = await desktopPermissionStatus('darwin', desktopPermissionOptions)
+    const owners = [
+      ['screen', '屏幕录制 · Qwen Audio Agent'],
+      ['accessibility', '辅助功能 · Qwen Audio Agent'],
+    ]
+    const missing = owners.filter(([kind]) => permissions[kind].action)
+    const statusLabel = kind => desktopText({
+      granted: '已授权', denied: '未授权', restricted: '系统限制', 'not-determined': '待授权',
+    }[permissions[kind].status] || '状态未知')
+    const { response } = await dialog.showMessageBox({
+      type: 'info',
+      message: desktopText('桌面操作权限…'),
+      detail: owners.map(([kind, label]) => `${desktopText(label)} (${statusLabel(kind)})`).join('\n'),
+      buttons: [...missing.map(([, label]) => desktopText(label)), desktopText(missing.length ? '取消' : '确定')],
+      cancelId: missing.length,
+    })
+    if (missing[response]) await requestDesktopPermission('darwin', missing[response][0], desktopPermissionOptions)
+  } catch (error) {
+    logger.warn('computer_use.permissions_open_failed', { error })
+    dialog.showErrorBox(desktopText('桌面操作权限…'), desktopText('暂时无法读取桌面操作权限。'))
+  } finally {
+    checkingComputerUsePermissions = false
+  }
+}
+
 function createTray() {
   if (!tray) {
     const iconPath = resolve(
@@ -589,6 +705,7 @@ function createTray() {
     tray = new Tray(icon)
     tray.setToolTip('Qwen Audio Agent')
   }
+  const computerUse = computerUseExecutable()
   tray.setContextMenu(Menu.buildFromTemplate([
     {
       label: desktopText('显示悬浮球'),
@@ -598,6 +715,10 @@ function createTray() {
       label: desktopText('设置…'),
       click: () => showSettings(),
     },
+    ...(computerUse ? [{
+      label: desktopText('桌面操作权限…'),
+      click: () => void showComputerUsePermissions(),
+    }] : []),
     { type: 'separator' },
     {
       label: desktopText('退出 Qwen Audio Agent'),
@@ -658,6 +779,9 @@ function createWindow() {
     if (isSafeExternalUrl(url)) void shell.openExternal(url)
   })
   window.once('ready-to-show', () => window.show())
+  window.on('move', repositionDesktopPreview)
+  window.on('show', () => computerUsePreview.refresh())
+  window.on('hide', () => computerUsePreview.refresh())
   window.on('blur', () => {
     orbShell.cancelDrag()
   })
@@ -669,9 +793,13 @@ function createWindow() {
       desktopTaskCount = 0
       desktopTaskPlacement = 'below'
       desktopOrbOffsetX = 0
+      desktopPreviewInset = 0
+      desktopPreviewBounds = null
+      desktopPreviewOrigin = null
       desktopSurfaceMode = 'orb'
       desktopOrbAnchor = null
       desktopPanelBounds = null
+      computerUsePreview.refresh()
     }
   })
 
@@ -697,7 +825,7 @@ function createSettingsWindow() {
     minWidth: 460,
     minHeight: 600,
     title: desktopText('设置'),
-    backgroundColor: '#f4f5f6',
+    backgroundColor: '#f4f7fb',
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
@@ -718,7 +846,7 @@ function createSettingsWindow() {
       if (micToggleShortcutPaused) resumeMicToggleShortcut()
     }
   })
-  void window.loadFile(settingsPage)
+  void window.loadFile(settingsPage, { query: { systemLanguage: systemDesktopLanguage() } })
   return window
 }
 
@@ -752,19 +880,47 @@ const orbShell = bindOrbShell({
   },
   onQuit: () => app.quit(),
   onDragEnd: () => {
-    // Persist where the orb itself sits (not the window's top-left corner,
-    // which is offset from the orb while task cards are showing) so the next
-    // launch and the panel collapse both restore the orb's real position.
-    const orbBounds = desktopOrbBounds(mainWindow.getBounds(), {
-      taskCount: desktopTaskCount,
-      placement: desktopTaskPlacement,
-      orbOffsetX: desktopOrbOffsetX,
-    })
-    desktopOrbAnchor = { x: orbBounds.x, y: orbBounds.y }
-    orbPlacement.recordPosition({ x: orbBounds.x, y: orbBounds.y })
+    if (desktopPreviewInset > 0) desktopPreviewOrigin = currentDesktopOrbBounds(mainWindow.getBounds())
     updateDesktopTaskSurface(desktopTaskCount)
+    // Task cards and the preview can offset the surface from the orb itself.
+    const orbBounds = desktopPreviewOrigin || currentDesktopOrbBounds(mainWindow.getBounds())
+    desktopOrbAnchor = { x: orbBounds.x, y: orbBounds.y }
+    orbPlacement.recordPosition(desktopOrbAnchor)
   },
 })
+
+function currentDesktopOrbBounds(bounds) {
+  return desktopOrbBounds(bounds, {
+    taskCount: desktopTaskCount,
+    placement: desktopTaskPlacement,
+    orbOffsetX: desktopOrbOffsetX,
+    previewInset: desktopPreviewInset,
+  })
+}
+
+function reserveDesktopPreview(visible) {
+  const restore = visible ? null : desktopPreviewOrigin
+  desktopPreviewOrigin = visible ? currentDesktopOrbBounds(mainWindow.getBounds()) : null
+  return updateDesktopTaskSurface(desktopTaskCount, visible, restore)
+}
+
+function repositionDesktopPreview() {
+  if (!desktopPreviewBounds || !mainWindow || mainWindow.isDestroyed()) return
+  const orb = currentDesktopOrbBounds(mainWindow.getBounds())
+  const { width, height } = desktopPreviewBounds
+  const next = {
+    x: orb.x - Math.max(0, Math.floor((width - orb.width) / 2)),
+    y: orb.y + orb.height + desktopPreviewInset - height,
+    width,
+    height,
+  }
+  // Preserve native moves when opening the panel or releasing the dock.
+  if (desktopPreviewOrigin && (next.x !== desktopPreviewBounds.x || next.y !== desktopPreviewBounds.y)) {
+    desktopPreviewOrigin = orb
+  }
+  desktopPreviewBounds = next
+  computerUsePreview.reposition(next)
+}
 
 function sendDesktopTaskPlacement() {
   mainWindow?.webContents.send(
@@ -772,6 +928,7 @@ function sendDesktopTaskPlacement() {
     {
       placement: desktopTaskPlacement,
       orbOffsetX: desktopOrbOffsetX,
+      previewInset: desktopPreviewInset,
     },
   )
 }
@@ -783,15 +940,12 @@ function setDesktopSurfaceMode(requestedMode) {
 
   const bounds = mainWindow.getBounds()
   if (mode === 'panel') {
-    const orbBounds = desktopOrbBounds(bounds, {
-      taskCount: desktopTaskCount,
-      placement: desktopTaskPlacement,
-      orbOffsetX: desktopOrbOffsetX,
-    })
+    const orbBounds = desktopPreviewOrigin || currentDesktopOrbBounds(bounds)
     const workArea = screen.getDisplayMatching(orbBounds).workArea
     // Capture the orb before panel expansion can clamp its position.
     desktopOrbAnchor = { x: orbBounds.x, y: orbBounds.y }
     desktopSurfaceMode = 'panel'
+    computerUsePreview.refresh()
     orbShell.cancelDrag()
     mainWindow.setAlwaysOnTop(false)
     mainWindow.setVisibleOnAllWorkspaces(false)
@@ -852,34 +1006,37 @@ function setDesktopSurfaceMode(requestedMode) {
   desktopOrbOffsetX = layout.orbOffsetX
   sendDesktopTaskPlacement()
   mainWindow.setBounds(layout.bounds, false)
+  computerUsePreview.refresh()
   return desktopSurfaceMode
 }
 
-function updateDesktopTaskSurface(value) {
+function updateDesktopTaskSurface(value, previewOpen = desktopPreviewInset > 0, restoreOrb = null) {
   if (!mainWindow || mainWindow.isDestroyed()) return
   const taskCount = Math.min(100, Math.max(0, Math.floor(Number(value) || 0)))
   if (desktopSurfaceMode === 'panel') {
     desktopTaskCount = taskCount
+    desktopPreviewInset = 0
+    desktopPreviewBounds = null
     return
   }
   const bounds = mainWindow.getBounds()
-  const orbBounds = desktopOrbBounds(bounds, {
-    taskCount: desktopTaskCount,
-    placement: desktopTaskPlacement,
-    orbOffsetX: desktopOrbOffsetX,
-  })
+  const orbBounds = restoreOrb || currentDesktopOrbBounds(bounds)
   const workArea = screen.getDisplayMatching(orbBounds).workArea
   const layout = desktopSurfaceLayout({
-    bounds,
-    currentTaskCount: desktopTaskCount,
+    bounds: restoreOrb || bounds,
+    currentTaskCount: restoreOrb ? 0 : desktopTaskCount,
     taskCount,
     placement: desktopTaskPlacement,
     orbOffsetX: desktopOrbOffsetX,
     workArea,
+    previewOpen,
+    currentPreviewInset: restoreOrb ? 0 : desktopPreviewInset,
   })
   desktopTaskCount = taskCount
   desktopTaskPlacement = layout.placement
   desktopOrbOffsetX = layout.orbOffsetX
+  desktopPreviewInset = layout.previewInset || 0
+  desktopPreviewBounds = layout.preview || null
   sendDesktopTaskPlacement()
   const next = layout.bounds
   if (
@@ -892,6 +1049,8 @@ function updateDesktopTaskSurface(value) {
     // makes the orb appear to slide before the renderer applies its offset.
     mainWindow.setBounds(next, false)
   }
+  repositionDesktopPreview()
+  return desktopPreviewBounds
 }
 
 ipcMain.on('qwen-audio-agent:task-card-count', (event, value) => {
@@ -969,6 +1128,7 @@ ipcMain.handle('qwen-audio-agent:settings-load', async event => {
     : await runtimeStatus()
   return {
     settings,
+    orbAppearance: computerUsePreview.appearance(),
     realtimeModelCatalogs: modelCatalogs,
     realtimeConfigurationPending: Boolean(
       isLoopbackUrl(configuredGatewayOrigin)
@@ -1023,6 +1183,44 @@ ipcMain.handle('qwen-audio-agent:settings-runtime-status', async event => {
     throw new Error('无权读取运行状态')
   }
   return runtimeStatus()
+})
+
+ipcMain.handle('qwen-audio-agent:settings-permissions', event => {
+  if (event.sender !== settingsWindow?.webContents) throw new Error('无权检查系统权限')
+  return desktopPermissionStatus(process.platform, desktopPermissionOptions)
+})
+
+ipcMain.handle('qwen-audio-agent:settings-permission-request', (event, kind) => {
+  const requestingWindow = settingsWindow
+  if (event.sender !== requestingWindow?.webContents) throw new Error('无权请求系统权限')
+  return requestDesktopPermission(process.platform, kind, {
+    ...desktopPermissionOptions,
+    onMicrophonePromptClosed: () => {
+      if (settingsWindow !== requestingWindow || requestingWindow.isDestroyed()) return
+      app.focus({ steal: true })
+      showSettings()
+    },
+  })
+})
+
+ipcMain.handle('qwen-audio-agent:settings-screen-permission-retry', event => {
+  if (event.sender !== settingsWindow?.webContents) throw new Error('无权请求系统权限')
+  return requestDesktopPermission(process.platform, 'screen', desktopPermissionOptions, { retry: true })
+})
+
+ipcMain.handle('qwen-audio-agent:settings-reveal-accessibility-helper', event => {
+  if (event.sender !== settingsWindow?.webContents) throw new Error('无权读取设置')
+  const executable = computerUseExecutable()
+  if (!executable) throw new Error(desktopText('无法找到桌面操作组件。'))
+  shell.showItemInFolder(resolve(executable, '../../..'))
+})
+
+ipcMain.handle('qwen-audio-agent:settings-open-assistant', event => {
+  if (event.sender !== settingsWindow?.webContents || setupRequired || !mainWindow || mainWindow.isDestroyed()) {
+    throw new Error('无法打开语音助手')
+  }
+  desktopPresence.wake('settings')
+  settingsWindow.close()
 })
 
 ipcMain.handle('qwen-audio-agent:open-logs', async event => {
@@ -1132,6 +1330,7 @@ async function applyDesktopSettings(settings) {
   const previous = desktopSettingsStore.load()
   const content = updateSettingsContent(current, settings, { scope: 'gateway', effectiveSettings: previous })
   const normalized = desktopSettingsStore.preview(settings)
+  if (!remote) validateBackendVoiceReuse(normalized)
   const modelCatalogs = remote ? undefined : desktopSettingsStore.modelCatalogs()
   const connection = await prepareDesktopGatewayConnection(target, {
     profileStore: desktopGatewayProfiles,
@@ -1161,10 +1360,12 @@ async function applyDesktopSettings(settings) {
   )
   const backendChanged = previous.agentProtocol !== normalized.agentProtocol
   const backendModelChanged = previous.backendModel !== normalized.backendModel
+  const backendReuseChanged = previous.backendVoiceReuse !== normalized.backendVoiceReuse
   const backendConnectionChanged = (
     previous.backendOwnership !== normalized.backendOwnership
     || previous.backendUrl !== normalized.backendUrl
     || previous.backendCredential !== normalized.backendCredential
+    || backendReuseChanged
   )
   const orbSkinChanged = previous.orbSkin !== normalized.orbSkin
   const autoHideChanged = (
@@ -1185,9 +1386,16 @@ async function applyDesktopSettings(settings) {
     || backendModelChanged
     || backendConnectionChanged
   )
+  if (!remote && connection.connected && gatewayChanged
+    && nextOrigin !== embeddedGateway?.origin && backendReuseChanged && normalized.backendVoiceReuse) {
+    throw new Error('当前 Gateway 由其他进程管理，请先停止它再切换后台凭据。')
+  }
   if (!remote && nextOrigin === borrowedGatewayOrigin && gatewayRuntimeChanged) {
     const borrowedHealth = await readDesktopGatewayHealth(borrowedGatewayOrigin)
     if (borrowedHealth) {
+      if (backendReuseChanged) {
+        throw new Error('当前 Gateway 由其他进程管理，请先停止它再切换后台凭据。')
+      }
       const nextEnvironment = desktopGatewayEnvironment({
         env: process.env,
         configured: parseEnv(content),
@@ -1258,6 +1466,7 @@ async function applyDesktopSettings(settings) {
     if (embeddedGateway) {
       await embeddedGateway.stop()
       embeddedGateway = null
+      computerUsePreview.reset()
     }
     borrowedGatewayOrigin = remote ? '' : nextOrigin
     appOrigin = nextOrigin
@@ -1265,6 +1474,7 @@ async function applyDesktopSettings(settings) {
     embeddedGateway?.running
     && gatewayRuntimeChanged
   ) {
+    computerUsePreview.reset()
     appOrigin = await embeddedGateway.restart({
       preferredPort: gatewayPort(nextOrigin),
     })
@@ -1303,6 +1513,7 @@ async function applyDesktopSettings(settings) {
   const runtime = await runtimeStatus(appOrigin)
   return {
     settings: normalized,
+    orbAppearance: computerUsePreview.appearance(),
     realtimeModelCatalogs: desktopSettingsStore.modelCatalogs(),
     realtimeConfigurationPending: false,
     restarted,
@@ -1497,6 +1708,7 @@ if (!app.requestSingleInstanceLock()) {
       await Promise.allSettled([
         server?.close(),
         gateway?.stop(),
+        computerUsePreview.close(),
       ])
       await logger.flush?.()
     },

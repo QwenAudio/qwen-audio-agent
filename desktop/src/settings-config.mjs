@@ -4,6 +4,8 @@ import {
   normalizeBackendProtocol,
   resolveBackendOwnership,
 } from '../../shared/backend/catalog.mjs'
+import { BAILIAN_REUSE_ENV } from '../../shared/backend/bailian-reuse.mjs'
+import { VOICE_REUSE_ENV, backendVoiceConnection, voiceReuseMarkerFromEnvironment } from '../../shared/backend/voice-reuse.mjs'
 import {
   normalizeOrbSkinId,
   resolveOrbSkinId,
@@ -19,6 +21,8 @@ import {
 import { normalizeDesktopLanguage } from './i18n.mjs'
 import { BUILTIN_REALTIME_MODEL_CATALOGS } from '../../shared/realtime-model-catalog.mjs'
 
+const BACKEND_NATIVE_PREFERENCES_ENV = 'QWEN_AUDIO_AGENT_BACKEND_NATIVE_PREFERENCES'
+
 const DEFAULTS = {
   gatewayUrl: 'http://127.0.0.1:3101',
   orbStyle: 'fluid',
@@ -30,6 +34,8 @@ const DEFAULTS = {
   ...realtimeSettingsValues(),
   agentProtocol: 'none',
   backendModel: '',
+  backendVoiceReuse: '',
+  backendNativePreferences: '',
   backendOwnership: 'owned',
   backendUrl: '',
   backendCredential: '',
@@ -59,12 +65,19 @@ const SETTING_KEYS = {
   ...CLIENT_SETTING_KEYS,
   agentProtocol: 'AGENT_PROTOCOL',
   backendModel: 'QWEN_AUDIO_AGENT_BACKEND_MODEL',
+  backendVoiceReuse: VOICE_REUSE_ENV,
+  backendNativePreferences: BACKEND_NATIVE_PREFERENCES_ENV,
   backendOwnership: 'QWEN_AUDIO_AGENT_BACKEND_OWNERSHIP',
   nodePath: 'QWEN_AUDIO_AGENT_NODE_PATH',
 }
 
 function configured(values, key, fallback) {
   return Object.hasOwn(values, key) ? values[key] : fallback
+}
+
+function cleanBackendNativePreferences(value) {
+  const ids = String(value || '').split(',').map(id => id.trim())
+  return [...new Set(ids.filter(id => backendDefinition(id)?.id === id))].sort().join(',')
 }
 
 function cleanUrl(value, fallback, label = '地址') {
@@ -85,17 +98,22 @@ function cleanRealtimeUrl(value, fallback, label = '服务地址') {
   return text.replace(/\/+$/, '')
 }
 
-function cleanBackendUrl(value, label = '后台服务地址') {
+function cleanBackendUrl(value, label = '后台服务地址', protocols = ['http:', 'https:', 'ws:', 'wss:']) {
   const text = String(value || '').trim()
   if (!text) return ''
   const url = new URL(text)
-  if (!['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol)) {
+  if (!protocols.includes(url.protocol)) {
+    if (!protocols.includes('ws:')) throw new Error('模型 API 地址只支持 HTTP 或 HTTPS')
     throw new Error(`${label}只支持 HTTP、HTTPS、WS 或 WSS`)
   }
   if (url.username || url.password) {
     throw new Error(`${label}不能包含用户名或密码，请使用独立的访问令牌`)
   }
   return text.replace(/\/+$/, '')
+}
+
+function backendCredentialEnvironment(backend) {
+  return backend?.credentialEnvironment || backend?.externalService?.credentialEnvironment
 }
 
 function cleanAgentProtocol(value) {
@@ -203,6 +221,12 @@ export function parseSettings(content = '', fallback = {}) {
     fallback.AGENT_PROTOCOL || DEFAULTS.agentProtocol,
   ))
   const backend = backendDefinition(agentProtocol)
+  const backendVoiceReuse = voiceReuseMarkerFromEnvironment({ ...fallback, ...values })
+  // Existing installs already using their backend's own configuration keep that choice.
+  const backendNativePreferences = cleanBackendNativePreferences(configured(
+    values, BACKEND_NATIVE_PREFERENCES_ENV,
+    fallback[BACKEND_NATIVE_PREFERENCES_ENV] ?? (backendVoiceReuse ? '' : agentProtocol),
+  ))
   const backendUrl = backend?.baseUrlEnvironment
     ? String(configured(
       values,
@@ -220,7 +244,7 @@ export function parseSettings(content = '', fallback = {}) {
       ),
     })
     : DEFAULTS.backendOwnership
-  const credentialEnvironment = backend?.externalService?.credentialEnvironment
+  const credentialEnvironment = backendCredentialEnvironment(backend)
   const backendCredential = credentialEnvironment
     ? String(configured(
       values,
@@ -287,6 +311,8 @@ export function parseSettings(content = '', fallback = {}) {
       'QWEN_AUDIO_AGENT_BACKEND_MODEL',
       fallback.QWEN_AUDIO_AGENT_BACKEND_MODEL || DEFAULTS.backendModel,
     ) || '').trim(),
+    backendVoiceReuse,
+    backendNativePreferences,
     backendOwnership,
     backendUrl,
     backendCredential,
@@ -309,7 +335,8 @@ export function normalizeSettings(settings = {}) {
   )
   const backend = backendDefinition(agentProtocol)
   const backendUrl = backend?.baseUrlEnvironment
-    ? cleanBackendUrl(settings.backendUrl ?? DEFAULTS.backendUrl)
+    ? cleanBackendUrl(settings.backendUrl ?? DEFAULTS.backendUrl, undefined,
+      agentProtocol === 'llm' ? ['http:', 'https:'] : undefined)
     : ''
   const backendOwnership = backend
     ? resolveBackendOwnership(agentProtocol, {
@@ -321,6 +348,9 @@ export function normalizeSettings(settings = {}) {
   if (backendOwnership === 'external' && !backendUrl) {
     throw new Error('请填写外部后台服务地址')
   }
+  const realtime = normalizeRealtimeSettings(settings)
+  const reuse = settings.backendVoiceReuse
+  const backendNativePreferences = cleanBackendNativePreferences(settings.backendNativePreferences)
   return {
     gatewayUrl: cleanUrl(
       settings.gatewayUrl,
@@ -343,14 +373,18 @@ export function normalizeSettings(settings = {}) {
       settings.micToggleShortcut ?? DEFAULTS.micToggleShortcut,
     ),
     wakeWordEnabled: Boolean(settings.wakeWordEnabled),
-    ...normalizeRealtimeSettings(settings),
+    ...realtime,
     agentProtocol,
     backendModel: String(
       settings.backendModel ?? DEFAULTS.backendModel,
     ).trim(),
+    backendVoiceReuse: reuse === `${agentProtocol}:${realtime.realtimeProvider}` && backendOwnership === 'owned'
+      && !backendNativePreferences.split(',').includes(agentProtocol)
+      ? reuse : '',
+    backendNativePreferences,
     backendOwnership,
     backendUrl,
-    backendCredential: backend?.externalService?.credentialEnvironment
+    backendCredential: backendCredentialEnvironment(backend)
       ? String(settings.backendCredential ?? DEFAULTS.backendCredential).trim()
       : '',
     nodePath: String(
@@ -374,6 +408,15 @@ export function realtimeSettingsConfigured(settings = {}, modelCatalogs) {
   }
 }
 
+export function validateBackendVoiceReuse(settings) {
+  if (!settings.backendVoiceReuse) return
+  const model = settings.backendModel?.trim()
+  if (!model || model.toLowerCase() === 'auto'
+    || backendVoiceConnection(settings.agentProtocol, settings)?.marker !== settings.backendVoiceReuse) {
+    throw new Error('复用语音服务需要兼容的语音 API Key 和后台模型。')
+  }
+}
+
 export function realtimeSettingsChanged(previous, next, modelCatalogs, runningSignature = '') {
   const before = runningSignature || realtimeSettingsConfiguration(previous, modelCatalogs).active.signature
   return before !== realtimeSettingsConfiguration(next, modelCatalogs).active.signature
@@ -386,7 +429,8 @@ export function realtimeSettingsChanged(previous, next, modelCatalogs, runningSi
 // would look ignored until the app itself restarts.
 export function applySettingsEnvironment(settings = {}, env = process.env) {
   const realtimeChanged = hasRealtimeSettingsPatch(settings)
-  const normalized = normalizeSettings(realtimeChanged ? mergeSettingsPatch(parseSettings('', env), settings) : settings)
+  const normalized = normalizeSettings(realtimeChanged || settings.backendVoiceReuse !== undefined
+    ? mergeSettingsPatch(parseSettings('', env), settings) : settings)
   const backend = backendDefinition(normalized.agentProtocol)
   const entries = Object.entries(SETTING_KEYS)
     .filter(([field]) => settings[field] !== undefined)
@@ -394,15 +438,16 @@ export function applySettingsEnvironment(settings = {}, env = process.env) {
   if (settings.backendUrl !== undefined && backend?.baseUrlEnvironment) {
     entries.push([backend.baseUrlEnvironment, normalized.backendUrl])
   }
-  const credentialEnvironment = backend?.externalService?.credentialEnvironment
+  const credentialEnvironment = backendCredentialEnvironment(backend)
   if (settings.backendCredential !== undefined && credentialEnvironment) {
     entries.push([credentialEnvironment, normalized.backendCredential])
   }
+  if (settings.backendVoiceReuse !== undefined) delete env[BAILIAN_REUSE_ENV]
   for (const [key, value] of entries) {
     const text = String(value ?? '')
     // A cleared value releases the slot so runtime defaults apply again,
     // instead of pinning the stale override forever.
-    if (text === '') delete env[key]
+    if (text === '' && key !== VOICE_REUSE_ENV && key !== BACKEND_NATIVE_PREFERENCES_ENV) delete env[key]
     else env[key] = text
   }
   if (realtimeChanged) {
@@ -419,7 +464,7 @@ export function updateSettingsContent(content = '', settings = {}, { scope = 'al
   const accepts = key => scope === 'all'
     || (scope === 'client') === CLIENT_ENVIRONMENT_KEYS.has(key)
   const realtimeChanged = scope !== 'client' && hasRealtimeSettingsPatch(settings)
-  const normalized = normalizeSettings(realtimeChanged
+  const normalized = normalizeSettings(realtimeChanged || settings.backendVoiceReuse !== undefined
     ? mergeSettingsPatch({ ...parseSettings(content), ...effectiveSettings }, settings)
     : settings)
   const values = Object.fromEntries(
@@ -437,7 +482,7 @@ export function updateSettingsContent(content = '', settings = {}, { scope = 'al
   if (scope !== 'client' && settings.backendUrl !== undefined && backend?.baseUrlEnvironment) {
     values[backend.baseUrlEnvironment] = encoded(normalized.backendUrl)
   }
-  const credentialEnvironment = backend?.externalService?.credentialEnvironment
+  const credentialEnvironment = backendCredentialEnvironment(backend)
   if (scope !== 'client' && settings.backendCredential !== undefined && credentialEnvironment) {
     values[credentialEnvironment] = encoded(normalized.backendCredential)
   }
@@ -453,6 +498,7 @@ export function updateSettingsContent(content = '', settings = {}, { scope = 'al
     'QWEN_AUDIO_SLEEP_TIMEOUT_SECONDS',
     'QWEN_AUDIO_DESKTOP_AUTO_SLEEP_SECONDS',
   ])
+  if (settings.backendVoiceReuse !== undefined) removed.add(BAILIAN_REUSE_ENV)
   if (realtimeChanged) {
     removed.add('QWEN_AUDIO_REALTIME_ENDPOINT')
   }

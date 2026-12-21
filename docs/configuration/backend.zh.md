@@ -1,6 +1,6 @@
 # 后台通用设置
 
-先让 Agent 在自己的原生入口中可用，再让 Gateway 接入。以它的原生配置为基础，可复用的模型、工具、MCP、Skills 与认证取决于后台能力；各接入的限制见专属说明。
+使用后台的原生认证时，请先在该后台完成登录。可复用的模型、工具、MCP、Skills 与认证取决于后台能力；各接入的限制见专属说明。
 
 ## 选择后台
 
@@ -13,6 +13,12 @@ QWEN_AUDIO_AGENT_BACKEND_PERMISSION_MODE=native
 ```
 
 后台名称及安装要求见[后台列表](../backends/overview.zh.md)。留空或设为 `none` 不启动后台；聊天与已启用的前台工具仍可使用。
+
+桌面引导中，选中带「默认复用」标记的后台后，应用会使用当前语音服务的 API Key，并选择该服务的默认文本模型。后台尚未安装时，可选择「安装并使用」。百炼、OpenAI、Google 和阶跃星辰分别默认使用 `qwen3.7-plus`、`gpt-5-mini`、`gemini-3.5-flash-lite` 和 `step-3.5-flash`。
+
+复用取决于后台支持的模型接口以及当前 Key 的模型访问权限。标记为「需要登录或认证」的后台可从列表打开「手动配置」。OpenCode 的「使用其他供应商」会打开原有终端登录。内置 LLM 可在设置中手动填写模型、API 地址和 Key。
+
+已配置命令的通用 ACP Agent 会先检查它报告的供应商接口，然后尝试复用。CodeBuddy 需要已有的 `CODEBUDDY_API_KEY` 完成会话认证，模型请求使用当前语音服务的 Key。
 
 临时切换可运行 `qwenaudio gateway --backend qwen`。修改持久配置后，按[运行方式](../operations/gateway.zh.md#修改配置后生效)重启实际 Gateway。
 

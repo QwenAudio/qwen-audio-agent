@@ -10,6 +10,7 @@ import { createTaskAnnouncementRuntime } from '../src/voice/announcement/task-an
 import { ConversationSync } from '../src/conversation/conversation-sync.mjs'
 import { TaskManager } from '../src/task/task-manager.mjs'
 import { TaskOperations } from '../src/orchestration/task-operations.mjs'
+import { buildFrontendInstructions, frontendTools } from '../src/frontend/frontend-tools.mjs'
 import { clientActionCapabilities, ClientActionName } from '../src/client/client-action-port.mjs'
 import { GatewayClientEvent as Input } from '../../shared/protocol/realtime-events.mjs'
 import { GatewayClientCapability } from '../../shared/protocol/gateway-client-protocol.mjs'
@@ -128,6 +129,15 @@ function harness(t, {
   return { runtime, send, connect, request, manager, operations, events, frontends, runs, tasks, observations,
     done, logs, memoryListeners, provider, conversationSync, ownerId, sessionId }
 }
+
+test('the realtime frontend receives Computer Use instructions when its local backend offers it', async t => {
+  const h = harness(t, { backendComputerUse: true })
+  const frontend = await h.connect()
+  assert.match(buildFrontendInstructions(frontend.initialContext), /当前后台提供 Computer Use/u)
+  const tools = frontendTools(frontend.initialContext)
+  assert.match(tools.find(tool => tool.function.name === 'spawn_thinking').function.description, /在刚打开的页面上操作/u)
+  assert.ok(tools.some(tool => tool.function.name === 'update_agent_task'))
+})
 
 test('native delegation uses shared Tasks and manual permission commands without frontend tools', async t => {
   const approvals = []

@@ -26,7 +26,7 @@ export function validateDesktopReleaseEnvironment(env = process.env) {
   if (missing.length) {
     throw new Error(
       `正式 macOS 构建缺少：${missing.join('、')}。`
-      + ' 本机未签名测试请运行 npm run desktop:build:local。',
+      + ' 本机临时签名测试请运行 npm run desktop:build:local。',
     )
   }
 }

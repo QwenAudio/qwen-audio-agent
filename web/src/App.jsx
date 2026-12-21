@@ -21,7 +21,8 @@ import TaskArtifacts from './TaskArtifacts.jsx'
 import PermissionActions from './PermissionActions.jsx'
 import TaskInputRequest from './TaskInputRequest.jsx'
 import DesktopFluidOrb from './desktop/DesktopFluidOrb.jsx'
-import DesktopSpriteOrb from './desktop/DesktopSpriteOrb.jsx'
+import DesktopSpriteOrb, { useDesktopSpriteSkin } from './desktop/DesktopSpriteOrb.jsx'
+import DesktopComputerUsePreviewButton from './desktop/DesktopComputerUsePreviewButton.jsx'
 import KnowledgeLibraryPanel from './KnowledgeLibraryPanel.jsx'
 import {
   desktopOrbClassName,
@@ -253,7 +254,12 @@ export default function App() {
   const [orbDragging, setOrbDragging] = useState(false)
   const [orbDragDirection, setOrbDragDirection] = useState('')
   const [spriteAnimationCues, setSpriteAnimationCues] = useState([])
-  const [spriteOrbFailed, setSpriteOrbFailed] = useState(false)
+  const spriteSkin = useDesktopSpriteSkin(desktopOrbMode && !isBuiltinOrbSkin(orbSkinId) ? orbSkinId : null)
+  const activeOrbSkin = spriteSkin?.failed ? 'fluid' : orbSkinId
+  const spriteColor = spriteSkin?.color || null
+  useEffect(() => {
+    if (spriteSkin) window.qwenAudioAgentDesktop?.setComputerUseSkinColor?.(spriteSkin.skin, spriteSkin.color)
+  }, [spriteSkin])
   const [desktopPresence, setDesktopPresence] = useState({ state: 'active', reason: '' })
   const desktopLifecycle = desktopPresence.state
   const setDesktopLifecycle = useCallback((state, reason) => {
@@ -298,7 +304,6 @@ export default function App() {
         current,
         settings,
       ))
-      if (settings.orbSkin) setSpriteOrbFailed(false)
       if (settings.language) {
         setRuntimeLanguage(settings.language)
         setLanguageRevision(value => value + 1)
@@ -1285,8 +1290,9 @@ export default function App() {
   if (desktopOrbMode && desktopSurfaceMode === 'orb') {
     return <main className={`desktop-gallery-shell${
       desktopCards.length && !desktopTasksCollapsed ? ' has-task-cards' : ''
-    }${desktopTaskLayout.placement === 'above' ? ' tasks-above' : ''}`}
-    style={{ '--desktop-orb-offset-x': `${desktopTaskLayout.orbOffsetX}px` }}>
+    }${desktopTaskLayout.placement === 'above' ? ' tasks-above' : ''}${desktopTaskLayout.previewInset > 0 ? ' has-computer-use-preview' : ''}`}
+    data-orb-skin={activeOrbSkin}
+    style={{ '--desktop-orb-offset-x': `${desktopTaskLayout.orbOffsetX}px`, '--orb-skin-color': spriteColor }}>
       <div className="desktop-orb-anchor">
         <section
         className={desktopOrbClassName({
@@ -1313,21 +1319,20 @@ export default function App() {
         onPointerUp={endOrbDrag}
         onPointerCancel={endOrbDrag}
         >
-        {isBuiltinOrbSkin(orbSkinId) || spriteOrbFailed
+        {isBuiltinOrbSkin(activeOrbSkin)
           ? (
               <DesktopFluidOrb
-                style={isBuiltinOrbSkin(orbSkinId) ? orbSkinId : 'fluid'}
+                style={activeOrbSkin}
               />
             )
           : (
               <DesktopSpriteOrb
-                skin={orbSkinId}
+                assets={spriteSkin?.assets}
                 state={orbVisualState}
                 baseWorking={desktopHasWorkingTasks}
                 dragDirection={orbDragDirection}
                 cue={spriteAnimationCue}
                 onCueComplete={completeSpriteAnimationCue}
-                onError={() => setSpriteOrbFailed(true)}
               />
             )}
         <nav
@@ -1384,6 +1389,7 @@ export default function App() {
           >
             <OrbControlIcon type="tasks" collapsed={desktopTasksCollapsed} />
           </button>}
+          <DesktopComputerUsePreviewButton />
           <button
             className="danger"
             onClick={event => {
@@ -1398,6 +1404,8 @@ export default function App() {
         </nav>
         </section>
       </div>
+      {desktopTaskLayout.previewInset > 0 && <div className="desktop-computer-use-dock"
+        style={{ height: desktopTaskLayout.previewInset }} aria-hidden="true" />}
       {desktopCards.length > 0 && !desktopTasksCollapsed && <section
         className="desktop-task-stack"
         aria-label={t('后台任务')}
@@ -1505,10 +1513,14 @@ export default function App() {
   </article>
 
   return <main className={`app${
-    desktopOrbMode ? ' desktop-conversation-panel' : ''
-  }`}>
+    desktopOrbMode ? ' desktop-conversation-panel desktop-light-surface' : ''
+  }`} data-orb-skin={desktopOrbMode ? activeOrbSkin : undefined}
+    style={desktopOrbMode ? { '--orb-skin-color': spriteColor } : undefined}>
     <header>
-      <div className="brand"><span>V</span><div>qwen-audio-agent<small>REALTIME VOICE · LIVE</small></div></div>
+      <div className="brand">
+        {desktopOrbMode ? <span className="desktop-orb-mark" aria-hidden="true" /> : <span>V</span>}
+        <div>{desktopOrbMode ? 'Qwen Audio Agent' : 'qwen-audio-agent'}<small>REALTIME VOICE · LIVE</small></div>
+      </div>
       <a
         className="backend"
         href={backend.url || undefined}
@@ -1572,6 +1584,7 @@ export default function App() {
           setVideoCallOpen(value => !value)
         }}
       >{videoCallOpen ? t('关闭视频') : t('开启视频')}</button>}
+      {desktopOrbMode && <DesktopComputerUsePreviewButton showOrb={() => changeDesktopSurface('orb')} />}
       {desktopOrbMode && <button
         className="ghost desktop-panel-collapse"
         onClick={() => void changeDesktopSurface('orb')}

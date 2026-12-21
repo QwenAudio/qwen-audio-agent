@@ -61,7 +61,7 @@ module.exports = async function onboardingSmoke({ BrowserWindow, ipcMain }) {
     {
       id: 'deepseek', label: backendDefinition('deepseek').label, ready: deepseekInstalled,
       install: { supported: true, steps: deepseekInstalled ? [] : [{ component: 'backend' }] },
-      issues: deepseekInstalled ? [] : ['未找到 Deepseek Harness'],
+      issues: deepseekInstalled ? [] : ['未找到 DeepSeek Harness'],
     },
     { id: 'llm', label: 'LLM', ready: false },
   ] })
@@ -286,7 +286,7 @@ module.exports = async function onboardingSmoke({ BrowserWindow, ipcMain }) {
       const row = document.querySelector('#backend-list .backend-row')
       return [row.querySelector('input').value, row.querySelector('.backend-name').textContent]
     })()`)
-    assert.deepEqual(await firstBackend(), ['deepseek', 'Deepseek Harness'])
+    assert.deepEqual(await firstBackend(), ['deepseek', 'DeepSeek Harness'])
     assert.equal(await run('document.querySelectorAll("#backend-list input[value=deepseek]").length'), 1)
     assert.equal(await run('document.querySelector("[data-backend=deepseek].backend-install").textContent'), 'Install and use')
     assert.equal(await setupBadge('opencode'), 'Reuses DashScope by default')
@@ -481,7 +481,7 @@ module.exports = async function onboardingSmoke({ BrowserWindow, ipcMain }) {
     deepseekInstalled = true
     await click('#refresh-backends')
     await waitFor('!document.querySelector("[data-backend=deepseek].backend-install")')
-    assert.deepEqual(await firstBackend(), ['deepseek', 'Deepseek Harness'])
+    assert.deepEqual(await firstBackend(), ['deepseek', 'DeepSeek Harness'])
     assert.equal(await run('document.querySelectorAll("#backend-list input[value=deepseek]").length'), 1)
 
     deepseekInstalled = false
@@ -511,9 +511,9 @@ module.exports = async function onboardingSmoke({ BrowserWindow, ipcMain }) {
     await waitFor(`${installState} === 'preparing'`)
     assert.equal(await run(pickerHidden), false, 'Starting an install keeps the picker open')
     assert.equal(await run(selection), 'none', 'Pending installation does not change settings')
-    assert.equal(await run(pickerText), 'Deepseek Harness')
+    assert.equal(await run(pickerText), 'DeepSeek Harness')
     assert.equal(await run(deepseekBadge), '准备安装…')
-    assert.equal(await run(installTitle), '正在准备安装 Deepseek Harness')
+    assert.equal(await run(installTitle), '正在准备安装 DeepSeek Harness')
     assert.equal(await run('document.querySelector("#setup-continue").disabled'), true)
     await run('document.querySelector("#settings-form").requestSubmit()')
     assert.equal(saves.length, previouslySaved)
@@ -547,13 +547,13 @@ module.exports = async function onboardingSmoke({ BrowserWindow, ipcMain }) {
     progress('start', { step: 0, totalSteps: 1 })
     progress('verify')
     await waitFor(`${installState} === 'verifying'`)
-    assert.equal(await run(pickerText), 'Deepseek Harness')
+    assert.equal(await run(pickerText), 'DeepSeek Harness')
     assert.equal(saves.length, previouslySaved)
     deepseekInstalled = true
     deferDeepseekSave = true
     finishDeepseekInstall({ ok: true, report: backendReport() })
     await waitFor(`${installState} === 'applying'`)
-    assert.equal(await run(installTitle), 'Deepseek Harness 已安装，正在应用设置')
+    assert.equal(await run(installTitle), 'DeepSeek Harness 已安装，正在应用设置')
     assert.equal(saves.at(-1).agentProtocol, 'deepseek')
     assert.equal(saves.at(-1).backendVoiceReuse, 'deepseek:dashscope')
     finishDeepseekSave(new Error('Test settings save failure'))
@@ -565,7 +565,7 @@ module.exports = async function onboardingSmoke({ BrowserWindow, ipcMain }) {
     finishDeepseekSave()
     await waitFor(active('done'))
     assert.equal(saves.length, previouslySaved + 2)
-    assert.equal(await run('document.querySelector("#setup-installed-backend").textContent'), '已将 Deepseek Harness 设为后台 Agent。')
+    assert.equal(await run('document.querySelector("#setup-installed-backend").textContent'), '已将 DeepSeek Harness 设为后台 Agent。')
     assert.deepEqual(installs, ['qwen', 'qwen', 'deepseek', 'deepseek', 'deepseek'])
 
     deepseekInstalled = false

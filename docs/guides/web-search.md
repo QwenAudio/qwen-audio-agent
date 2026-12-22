@@ -69,6 +69,27 @@ always uses this endpoint and the `search_web` tool, sends only
 settings below. Without the key the preset stays unconfigured and no request
 is made.
 
+The built-in [TinyFish](https://docs.tinyfish.ai/mcp-integration) preset
+connects to the TinyFish MCP server (`https://agent.tinyfish.ai/mcp`) and calls
+its `search` tool (TinySearch). It requires a TinyFish API key; see the
+[official service documentation](https://docs.tinyfish.ai/tinysearch/reference)
+for current pricing and usage limits:
+
+```dotenv
+QWEN_AUDIO_WEB_SEARCH_PROVIDER=tinyfish
+TINYFISH_API_KEY=your-key
+```
+
+With this preset, search queries go to TinyFish, and the returned titles,
+snippets and links enter the voice model's context as sources. It always uses
+this endpoint and the `search` tool, sends only `TINYFISH_API_KEY` plus an
+`X-TF-Client-Name: qwen-audio-agent` header, and does not read the
+`QWEN_AUDIO_WEB_SEARCH_MCP_*` settings below. The server also offers other
+tools (page reading, browser automation, research); this preset calls only
+`search`. The preset sends no region or language, so results follow
+TinySearch's default of US/English. Without the key the preset stays
+unconfigured and no request is made.
+
 The same provider-neutral adapter can connect to another compatible MCP search
 service. Custom endpoints must provide their own credentials explicitly:
 
@@ -79,7 +100,7 @@ QWEN_AUDIO_WEB_SEARCH_MCP_TOKEN=your-token
 QWEN_AUDIO_WEB_SEARCH_MCP_TOOL=web_search
 ```
 
-Choose `so360` (default), `bing`, `bailian`, `keenable`, `parallel`, `specstream`, `mcp`, or `none`. Setting `none` disables search, not page fetching. Disable both search and page fetching with:
+Choose `so360` (default), `bing`, `bailian`, `keenable`, `parallel`, `specstream`, `tinyfish`, `mcp`, or `none`. Setting `none` disables search, not page fetching. Disable both search and page fetching with:
 
 ```dotenv
 QWEN_AUDIO_WEB_TOOLS_ENABLED=false

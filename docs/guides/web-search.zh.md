@@ -58,6 +58,21 @@ SPECSTREAM_API_KEY=your-key
 `SPECSTREAM_API_KEY`，不读取下方的 `QWEN_AUDIO_WEB_SEARCH_MCP_*` 设置；未设置 Key
 时预设保持未配置状态，不发出任何请求。
 
+内置的 [TinyFish](https://docs.tinyfish.ai/mcp-integration) 预设连接 TinyFish MCP 服务
+（`https://agent.tinyfish.ai/mcp`），调用其 `search` 工具（TinySearch）。该预设需要
+TinyFish API Key，当前计费与使用限制请以[官方服务文档](https://docs.tinyfish.ai/tinysearch/reference)为准：
+
+```dotenv
+QWEN_AUDIO_WEB_SEARCH_PROVIDER=tinyfish
+TINYFISH_API_KEY=your-key
+```
+
+启用该预设后，搜索词会发送到 TinyFish，返回的标题、摘要和链接作为来源进入语音模型
+上下文。预设固定使用上述地址和 `search` 工具，只发送 `TINYFISH_API_KEY` 和
+`X-TF-Client-Name: qwen-audio-agent` 请求头，不读取下方的
+`QWEN_AUDIO_WEB_SEARCH_MCP_*` 设置。该服务还提供网页读取、浏览器自动化和研究等工具，
+此预设只调用 `search`。预设不发送地区和语言参数，结果按 TinySearch 默认的美国、英文返回。未设置 Key 时预设保持未配置状态，不发出任何请求。
+
 同一个与供应商无关的 Adapter 也可以接入其他兼容的 MCP 搜索服务；自定义地址必须
 显式提供自己的凭据：
 
@@ -68,7 +83,7 @@ QWEN_AUDIO_WEB_SEARCH_MCP_TOKEN=your-token
 QWEN_AUDIO_WEB_SEARCH_MCP_TOOL=web_search
 ```
 
-可选 `so360`（默认）、`bing`、`bailian`、`keenable`、`parallel`、`specstream`、`mcp` 或 `none`。设置 `none` 只关闭搜索，网页读取工具仍可用；同时关闭搜索和网页读取时设置：
+可选 `so360`（默认）、`bing`、`bailian`、`keenable`、`parallel`、`specstream`、`tinyfish`、`mcp` 或 `none`。设置 `none` 只关闭搜索，网页读取工具仍可用；同时关闭搜索和网页读取时设置：
 
 ```dotenv
 QWEN_AUDIO_WEB_TOOLS_ENABLED=false

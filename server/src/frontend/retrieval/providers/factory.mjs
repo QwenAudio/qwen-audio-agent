@@ -17,6 +17,7 @@ export function createWebSearchProvider(config, options = {}) {
     || provider === 'keenable'
     || provider === 'parallel'
     || provider === 'specstream'
+    || provider === 'tinyfish'
   ) {
     return new McpWebSearchProvider({
       url: config.webSearchMcpUrl,
@@ -48,6 +49,15 @@ export function createWebSearchProvider(config, options = {}) {
             requiresToken: true,
             // Use the provider's fast search tier for this preset.
             toolArguments: { speed: 'fast' },
+          }
+        : {}),
+      ...(provider === 'tinyfish'
+        ? {
+            key: 'tinyfish-mcp',
+            label: 'TinyFish Web Search MCP',
+            requiresToken: true,
+            // Lets TinyFish tell this integration's traffic apart.
+            headers: { 'X-TF-Client-Name': 'qwen-audio-agent' },
           }
         : {}),
       ...options,

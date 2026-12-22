@@ -253,6 +253,114 @@ test('projects SpecStream search_web sources and sends the key and fast tier', a
   })
 })
 
+test('the TinyFish preset calls search with the key and client header only', async () => {
+  const calls = []
+  const transports = []
+  const provider = createWebSearchProvider({
+    webSearchProvider: 'tinyfish',
+    webSearchMcpUrl: 'https://agent.tinyfish.ai/mcp',
+    webSearchMcpToken: 'tinyfish-key',
+    webSearchMcpTool: 'search',
+  }, {
+    clientFactory: () => fakeClient({
+      tools: [{
+        name: 'search',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            query: { type: 'string' },
+            location: { type: 'string' },
+            language: { type: 'string' },
+            page: { type: 'integer' },
+            purpose: { type: 'string' },
+          },
+        },
+      }],
+      result: {
+        structuredContent: {
+          query: 'latest facts',
+          results: [{
+            position: 1,
+            site_name: 'example.com',
+            title: 'Example',
+            url: 'https://example.com/page',
+            snippet: 'Current facts.',
+          }],
+        },
+        content: [],
+      },
+    }, calls),
+    transportFactory: (url, options) => {
+      transports.push({ url, options })
+      return {}
+    },
+  })
+
+  assert.equal(provider.describe().key, 'tinyfish-mcp')
+  assert.equal(provider.isConfigured(), true)
+  const result = await provider.search('latest facts', { limit: 3 })
+
+  assert.equal(transports[0].url.href, 'https://agent.tinyfish.ai/mcp')
+  const { headers } = transports[0].options.requestInit
+  assert.equal(headers.authorization, 'Bearer tinyfish-key')
+  assert.equal(headers['X-TF-Client-Name'], 'qwen-audio-agent')
+  assert.equal(headers['User-Agent'], `qwen-audio-agent/${PACKAGE_VERSION}`)
+  // The tool has no count field, so only the query is sent.
+  assert.deepEqual(calls.find(call => call[0] === 'callTool')[1], {
+    name: 'search',
+    arguments: { query: 'latest facts' },
+  })
+  assert.deepEqual(result, {
+    results: [{
+      title: 'Example',
+      url: 'https://example.com/page',
+      snippet: 'Current facts.',
+      source: 'example.com',
+    }],
+  })
+})
+
+test('the TinyFish preset stays off until TINYFISH_API_KEY is set', async () => {
+  const provider = createWebSearchProvider({
+    webSearchProvider: 'tinyfish',
+    webSearchMcpUrl: 'https://agent.tinyfish.ai/mcp',
+    webSearchMcpToken: '',
+    webSearchMcpTool: 'search',
+  }, {
+    clientFactory: () => assert.fail('no MCP client without a key'),
+  })
+  assert.equal(provider.isConfigured(), false)
+  await assert.rejects(provider.search('facts'), { code: 'search_not_configured' })
+})
+
+test('preset headers cannot set credentials or session headers', async () => {
+  const transports = []
+  const provider = new McpWebSearchProvider({
+    url: 'https://search.example/mcp',
+    token: 'real-key',
+    headers: {
+      Authorization: 'Bearer other',
+      'X-API-Key': 'other',
+      'Mcp-Session-Id': 'other',
+      'X-Client': 'kept',
+    },
+    clientFactory: () => fakeClient({
+      tools: [{ name: 'web_search', inputSchema: { type: 'object', properties: { query: { type: 'string' } } } }],
+      result: { structuredContent: { results: [{ title: 'A', url: 'https://example.com/a' }] }, content: [] },
+    }, []),
+    transportFactory: (url, options) => {
+      transports.push(options)
+      return {}
+    },
+  })
+  await provider.search('facts')
+  assert.deepEqual(transports[0].requestInit.headers, {
+    'User-Agent': `qwen-audio-agent/${PACKAGE_VERSION}`,
+    'X-Client': 'kept',
+    authorization: 'Bearer real-key',
+  })
+})
+
 test('the SpecStream preset stays off until SPECSTREAM_API_KEY is set', async () => {
   const calls = []
   const provider = createWebSearchProvider({

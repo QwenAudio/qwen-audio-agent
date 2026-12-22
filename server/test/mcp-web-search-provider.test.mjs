@@ -357,8 +357,12 @@ test('preset headers cannot set credentials or session headers', async () => {
     token: 'real-key',
     headers: {
       Authorization: 'Bearer other',
+      'Proxy-Authorization': 'other',
+      Cookie: 'other',
       'X-API-Key': 'other',
       'Mcp-Session-Id': 'other',
+      'MCP-Protocol-Version': 'other',
+      'user-agent': 'other',
       'X-Client': 'kept',
     },
     clientFactory: () => fakeClient({

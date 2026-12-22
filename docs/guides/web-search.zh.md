@@ -60,7 +60,7 @@ SPECSTREAM_API_KEY=your-key
 
 内置的 [TinyFish](https://docs.tinyfish.ai/mcp-integration) 预设连接 TinyFish MCP 服务
 （`https://agent.tinyfish.ai/mcp`），调用其 `search` 工具（TinySearch）。该预设需要
-TinyFish API Key，当前计费与使用限制请以[官方服务文档](https://docs.tinyfish.ai/tinysearch/reference)为准：
+TinyFish API Key（可在 [API Keys 页面](https://agent.tinyfish.ai/api-keys)创建），当前计费与使用限制请以[官方服务文档](https://docs.tinyfish.ai/tinysearch/reference)为准：
 
 ```dotenv
 QWEN_AUDIO_WEB_SEARCH_PROVIDER=tinyfish

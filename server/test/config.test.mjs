@@ -180,6 +180,11 @@ test('uses a key-free fallback until the user configures a search provider', () 
     TINYFISH_API_KEY: 'tinyfish-key',
   }).provider, 'so360')
   assert.equal(resolveWebSearchConfiguration({
+    TINYFISH_API_KEY: 'tinyfish-key',
+    QWEN_AUDIO_WEB_SEARCH_PROVIDER: 'mcp',
+    QWEN_AUDIO_WEB_SEARCH_MCP_URL: 'https://search.example/mcp',
+  }).mcpToken, '')
+  assert.equal(resolveWebSearchConfiguration({
     KEENABLE_API_KEY: 'keenable-key',
   }).provider, 'so360')
   assert.equal(resolveWebSearchConfiguration({

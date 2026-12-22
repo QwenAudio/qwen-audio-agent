@@ -179,6 +179,8 @@ function callArguments(tool, query, limit, toolArguments = {}) {
 // Preset headers never carry credentials or MCP session state.
 const RESERVED_HEADERS = new Set([
   'authorization',
+  'proxy-authorization',
+  'cookie',
   'x-api-key',
   'mcp-session-id',
   'mcp-protocol-version',

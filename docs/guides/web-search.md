@@ -71,7 +71,8 @@ is made.
 
 The built-in [TinyFish](https://docs.tinyfish.ai/mcp-integration) preset
 connects to the TinyFish MCP server (`https://agent.tinyfish.ai/mcp`) and calls
-its `search` tool (TinySearch). It requires a TinyFish API key; see the
+its `search` tool (TinySearch). It requires a TinyFish API key (create one on the
+[API Keys page](https://agent.tinyfish.ai/api-keys)); see the
 [official service documentation](https://docs.tinyfish.ai/tinysearch/reference)
 for current pricing and usage limits:
 

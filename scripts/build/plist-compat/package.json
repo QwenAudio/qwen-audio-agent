@@ -1,0 +1,10 @@
+{
+  "name": "@qwen-audio-agent/plist-compat",
+  "version": "3.1.0",
+  "description": "Build-only adapter for tools requiring the plist 3.1.0 API",
+  "private": true,
+  "main": "index.cjs",
+  "dependencies": {
+    "plist-modern": "npm:plist@6.0.1"
+  }
+}

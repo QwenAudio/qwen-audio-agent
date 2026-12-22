@@ -277,6 +277,7 @@ export const config = {
   webSearchMcpUrl: webSearch.mcpUrl,
   webSearchMcpToken: webSearch.mcpToken,
   webSearchMcpTool: webSearch.mcpTool,
+  webSearchApiKey: webSearch.apiKey || '',
   frontendDisabledTools: resolveDisabledFrontendTools(process.env),
   frontendProfile: frontendProfileConfiguration.frontendProfile,
   frontendMcpConfigPath: frontendProfileConfiguration.frontendMcpConfigPath,

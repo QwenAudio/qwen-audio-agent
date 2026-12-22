@@ -10,6 +10,14 @@ test('public retrieval factory shares the default provider without starting Gate
   assert.deepEqual(createWebRetrieval({ env: { QWEN_AUDIO_WEB_SEARCH_PROVIDER: 'none' }, urlFetcher: null }).capabilities(), [])
 })
 
+test('public retrieval factory passes SEARCHAPI_API_KEY to the searchapi provider', () => {
+  const configured = createWebRetrieval({ env: { QWEN_AUDIO_WEB_SEARCH_PROVIDER: 'searchapi', SEARCHAPI_API_KEY: 'test-only-key' }, urlFetcher: null })
+  assert.deepEqual(configured.capabilities(), ['web-search'])
+  assert.equal(configured.describe().searchProvider.key, 'searchapi')
+  const missingKey = createWebRetrieval({ env: { QWEN_AUDIO_WEB_SEARCH_PROVIDER: 'searchapi' }, urlFetcher: null })
+  assert.deepEqual(missingKey.capabilities(), [])
+})
+
 test('pure search configuration preserves existing provider and credential selection', () => {
   assert.equal(resolveWebSearchConfiguration({}).provider, 'so360')
   const preset = resolveWebSearchConfiguration({ QWEN_AUDIO_WEB_SEARCH_PROVIDER: 'bailian', DASHSCOPE_API_KEY: 'test-only-key' })

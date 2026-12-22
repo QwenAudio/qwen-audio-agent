@@ -22,6 +22,7 @@ export function createWebRetrieval({
           webSearchMcpUrl: config.mcpUrl,
           webSearchMcpToken: config.mcpToken,
           webSearchMcpTool: config.mcpTool,
+          webSearchApiKey: config.apiKey || '',
         })
       : searchProvider,
     ...(urlFetcher === undefined ? {} : { urlFetcher }),

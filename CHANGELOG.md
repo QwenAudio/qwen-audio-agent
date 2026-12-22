@@ -11,6 +11,8 @@
 - 新增可选的 `specstream` Web Search 预设：以 fast 档调用 SpecStream MCP 的 `search_web` 工具，需配置 `SPECSTREAM_API_KEY`，
   未配置时不发出请求；预设不读取自定义 MCP 的地址、Token 和工具名，默认 360 搜索不变。MCP 搜索结果另识别 `sources`
   数组、`site` 站点名与 `num` 数量参数。
+- 新增可选的 `searchapi` Web Search Provider：通过 SearchApi REST API（`engine=google`）搜索，需配置 `SEARCHAPI_API_KEY`，
+  未配置时不发出请求；Google `goto` 跳转链接保留原链接，来源名使用 SearchApi 返回的 `domain`。默认 360 搜索不变。
 
 ### 修复与改进
 

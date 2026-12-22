@@ -9,10 +9,10 @@ export function resolveWebSearchConfiguration(env = process.env) {
   const dashscopeApiKey = String(env.DASHSCOPE_API_KEY || '').trim()
   const requestedProvider = String(env.QWEN_AUDIO_WEB_SEARCH_PROVIDER || '').trim().toLowerCase()
   const provider = requestedProvider || (explicitMcpUrl ? 'mcp' : 'so360')
-  if (!['bailian', 'bing', 'keenable', 'mcp', 'none', 'parallel', 'so360', 'specstream'].includes(provider)) {
+  if (!['bailian', 'bing', 'keenable', 'mcp', 'none', 'parallel', 'searchapi', 'so360', 'specstream'].includes(provider)) {
     throw new Error(
       '不支持的 Web Search Provider：'
-      + `${provider}（可选 bailian、bing、keenable、mcp、none、parallel、so360、specstream）`,
+      + `${provider}（可选 bailian、bing、keenable、mcp、none、parallel、searchapi、so360、specstream）`,
     )
   }
   if (provider === 'keenable') {
@@ -44,6 +44,17 @@ export function resolveWebSearchConfiguration(env = process.env) {
       mcpUrl: specstreamMcpUrl,
       mcpToken: String(env.SPECSTREAM_API_KEY || '').trim(),
       mcpTool: 'search_web',
+    }
+  }
+  if (provider === 'searchapi') {
+    // REST API, not MCP. Needs SEARCHAPI_API_KEY and sends only that key, so
+    // endpoint, token and tool overrides saved for an MCP service are unused.
+    return {
+      provider,
+      mcpUrl: '',
+      mcpToken: '',
+      mcpTool: '',
+      apiKey: String(env.SEARCHAPI_API_KEY || '').trim(),
     }
   }
   const usesBailianMcp = provider === 'bailian'

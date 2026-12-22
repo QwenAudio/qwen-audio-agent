@@ -114,6 +114,7 @@ export function createDesktopBackendManagement({
     const result = await openConfiguration(definition.id, {
       env: currentEnvironment(),
       platform,
+      ...(payload?.native === true ? { native: true } : {}),
     })
     onConfigured({ backend: definition.id, result })
     return result

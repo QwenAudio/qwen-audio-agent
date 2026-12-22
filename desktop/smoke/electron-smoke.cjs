@@ -5,10 +5,13 @@ let tray
 
 app.whenReady().then(async () => {
   app.dock?.hide()
-  await require('./settings-smoke.cjs')({ BrowserWindow, ipcMain })
-  await require('./custom-acp-settings-smoke.cjs')({ BrowserWindow, ipcMain })
-  await require('./permission-smoke.cjs')({ BrowserWindow })
-  await require('./conversation-smoke.cjs')({ BrowserWindow })
+  for (const stage of [
+    'settings', 'onboarding', 'custom-acp-settings', 'permission', 'computer-use-preview', 'conversation',
+  ]) {
+    process.stdout.write(`QWEN_AUDIO_DESKTOP_SMOKE_STAGE ${stage}\n`)
+    await require(`./${stage}-smoke.cjs`)({ BrowserWindow, ipcMain })
+  }
+  process.stdout.write('QWEN_AUDIO_DESKTOP_SMOKE_STAGE tray\n')
   const window = new BrowserWindow({
     width: 120,
     height: 120,

@@ -8,12 +8,13 @@ directory is reused; otherwise the app starts and manages one.
 ## First Run
 
 1. Download an installer from the [release page](https://github.com/QwenAudio/qwen-audio-agent/releases/latest) and open the app.
-2. The first launch creates `config.env`. Open Settings and enter credentials for your voice frontend.
-   For the default DashScope service, Settings links to the Bailian API Key page.
-3. Select a Backend Agent, or start in frontend-only mode. Installed Agents reuse their authentication
-   and model settings. If missing, use an available Install action and complete the backend's setup.
-4. Click Apply and check Gateway, voice-frontend, and Backend Agent status.
-5. Allow microphone permission, say “Hello”, and confirm you see a transcript and hear a reply.
+2. In the setup guide, allow microphone access for voice input. You can allow it later in System
+   Settings. macOS also shows optional Screen Recording and Accessibility permissions for desktop actions.
+3. Select a voice service and enter its API key or service URL. The default DashScope service links to
+   the Bailian API key page. If you have a Gateway, paste its address or pairing link to use its voice
+   service and backend agent.
+4. Start with voice chat or choose a backend agent to run tasks. Click **Get started**, open the assistant,
+   and say “Hello.” Reopen the guide from **Settings → Application → Open Setup Guide**.
 
 Existing configuration is reused on startup. Filled settings or an installed backend do not prove
 valid credentials or quota. See [Troubleshooting](../operations/troubleshooting.md) for errors.
@@ -27,6 +28,20 @@ not separate voice connections. The panel's collapse button returns to the orb.
 Clicking the orb itself does not toggle mute. Use the microphone button instead; muting does not
 stop current or future replies. See [Conversation & Attachments](../guides/conversation.md) for
 manual input behavior.
+
+On macOS, supported backend sessions can show Computer Use activity when Desktop owns the local
+Gateway. Open Computer Use draws the cursor in the target app. The window preview follows the orb
+directly beneath it. Its header uses the selected orb palette and shows a pointer icon and the current
+action. Closing it keeps the task running. Reopen it from the orb controls or the conversation header.
+Choose **Computer Use Permissions…** from the Qwen Audio Agent menu bar icon to check both permissions.
+In System Settings, grant **Screen Recording** and **Accessibility** to **Qwen Audio Agent**.
+Click **Enable Accessibility** in the setup guide to open the system Accessibility pane directly.
+If the app is missing from the list or still reports that permission is missing after you turn the switch on,
+expand the troubleshooting section and use **Show component in Finder** to locate the component.
+Add it using **+** in the system pane. For a stale grant after an upgrade, first remove the old component
+entry, which may appear as **Open Computer Use** or **Qwen Audio Agent**.
+Qwen Audio Agent captures the target window for both the live preview and
+the agent’s screenshots. The agent can request a screenshot while the preview is closed.
 
 ## Backend Agent Connection
 
@@ -88,6 +103,7 @@ npm run desktop:build:win        # Windows
 npm run desktop:build:linux      # Linux: AppImage + deb
 ```
 
+macOS builds and `npm run desktop` require Swift 6.2 or later and access to the pinned Open Computer Use source on GitHub.
 Outputs are in `dist/desktop/`. Local test builds are not equivalent to officially signed releases.
 
 ## Data Directory and Isolation

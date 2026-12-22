@@ -59,14 +59,14 @@ export function backendOptionStates(report) {
     title: '',
   }]
   for (const item of report?.backends || []) {
-    // Generic ACP is configured outside this picker. Keep an existing selection,
-    // including its unavailable state, without offering an unconfigured command.
-    if (item.id === 'acp' && item.selected !== true) continue
+    // An ACP command must already be configured before it can be selected here.
+    if (item.id === 'acp' && item.selected !== true && item.ready !== true) continue
     const ready = item.ready === true
     const install = item.install || {}
     const configuration = item.onboarding?.configuration || {}
     const configurationRequired = configuration.required === true
     const configurationReady = configuration.status === 'authenticated'
+    const nativeAction = configuration.nativeAction || configuration.action
     states.push({
       id: item.id,
       label: item.label || item.id,
@@ -83,6 +83,9 @@ export function backendOptionStates(report) {
       requiresConfirmation: install.requiresConfirmation === true,
       configurationRequired,
       configurationReady,
+      ...(nativeAction ? { manualConfiguration: true } : {}),
+      ...(configuration.status ? { authenticationStatus: configuration.status } : {}),
+      ...(configuration.voiceReuseAvailable === false ? { voiceReuseAvailable: false } : {}),
       configurable: (
         ready
         && configuration.action != null
@@ -90,7 +93,7 @@ export function backendOptionStates(report) {
         && configuration.status !== 'authenticated'
       ),
       configurationLabel: configuration.action?.label || '配置',
-      configurationHint: configuration.action?.hint || '',
+      configurationHint: nativeAction?.hint || '',
       onboardingState: item.onboarding?.state || (
         configurationRequired ? 'configuration-required' : (
           ready ? 'installed' : 'not-installed'

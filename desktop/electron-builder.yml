@@ -9,6 +9,7 @@ asarUnpack:
   # open-computer-use is spawned by external backend Agent processes (plain
   # node + native runtimes), which cannot read files inside the asar archive.
   - node_modules/@qwen-code/open-computer-use/**/*
+  - server/src/backend/adapters/acp/computer-use-mcp-observer.mjs
 extraMetadata:
   main: desktop/src/main.mjs
 
@@ -53,12 +54,22 @@ mac:
   category: public.app-category.productivity
   icon: desktop/build/icon.icns
   hardenedRuntime: true
+  # The legacy launcher path is a symlink to the signed helper bundle.
+  signIgnore:
+    - '/@qwen-code/open-computer-use/dist/Open Computer Use\.app($|/)'
   entitlements: desktop/build/entitlements.mac.plist
   entitlementsInherit: desktop/build/entitlements.mac.inherit.plist
   notarize: true
   extendInfo:
     LSUIElement: true
+    CFBundleDisplayName: Qwen Audio Agent
+    CFBundleName: Qwen Audio Agent
+    CFBundleDevelopmentRegion: en
+    CFBundleLocalizations:
+      - en
+      - zh-Hans
     NSMicrophoneUsageDescription: Qwen Audio Agent 需要使用麦克风进行实时语音对话。
+    NSScreenCaptureUsageDescription: Qwen Audio Agent 需要使用屏幕录制权限提供实时预览和窗口截图。
   target:
     - dmg
     - zip

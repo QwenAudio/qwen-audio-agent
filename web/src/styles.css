@@ -1,3 +1,5 @@
+@import '../../shared/desktop-orb-chrome.css';
+
 :root {
   font-family: Inter, "PingFang SC", "Microsoft YaHei", sans-serif;
   color: #f5f5f7;
@@ -236,18 +238,20 @@ html[data-desktop="orb"] #root {
 }
 
 .desktop-conversation-panel {
-  border: 1px solid #ffffff18;
-  border-radius: 18px;
-  background:
-    radial-gradient(circle at 50% -15%, #694fd43d, transparent 35%),
-    #0a0b10;
-  box-shadow: inset 0 1px #ffffff12;
+  border: 1px solid var(--orb-chrome-border);
+  border-radius: var(--orb-chrome-radius);
+  background: var(--orb-chrome-canvas);
+  color: var(--orb-chrome-text);
+  font-family: var(--orb-chrome-font);
 }
 
-.desktop-conversation-panel header {
+.desktop-conversation-panel > header {
   height: 56px;
   padding: 0 13px;
   gap: 8px;
+  border-color: var(--orb-chrome-border);
+  background: var(--orb-chrome-surface);
+  box-shadow: var(--orb-chrome-inset);
   -webkit-app-region: drag;
 }
 
@@ -260,7 +264,6 @@ html[data-desktop="orb"] #root {
 .desktop-conversation-panel .brand > span {
   width: 28px;
   height: 28px;
-  border-radius: 9px;
 }
 
 .desktop-conversation-panel .brand small,
@@ -274,13 +277,35 @@ html[data-desktop="orb"] #root {
   font-size: 13px;
 }
 
-.desktop-conversation-panel header button {
+.desktop-conversation-panel > header button {
   width: 32px;
   height: 32px;
   padding: 0;
   display: grid;
   place-items: center;
+  border: 1px solid transparent;
+  border-radius: var(--orb-chrome-control-radius);
+  color: var(--orb-chrome-muted);
+  background: transparent;
   font-size: 11px;
+}
+
+.desktop-conversation-panel > header button:hover,
+.desktop-conversation-panel > header button:focus-visible {
+  color: var(--orb-chrome-text);
+  background: var(--orb-chrome-hover);
+}
+
+.desktop-conversation-panel > header button.active,
+.desktop-conversation-panel > header button.waiting {
+  border-color: var(--orb-chrome-field-border);
+  color: var(--orb-chrome-control);
+  background: var(--orb-chrome-selection);
+}
+
+.desktop-conversation-panel :is(button, a, textarea):focus-visible {
+  outline: 2px solid var(--orb-chrome-control);
+  outline-offset: 2px;
 }
 
 .desktop-conversation-panel header .desktop-new-session,
@@ -309,6 +334,16 @@ html[data-desktop="orb"] #root {
 .desktop-conversation-panel .status span {
   display: none;
 }
+
+.desktop-conversation-panel .status i {
+  background: var(--orb-chrome-muted);
+  box-shadow: none;
+}
+
+.desktop-conversation-panel .status i:is(.idle, .listening) { background: var(--orb-chrome-success); }
+.desktop-conversation-panel .status i:is(.connecting, .starting, .processing, .working) { background: var(--orb-chrome-warning); }
+.desktop-conversation-panel .status i.speaking { background: var(--orb-chrome-control); }
+.desktop-conversation-panel .status i.error { background: var(--orb-chrome-danger); }
 
 .desktop-conversation-panel .workspace {
   width: 100%;
@@ -339,7 +374,10 @@ html[data-desktop="orb"] #root {
   width: calc(100% - 24px);
   margin: 0 12px 12px;
   padding: 8px;
-  border-radius: 16px;
+  border-color: var(--orb-chrome-border);
+  border-radius: var(--orb-chrome-radius);
+  background: var(--orb-chrome-panel);
+  box-shadow: none;
 }
 
 .desktop-conversation-panel .composer-row textarea {
@@ -347,11 +385,122 @@ html[data-desktop="orb"] #root {
   padding: 8px 3px;
 }
 
+.desktop-conversation-panel .composer-row textarea::placeholder { color: var(--orb-chrome-muted); }
+
 .desktop-conversation-panel .composer-attach,
+.desktop-conversation-panel .composer-photo,
 .desktop-conversation-panel .composer-send {
   min-width: 38px;
   height: 38px;
-  border-radius: 11px;
+  border-radius: var(--orb-chrome-control-radius);
+}
+
+.desktop-conversation-panel :is(.composer-attach, .composer-photo, .composer-attachment, .camera-icon-button) {
+  color: var(--orb-chrome-control);
+  background: var(--orb-chrome-selection);
+}
+
+.desktop-conversation-panel .composer-send {
+  color: var(--orb-chrome-canvas);
+  background: var(--orb-chrome-control);
+}
+
+.desktop-conversation-panel .composer-send:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--orb-chrome-control) 80%, var(--orb-chrome-text));
+}
+
+.desktop-conversation-panel .composer-send:disabled {
+  color: var(--orb-chrome-muted);
+  background: var(--orb-chrome-selection);
+}
+
+.desktop-conversation-panel .camera-stream {
+  border-color: var(--orb-chrome-border);
+  border-radius: var(--orb-chrome-radius);
+  background: var(--orb-chrome-panel);
+}
+
+.desktop-conversation-panel :is(.empty, .camera-placeholder, article label, .interrupted, .message-citations small) {
+  color: var(--orb-chrome-muted);
+}
+
+.desktop-conversation-panel :is(.empty b, article.companion label, .message-body a) {
+  color: var(--orb-chrome-control);
+}
+
+.desktop-conversation-panel .message-body a:hover { color: var(--orb-chrome-text); }
+
+.desktop-conversation-panel .message-body :is(h1, h2, h3, h4, h5, h6, th, .code-block code) {
+  color: var(--orb-chrome-text);
+}
+
+.desktop-conversation-panel :is(.camera-placeholder, .message-body pre, .task-artifact-data) {
+  color: var(--orb-chrome-muted);
+  background: var(--orb-chrome-field);
+}
+
+.desktop-conversation-panel article .message-body {
+  border: 1px solid var(--orb-chrome-border);
+  border-radius: var(--orb-chrome-radius);
+  background: var(--orb-chrome-panel);
+}
+
+.desktop-conversation-panel article.user .message-body {
+  border-color: var(--orb-chrome-field-border);
+  background: var(--orb-chrome-selection);
+}
+
+.desktop-conversation-panel .message-body blockquote {
+  border-color: var(--orb-chrome-field-border);
+  color: var(--orb-chrome-muted);
+}
+
+.desktop-conversation-panel :is(.message-body .inline-code, article.user .message-body .inline-code, .task-artifact-file) {
+  color: var(--orb-chrome-control);
+  background: var(--orb-chrome-field);
+}
+
+.desktop-conversation-panel .agent-task {
+  --task-accent: var(--orb-chrome-control);
+  border-color: color-mix(in srgb, var(--task-accent) 32%, var(--orb-chrome-panel));
+  border-radius: var(--orb-chrome-radius);
+  background: var(--orb-chrome-panel);
+}
+
+.desktop-conversation-panel .agent-task.completed { --task-accent: var(--orb-chrome-success); }
+.desktop-conversation-panel .agent-task.failed { --task-accent: var(--orb-chrome-danger); }
+.desktop-conversation-panel .agent-task.disconnected { --task-accent: var(--orb-chrome-warning); }
+.desktop-conversation-panel .agent-task.cancelled { --task-accent: var(--orb-chrome-muted); }
+.desktop-conversation-panel .agent-task :is(b, time) { color: var(--task-accent); }
+.desktop-conversation-panel .agent-task small { color: var(--orb-chrome-muted); }
+.desktop-conversation-panel .agent-task .task-spinner { border-color: var(--orb-chrome-border); border-top-color: var(--task-accent); }
+.desktop-conversation-panel .agent-task:is(.completed, .failed, .disconnected, .cancelled) .task-spinner { border-color: var(--task-accent); }
+.desktop-conversation-panel .agent-task.completed .task-spinner::after { color: var(--task-accent); }
+
+.desktop-conversation-panel .agent-task .permission-actions button {
+  --permission-color: var(--orb-chrome-control);
+  border-color: color-mix(in srgb, var(--permission-color) 35%, var(--orb-chrome-panel));
+  color: var(--permission-color);
+  background: var(--orb-chrome-selection);
+}
+
+.desktop-conversation-panel .agent-task .permission-actions .permission-task { --permission-color: var(--orb-chrome-success); }
+.desktop-conversation-panel .agent-task .permission-actions .permission-reject { --permission-color: var(--orb-chrome-danger); }
+.desktop-conversation-panel .agent-task .permission-controls .permission-error { color: var(--orb-chrome-danger); }
+
+.desktop-conversation-panel :is(.task-artifact-file, .task-artifact, .task-artifact-data, .message-body pre) {
+  border-color: var(--orb-chrome-border);
+}
+
+.desktop-conversation-panel :is(.message-citations a, .message-body .media-consent, .message-body td, .message-body th) {
+  border-color: var(--orb-chrome-border);
+  background: var(--orb-chrome-field);
+}
+
+.desktop-conversation-panel :is(.message-citations a:hover, .message-citations a span, .message-body .media-consent button) {
+  border-color: var(--orb-chrome-field-border);
+  color: var(--orb-chrome-control);
+  background: var(--orb-chrome-selection);
 }
 
 header {
@@ -366,7 +515,7 @@ header {
 }
 
 .brand { display: flex; align-items: center; gap: 11px; font-weight: 700; }
-.brand > span {
+.brand > span:not(.desktop-orb-mark) {
   width: 32px; height: 32px; display: grid; place-items: center;
   border-radius: 10px; background: linear-gradient(145deg, #a38aff, #6343e5);
   box-shadow: 0 0 25px #7156e768;
@@ -554,9 +703,6 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
   background: transparent;
   user-select: none;
 }
-.desktop-gallery-shell.tasks-above {
-  flex-direction: column-reverse;
-}
 .desktop-orb-anchor {
   flex: 0 0 204px;
   align-self: flex-start;
@@ -568,6 +714,7 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
 }
 
 .desktop-task-stack {
+  order: 2;
   width: 100%;
   min-height: 0;
   margin-top: -14px;
@@ -581,10 +728,13 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
   scrollbar-width: none;
 }
 .desktop-gallery-shell.tasks-above .desktop-task-stack {
+  order: -1;
   margin-top: 0;
   margin-bottom: -14px;
   padding: 8px 8px 6px;
 }
+.desktop-computer-use-dock { order: 1; flex: none; }
+.desktop-gallery-shell.has-computer-use-preview:not(.tasks-above) .desktop-task-stack { margin-top: 0; }
 .desktop-task-stack::-webkit-scrollbar { display: none; }
 .desktop-gallery-shell .desktop-task-card {
   position: relative;
@@ -597,12 +747,10 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
   margin: 0;
   padding: 8px 12px 9px;
   overflow: hidden;
-  border: 0;
-  border-radius: 14px;
-  color: #f3f1fa;
-  background:
-    linear-gradient(135deg, #25232ce8, #15161ce8),
-    #17181e;
+  border: 1px solid var(--orb-chrome-border);
+  border-radius: var(--orb-chrome-radius);
+  color: var(--orb-chrome-text);
+  background: var(--orb-chrome-surface);
   box-shadow: none;
   animation: desktop-task-in .22s ease-out;
 }
@@ -612,15 +760,15 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
   align-items: center;
   gap: 7px;
   overflow: hidden;
-  color: #898692;
+  color: var(--orb-chrome-muted);
 }
 .desktop-task-state i {
   flex: 0 0 auto;
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #9a84f6;
-  box-shadow: 0 0 8px #9a84f6a6;
+  background: var(--orb-chrome-control);
+  box-shadow: 0 0 8px var(--orb-chrome-hover);
 }
 .desktop-task-card strong,
 .desktop-task-card small {
@@ -689,13 +837,13 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
   inset: 0 auto 0 0;
   width: 42%;
   border-radius: inherit;
-  background: linear-gradient(90deg, transparent, #9b86f7, transparent);
+  background: linear-gradient(90deg, transparent, var(--orb-chrome-control), transparent);
   animation: desktop-task-progress 1.55s ease-in-out infinite;
 }
 .desktop-task-progress.determinate::after {
   width: var(--desktop-task-progress);
   animation: none;
-  background: #9b86f7c7;
+  background: var(--orb-chrome-control);
   transition: width .25s ease;
 }
 .desktop-task-card.completed .desktop-task-state i {
@@ -765,14 +913,14 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
 }
 .fluid {
   position: relative; width: 200px; height: 200px; border-radius: 50%; overflow: hidden; isolation: isolate;
-  background: radial-gradient(circle at 50% 42%, #eaf1ff 0%, #d6e4fb 70%, #c7d8f5 100%);
+  background: var(--orb-fluid-fill);
   box-shadow: 0 16px 40px #7f9be033, 0 0 26px #8fb0f04d, inset 0 0 18px #ffffffcc;
   animation: fluid-breathe 6s ease-in-out infinite;
 }
 .fluid .blob { position: absolute; width: 82%; height: 82%; border-radius: 50%; filter: blur(24px); opacity: .82; }
-.fluid .b1 { background: radial-gradient(circle, #a56bff, transparent 68%); animation: drift1 9s ease-in-out infinite; }
-.fluid .b2 { background: radial-gradient(circle, #6b8def, transparent 68%); animation: drift2 11s ease-in-out infinite; }
-.fluid .b3 { background: radial-gradient(circle, #47d0c8, transparent 66%); animation: drift3 8s ease-in-out infinite; }
+.fluid .b1 { background: radial-gradient(circle, var(--orb-fluid-violet), transparent 68%); animation: drift1 9s ease-in-out infinite; }
+.fluid .b2 { background: radial-gradient(circle, var(--orb-goo-color), transparent 68%); animation: drift2 11s ease-in-out infinite; }
+.fluid .b3 { background: radial-gradient(circle, var(--orb-fluid-teal), transparent 66%); animation: drift3 8s ease-in-out infinite; }
 .fluid .b4 { background: radial-gradient(circle, #8f7bf0, transparent 66%); animation: drift4 13s ease-in-out infinite; }
 .fluid .glass {
   position: absolute; inset: 0; border-radius: 50%; z-index: 3; pointer-events: none;
@@ -911,7 +1059,7 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
 }
 .goo {
   position: relative; width: 176px; height: 176px; overflow: hidden;
-  background: #6b8def;
+  background: var(--orb-goo-color);
   border-radius: 62% 38% 55% 45% / 48% 58% 42% 52%;
   box-shadow: 0 16px 38px #7b6be04d, 0 0 26px #6b8def55;
   filter: blur(1.2px) brightness(1.12) saturate(1.08);
@@ -919,7 +1067,7 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
 }
 .goo .fill {
   position: absolute; inset: -32%; border-radius: 50%;
-  background: linear-gradient(135deg, #a56bff 0%, #6b8def 48%, #47d0c8 100%);
+  background: var(--orb-goo-fill);
   animation: fill-move 16s ease-in-out infinite;
 }
 .goo .shade {
@@ -978,10 +1126,10 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
   display: flex;
   gap: 4px;
   padding: 3px;
-  border: 1px solid #ffffff12;
-  border-radius: 13px;
-  background: #17171ddd;
-  box-shadow: 0 8px 20px #0006, inset 0 1px #ffffff0a;
+  border: 1px solid var(--orb-chrome-border);
+  border-radius: var(--orb-chrome-radius);
+  background: var(--orb-chrome-surface);
+  box-shadow: 0 8px 20px #0006, var(--orb-chrome-inset);
   backdrop-filter: blur(16px) saturate(1.25);
   opacity: 0;
   pointer-events: none;
@@ -1002,14 +1150,14 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
   place-items: center;
   border: 0;
   border-radius: 9px;
-  color: #9b9da9;
+  color: var(--orb-chrome-muted);
   background: transparent;
   transition: color .15s ease, background .15s ease, transform .15s ease;
 }
 .desktop-orb-controls button:hover,
 .desktop-orb-controls button:focus-visible {
-  color: #f5f6fb;
-  background: #ffffff12;
+  color: var(--orb-chrome-text);
+  background: var(--orb-chrome-hover);
   outline: none;
   transform: translateY(-1px);
 }
@@ -1031,6 +1179,9 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+
+.desktop-orb-controls:has(> button:nth-child(6)) { gap: 2px; }
+.desktop-orb-controls:has(> button:nth-child(6)) button { width: 23px; }
 
 .messages {
   flex: 1;

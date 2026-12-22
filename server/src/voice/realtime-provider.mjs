@@ -98,6 +98,8 @@ const DEFAULT_CAPABILITIES = Object.freeze({
   // Applies instructions supplied on one response.create without requiring a
   // persistent conversation item.
   perResponseInstructions: false,
+  // Permission guidance belongs in the request itself rather than the reply.
+  permissionGuidanceInEnvelope: false,
   // Applies a client-selected output voice when creating a fresh Session.
   sessionOutputVoice: false,
   // Echoes a client-assigned item id in conversation.item.created. Some
@@ -849,7 +851,7 @@ export class RealtimeFrontend {
       throw new TypeError(`unsupported AgentDelivery route: ${route}`)
     }
     if (route === 'interrupt') this.cancel()
-    const injection = this.provider.buildResultInjection(content, { allowTools })
+    const injection = this.provider.buildResultInjection(content, { allowTools, origin })
     const generation = this.responseQueueGeneration
     if (instructions && injection?.response) {
       injection.response.instructions = String(instructions)

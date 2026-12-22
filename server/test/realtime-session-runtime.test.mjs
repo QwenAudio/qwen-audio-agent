@@ -10,6 +10,7 @@ import { createTaskAnnouncementRuntime } from '../src/voice/announcement/task-an
 import { ConversationSync } from '../src/conversation/conversation-sync.mjs'
 import { TaskManager } from '../src/task/task-manager.mjs'
 import { TaskOperations } from '../src/orchestration/task-operations.mjs'
+import { buildFrontendInstructions, frontendTools, permissionResponseInstructions } from '../src/frontend/frontend-tools.mjs'
 import { clientActionCapabilities, ClientActionName } from '../src/client/client-action-port.mjs'
 import { GatewayClientEvent as Input } from '../../shared/protocol/realtime-events.mjs'
 import { GatewayClientCapability } from '../../shared/protocol/gateway-client-protocol.mjs'
@@ -128,6 +129,15 @@ function harness(t, {
   return { runtime, send, connect, request, manager, operations, events, frontends, runs, tasks, observations,
     done, logs, memoryListeners, provider, conversationSync, ownerId, sessionId }
 }
+
+test('the realtime frontend receives Computer Use instructions when its local backend offers it', async t => {
+  const h = harness(t, { backendComputerUse: true })
+  const frontend = await h.connect()
+  assert.match(buildFrontendInstructions(frontend.initialContext), /当前后台提供 Computer Use/u)
+  const tools = frontendTools(frontend.initialContext)
+  assert.match(tools.find(tool => tool.function.name === 'spawn_thinking').function.description, /在刚打开的页面上操作/u)
+  assert.ok(tools.some(tool => tool.function.name === 'update_agent_task'))
+})
 
 test('native delegation uses shared Tasks and manual permission commands without frontend tools', async t => {
   const approvals = []
@@ -1108,6 +1118,19 @@ test('pending permission tool exposure and input-busy retry use the production c
     id: 'auth_1', status: 'pending', summary: 'read a file',
   } })
   await until(() => f.deliveries.some(delivery => delivery.origin === 'permission'))
+  const permissionDelivery = f.deliveries.find(delivery => delivery.origin === 'permission')
+  assert.equal(permissionDelivery.text, [
+    '<permission_request>',
+    'permission_id=auth_1',
+    `task_id=${task.id}`,
+    'recipient=customer; state=waiting_for_customer; nothing_is_completed_by_this_request',
+    'kind=authorization',
+    'operation=read a file',
+    'allowed_decisions=task,always,reject',
+    '</permission_request>',
+  ].join('\n'))
+  assert.equal(permissionDelivery.settings.instructions, permissionResponseInstructions)
+  assert.equal(permissionDelivery.settings.contextTiming, 'immediate')
   assert.ok(f.updates.at(-1).context.frontend.capabilities.includes('permission.respond'))
   assert.doesNotThrow(() => f.emit({ type: 'error', __voiceOrigin: 'permission', error: { message: 'input busy' } }))
   assert.equal(h.manager.get(task.id).authorization.status, 'pending')
@@ -1255,6 +1278,9 @@ for (const [kind, request] of [['permission', 'a permission request'], ['input',
       speak(f, 'talk-on', '顺便说说今天几号')
       reply('reply')
       await pending.ask()
+      if (kind === 'input') {
+        assert.match(f.deliveries.find(delivery => delivery.origin === 'backend-input')?.settings.instructions, /update_agent_task/u)
+      }
       const early = await pending.answer('early')
       if (!fullDuplex) {
         assert.equal(early.status, pending.accepted)

@@ -5,6 +5,7 @@
   "type": "module",
   "main": "src/main.mjs",
   "scripts": {
+    "prestart": "node ../scripts/build-desktop-computer-use.mjs",
     "start": "electron .",
     "test": "node --test"
   },

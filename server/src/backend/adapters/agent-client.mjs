@@ -7,7 +7,21 @@ import { createMuseBackendAdapter } from './muse/backend-adapter.mjs'
 
 export { AgentError }
 
+function modelFailureReason(error) {
+  const status = Number(error?.status)
+  const detail = [error?.code, error?.message, error?.body, error?.data?.details].filter(Boolean).join(' ')
+  if (/model.not.found|model.{0,160}(?:not available|not supported|does not exist|access denied|not configured)|no access to (?:the )?model/i.test(detail)) return 'model'
+  if (status === 401 || status === 403 || /invalid.api.key|incorrect.api.key|unauthenticated|authentication (?:failed|required)|not logged in|HTTP\s+40[13]\b/i.test(detail)) return 'credentials'
+  if (status === 429 || /insufficient.quota|rate.limit.exceeded|HTTP\s+429\b/i.test(detail)) return 'quota'
+  if (status === 504 || /ECONNREFUSED|ENOTFOUND|ETIMEDOUT|network error|fetch failed|LLM backend request failed with HTTP 5\d\d/i.test(detail)) return 'connection'
+  return null
+}
+
 export class AgentClient {
+  #nextRequest = 0
+  #lastModelResult = 0
+  #modelVerification = { state: 'untested' }
+
   constructor({ adapter } = {}) {
     this.adapter = assertBackendPort(adapter, { name: 'AgentClient adapter' })
   }
@@ -33,15 +47,32 @@ export class AgentClient {
   }
 
   status(taskId, options = {}) {
-    return this.adapter.status(taskId, options)
+    const status = this.adapter.status(taskId, options)
+    return !taskId
+      ? { ...status, modelVerification: this.#modelVerification }
+      : status
   }
 
   start(options = {}) {
     return this.adapter.start(options)
   }
 
-  submit(work, options = {}) {
-    return this.adapter.submit(work, options)
+  async submit(work, options = {}) {
+    const request = ++this.#nextRequest
+    const record = result => {
+      if (request < this.#lastModelResult) return
+      this.#lastModelResult = request
+      this.#modelVerification = result
+    }
+    try {
+      const outcome = await this.adapter.submit(work, options)
+      record({ state: 'verified' })
+      return outcome
+    } catch (error) {
+      const reason = options.signal?.aborted ? null : modelFailureReason(error)
+      if (reason) record({ state: 'failed', reason })
+      throw error
+    }
   }
 
   cancel(taskId, options = {}) {

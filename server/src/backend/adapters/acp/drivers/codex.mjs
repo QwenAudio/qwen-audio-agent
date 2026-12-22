@@ -1,4 +1,5 @@
 import { resolve } from 'node:path'
+import { backendVoiceReuse } from '../../../../../../shared/backend/voice-reuse.mjs'
 import { baseEnvironment, clean, processAcpConnection } from './shared.mjs'
 
 const CODEX_PROVIDER = 'qwen-audio-agent'
@@ -43,7 +44,7 @@ export const codexBackendDriver = {
                     [CODEX_PROVIDER]: {
                       name: CODEX_PROVIDER,
                       base_url: clean(modelUrl),
-                      env_key: 'DASHSCOPE_API_KEY',
+                      env_key: backendVoiceReuse('codex', process.env)?.keyEnvironment || 'DASHSCOPE_API_KEY',
                       wire_api: 'responses',
                     },
                   },

@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { backendOnboardingAdapter } from './onboarding.mjs'
+import { backendSetupCommandEnvironment } from './environment.mjs'
 
 const ANSI_PATTERN = /\x1b\[[0-?]*[ -/]*[@-~]/g
 const MAX_OUTPUT = 256 * 1024
@@ -214,7 +215,7 @@ function runStatus(command, args, {
     }
     try {
       child = spawnImpl(windowsShellCommand(command, platform), args, {
-        env,
+        env: backendSetupCommandEnvironment(env),
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
         shell: platform === 'win32',

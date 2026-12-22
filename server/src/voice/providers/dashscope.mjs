@@ -1,6 +1,5 @@
 import { providerRuntimeConfiguration } from './runtime-configuration.mjs'
 import { config } from '../../core/config.mjs'
-import { PERMISSION_DECISIONS } from '../../../../shared/permission-decisions.mjs'
 import {
   listDashScopeRealtimeModelProfiles,
   resolveDashScopeRealtimeModelProfile,
@@ -10,6 +9,7 @@ import {
   frontendTools,
   resultResponseInstructions,
   speakResponseInstructions,
+  permissionRequestText,
   permissionResponseInstructions,
 } from '../../frontend/frontend-tools.mjs'
 import { isRecoverableRealtimeInactivityError, RealtimeConfigurationError } from '../realtime-errors.mjs'
@@ -106,6 +106,7 @@ export const dashscopeProvider = {
     const { family } = activeModelProfile()
     return {
       perResponseInstructions: true,
+      permissionGuidanceInEnvelope: true,
       singleResponseSlot: true,
       requiresResponseCreated: family === 'audio',
       sessionOutputVoice: true,
@@ -170,7 +171,7 @@ export const dashscopeProvider = {
     instructions: speakResponseInstructions(content),
   }),
 
-  buildResultInjection: (content, { allowTools = false } = {}) => ({
+  buildResultInjection: (content, { allowTools = false, origin } = {}) => ({
     item: {
       type: 'message',
       role: 'user',
@@ -179,30 +180,12 @@ export const dashscopeProvider = {
     response: {
       modalities: responseModalities(activeModelProfile()),
       tool_choice: allowTools ? 'auto' : 'none',
-      instructions: resultResponseInstructions,
+      ...(origin === 'permission' ? {} : { instructions: resultResponseInstructions }),
     },
   }),
 
-  buildPermissionInjection: permission => ({
-    item: {
-      type: 'message',
-      role: 'user',
-      content: [{
-        type: 'input_text',
-        text: [
-          '<permission_request>',
-          `permission_id=${permission.id}`,
-          `task_id=${permission.taskId}`,
-          `operation=${permission.summary}`,
-          `allowed_decisions=${PERMISSION_DECISIONS.join(',')}`,
-          '</permission_request>',
-        ].join('\n'),
-      }],
-    },
-    response: {
-      modalities: responseModalities(activeModelProfile()),
-      tool_choice: 'none',
-      instructions: permissionResponseInstructions,
-    },
-  }),
+  buildPermissionInjection: permission => dashscopeProvider.buildResultInjection(
+    permissionRequestText(permission, permissionResponseInstructions),
+    { origin: 'permission' },
+  ),
 }

@@ -7,12 +7,9 @@ Gateway，会复用该实例，否则由应用启动和管理。
 ## 首次使用
 
 1. 从[发布页](https://github.com/QwenAudio/qwen-audio-agent/releases/latest)下载安装包并打开应用。
-2. 首次启动会创建 `config.env`。打开设置，填写语音前台所需凭据；
-   默认 DashScope 可从设置中的入口前往百炼获取 API Key。
-3. 选择后台 Agent，也可以先选择仅前台模式。已安装的 Agent 沿用自己的登录和模型配置；
-   未安装时使用可用的“安装”入口，再按后台要求完成配置。
-4. 点击“应用”，查看 Gateway、语音前台和后台 Agent 的运行状态。
-5. 首次使用允许麦克风权限，说一句“你好”，确认看到转写并听到回复。
+2. 在设置向导中为语音输入开启麦克风权限，也可以稍后在系统设置中开启。macOS 还会显示桌面操作可选的屏幕录制和辅助功能权限。
+3. 选择语音服务并填写 API Key 或服务地址。默认的 DashScope 提供百炼 API Key 入口。已有 Gateway 时，可以粘贴地址或连接链接，使用它配置的语音服务与后台 Agent。
+4. 只想语音聊天，可直接点“开始使用”。需要执行任务时再选后台 Agent。打开语音助手说一句“你好”即可开始。可从“设置 → 应用程序 → 打开设置向导”重新进入。
 
 已存在配置时会沿用配置启动。配置已填写或后台已安装，不等于模型凭据或额度已经验证。
 遇到错误时查看[故障排查](../operations/troubleshooting.zh.md)。
@@ -25,6 +22,18 @@ Gateway，会复用该实例，否则由应用启动和管理。
 
 点击悬浮球本身不会切换静音。使用麦克风按钮控制收音；静音不影响正在播放或之后
 到达的回复。发送文字或附件的行为见[对话与附件](../guides/conversation.zh.md)。
+
+在 macOS 上，桌面版启动的内置 Gateway 可为支持会话 MCP 的后台 Agent 显示 Computer Use
+操作进度。原生 Open Computer Use 在目标窗口上显示光标。画中画停靠在悬浮球正下方，
+标题栏显示鼠标图标和操作状态，并跟随悬浮球的配色。关闭预览后，后台任务继续运行，
+可通过悬浮球控制条或对话面板标题栏中的预览按钮重新打开。
+从 macOS 菜单栏的 Qwen Audio Agent 图标选择「桌面操作权限…」，可查看两项授权状态。
+在系统设置中为 **Qwen Audio Agent** 开启**屏幕录制**和**辅助功能**。
+在引导页点击「开启辅助功能」会直接打开系统辅助功能授权页。
+如果列表中找不到应用，或打开开关后仍提示待授权，可展开帮助，点击「在 Finder 中显示组件」，
+再用系统辅助功能页面的「+」添加新版组件。升级后若旧授权失效，请先移除旧组件条目，
+该条目可能显示为 **Open Computer Use** 或 **Qwen Audio Agent**。
+Qwen Audio Agent 采集目标窗口，同时用于画中画实时预览和 Agent 截图。关闭预览后，Agent 仍可请求截图。
 
 ## 后台 Agent 连接
 
@@ -81,6 +90,7 @@ npm run desktop:build:win        # Windows
 npm run desktop:build:linux      # Linux：AppImage + deb
 ```
 
+在 macOS 打包或运行 `npm run desktop` 需要 Swift 6.2 或更新版本，以及访问 GitHub 上固定版本的 Open Computer Use 源码。
 产物在 `dist/desktop/`。本地测试构建不等同于正式签名发布包。
 
 ## 数据目录与隔离

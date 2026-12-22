@@ -21,6 +21,7 @@ import {
   resolveInputRequest,
 } from '../../../core/work-input-request.mjs'
 import { AgentError } from '../../agent-error.mjs'
+import { createMuseBailianProfile } from './bailian-profile.mjs'
 
 const DEFAULT_MUSE_ARGS = Object.freeze(['serve'])
 const INPUT_POLL_MS = 75
@@ -294,7 +295,8 @@ export class MuseBackendAdapter {
     this.label = 'Muse Code'
     this.directory = directory
     this.workspaceRoot = clean(workspaceRoot) || directory
-    this.model = clean(model)
+    this.bailianProfile = createMuseBailianProfile(env)
+    this.model = clean(this.bailianProfile?.model || model)
     this.museBin = clean(museBin) || 'muse'
     this.args = Array.isArray(args) ? [...args] : [...DEFAULT_MUSE_ARGS]
     this.permissionMode = permissionMode === 'full' ? 'full' : 'native'
@@ -302,7 +304,7 @@ export class MuseBackendAdapter {
     this.shutdownTimeoutMs = Number(shutdownTimeoutMs) >= 0
       ? Number(shutdownTimeoutMs)
       : 30_000
-    this.env = backendEnvironment('muse', { env })
+    this.env = backendEnvironment('muse', { env, additions: this.bailianProfile?.env })
     this.sdkDirectory = backendRuntimeDirectory('muse', env)
     this.clientFactory = clientFactory
     this.client = null
@@ -382,6 +384,7 @@ export class MuseBackendAdapter {
             throw error
           }
         }
+        this.bailianProfile?.prepare()
         const created = await this.clientFactory({
           museBin: this.museBin,
           args: this.args,

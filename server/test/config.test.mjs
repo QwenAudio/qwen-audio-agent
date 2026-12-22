@@ -358,6 +358,26 @@ test('uses standard ACP model configuration for DeepSeek with its legacy alias a
   }).deepSeekHarness, 'deepseek-v4-flash')
 })
 
+test('uses the ACP model identifiers exposed by the managed DashScope profiles', () => {
+  const models = protocol => resolveBackendModels({
+    AGENT_PROTOCOL: protocol,
+    QWEN_AUDIO_AGENT_BAILIAN_REUSE_BACKEND: protocol,
+    QWEN_AUDIO_REALTIME_API_KEY: 'test-key',
+    QWEN_AUDIO_AGENT_BACKEND_MODEL: 'qwen3.7-plus',
+  })
+  assert.equal(models('minimax').minimax, 'custom_provider:qwaudio-bailian/qwen3.7-plus')
+  assert.equal(models('pi').pi, 'qwaudio-bailian/qwen3.7-plus')
+  assert.deepEqual(JSON.parse(models('deepseek').deepSeekHarness), ['qwaudio-bailian', 'qwen3.7-plus'])
+  assert.equal(models('hermes').hermes, '', 'Hermes uses the model selected by its managed profile')
+  assert.equal(resolveBackendModels({
+    AGENT_PROTOCOL: 'codebuddy',
+    CODEBUDDY_API_KEY: 'existing-native-key',
+    QWEN_AUDIO_AGENT_BAILIAN_REUSE_BACKEND: 'codebuddy',
+    QWEN_AUDIO_AGENT_BACKEND_MODEL: 'qwen3.7-plus',
+    QWEN_AUDIO_REALTIME_API_KEY: 'test-key',
+  }).codeBuddy, 'custom-local:qwen3.7-plus')
+})
+
 test('changes the realtime configuration signature when only the model changes', () => {
   const shared = {
     QWEN_AUDIO_REALTIME_API_KEY: 'same-key',

@@ -18,6 +18,8 @@ import {
 } from '../path-environment.mjs'
 import { inspectBackendAuthentication } from './auth-status.mjs'
 import { backendDefinition } from './catalog.mjs'
+import { voiceReusePrerequisitesMet } from './voice-reuse.mjs'
+import { backendSetupCommandEnvironment } from './environment.mjs'
 import {
   backendConfigurationAction,
   backendOnboardingAdapter,
@@ -183,12 +185,16 @@ export function withBackendLifecycle(report, {
         { env, platform },
       )
       const install = installSupport(item.id, { env, platform, item })
+      const action = backendConfigurationAction(item.id, { env, platform })
       const configuration = {
         ...backendConfigurationSupport(item.id, { env, platform }),
         required: authentication.required === true,
         status: authentication.status,
         actionAvailable: authentication.actionAvailable === true,
-        action: backendConfigurationAction(item.id, { env, platform }),
+        action,
+        ...(!action ? { nativeAction: backendConfigurationAction(item.id, { env, platform, native: true }) } : {}),
+        ...(item.backend?.voiceReuseAvailable === false || !voiceReusePrerequisitesMet(item.id, env)
+          ? { voiceReuseAvailable: false } : {}),
       }
       return {
         ...item,
@@ -225,7 +231,7 @@ export const withInstallSupport = withBackendLifecycle
 // 构建 npm 子进程的运行环境。从 npmCommand 提取所在目录，确保 node.exe
 // 也在 PATH 中（npm 的 postinstall 等钩子会启动 node 子进程）。
 function npmRunEnv(baseEnv, npmCommand, platform = process.platform) {
-  const env = { ...baseEnv, npm_config_yes: 'true' }
+  const env = { ...backendSetupCommandEnvironment(baseEnv), npm_config_yes: 'true' }
   if (!npmCommand) return env
 
   const npmDir = commandDirectory(npmCommand, platform)
@@ -543,6 +549,7 @@ export async function installBackend(id, {
     onProgress({
       step: index,
       phase: 'start',
+      totalSteps: steps.length,
       title: stepTitle(step, index),
       display,
     })
@@ -577,7 +584,7 @@ export async function installBackend(id, {
       })
       : platform === 'win32'
         ? await runStep('powershell.exe', ['-ExecutionPolicy', 'Bypass', '-Command', step.command], {
-          env: resolvedEnv,
+          env: backendSetupCommandEnvironment(resolvedEnv),
           platform,
           spawnImpl,
           signal,
@@ -592,7 +599,7 @@ export async function installBackend(id, {
           }),
         })
         : await runStep('/bin/sh', ['-c', step.command], {
-          env: resolvedEnv,
+          env: backendSetupCommandEnvironment(resolvedEnv),
           platform,
           spawnImpl,
           signal,
@@ -664,6 +671,7 @@ export async function installBackend(id, {
     onProgress({ step: index, phase: 'done', title: stepTitle(step, index) })
   }
 
+  onProgress({ phase: 'verify' })
   const report = await inspect({ env: resolvedEnv, platform, backend: definition.id })
   const item = reportItem(report, definition.id)
   if (!item || item.ready !== true) {

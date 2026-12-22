@@ -3,7 +3,7 @@
     mode: "merge",
     providers: {
       bailian: {
-        baseUrl: "https://dashscope.aliyuncs.com/apps/anthropic",
+        baseUrl: "${QWEN_AUDIO_AGENT_OPENCLAW_BAILIAN_BASE_URL}",
         apiKey: { source: "env", provider: "default", id: "DASHSCOPE_API_KEY" },
         api: "anthropic-messages",
         models: [

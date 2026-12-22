@@ -276,18 +276,28 @@ test('the TinyFish preset calls search with the key and client header only', asy
           },
         },
       }],
+      // Shape recorded from the live TinyFish search tool: JSON in a text block.
       result: {
-        structuredContent: {
-          query: 'latest facts',
-          results: [{
-            position: 1,
-            site_name: 'example.com',
-            title: 'Example',
-            url: 'https://example.com/page',
-            snippet: 'Current facts.',
-          }],
-        },
-        content: [],
+        content: [{
+          type: 'text',
+          text: JSON.stringify({
+            query: 'latest facts',
+            results: [{
+              date: 'Jul 28, 2026',
+              position: 1,
+              site_name: 'example.com',
+              snippet: 'Current facts.',
+              title: 'Example',
+              url: 'https://example.com/page',
+            }, {
+              position: 2,
+              site_name: 'example.org',
+              snippet: 'More facts.',
+              title: 'Second',
+              url: 'https://example.org/more',
+            }],
+          }),
+        }],
       },
     }, calls),
     transportFactory: (url, options) => {
@@ -310,12 +320,19 @@ test('the TinyFish preset calls search with the key and client header only', asy
     name: 'search',
     arguments: { query: 'latest facts' },
   })
+  // The runtime trims to the requested limit; the tool has no count field.
   assert.deepEqual(result, {
     results: [{
       title: 'Example',
       url: 'https://example.com/page',
       snippet: 'Current facts.',
       source: 'example.com',
+      publishedAt: 'Jul 28, 2026',
+    }, {
+      title: 'Second',
+      url: 'https://example.org/more',
+      snippet: 'More facts.',
+      source: 'example.org',
     }],
   })
 })

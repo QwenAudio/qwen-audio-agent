@@ -4,10 +4,18 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import hashlib
 import json
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Lock
+
+
+# Limit simultaneous model calls and backpressure stdin during bursts.
+_MAX_WORKERS = 4
+_MAX_PENDING = 64
 
 
 def load_voicemem():
@@ -55,6 +63,8 @@ class Runtime:
         self.voice_mem_class = voice_mem_class
         self.build_memory_context = build_memory_context
         self.instances: dict[str, object] = {}
+        self.seen_lock = Lock()
+        self.seen_dirty = False
         self.seen_path = state_dir / "observed-messages.json"
         self.observed_order: list[str] = []
         if self.seen_path.exists():
@@ -84,8 +94,26 @@ class Runtime:
         )
         return self.build_memory_context(result)
 
+    def save_fingerprints(self, keys: list[str] | None = None) -> None:
+        with self.seen_lock:
+            if keys:
+                # Ingest already succeeded. Publish the merged snapshot before I/O
+                # so a retry after a disk error only repeats the file write.
+                self.observed_order = (self.observed_order + keys)[-20_000:]
+                self.observed_messages = set(self.observed_order)
+                self.seen_dirty = True
+            if not self.seen_dirty:
+                return
+            temporary = self.seen_path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(self.observed_order), encoding="utf-8")
+            temporary.replace(self.seen_path)
+            self.seen_dirty = False
+
     def observe(self, params: dict) -> dict:
         owner_id = str(params["ownerId"])
+        # The fingerprint snapshot is replaced, never mutated in place.
+        with self.seen_lock:
+            observed = self.observed_messages
         unseen: list[tuple[str, str, Path | None]] = []
         for message in params.get("messages", []):
             if message.get("role") != "user":
@@ -97,7 +125,7 @@ class Runtime:
             message_key = hashlib.sha256(
                 f"{owner_id}\0{source_id or content}".encode("utf-8")
             ).hexdigest()
-            if message_key in self.observed_messages:
+            if message_key in observed:
                 continue
             audio_path = Path(str(message.get("audioPath", "")))
             unseen.append((
@@ -106,6 +134,7 @@ class Runtime:
                 audio_path if self.input_mode == "audio" and audio_path.is_file() else None,
             ))
         if not unseen:
+            self.save_fingerprints()
             return {"observed": False, "messages": 0}
 
         memory = self.memory(owner_id)
@@ -129,14 +158,7 @@ class Runtime:
             transcript = "\n".join(f"- {content}" for _, content, _ in unseen)
             memory.ingest(transcript, session_id=session_id)
             batches = 1
-        for message_key, _, _ in unseen:
-            self.observed_messages.add(message_key)
-            self.observed_order.append(message_key)
-        self.observed_order = self.observed_order[-20_000:]
-        self.observed_messages = set(self.observed_order)
-        temporary = self.seen_path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(self.observed_order), encoding="utf-8")
-        temporary.replace(self.seen_path)
+        self.save_fingerprints([key for key, _, _ in unseen])
         return {
             "observed": True,
             "messages": len(unseen),
@@ -147,11 +169,13 @@ class Runtime:
 
     def flush(self, params: dict) -> dict:
         self.memory(str(params["ownerId"])).flush()
+        self.save_fingerprints()
         return {"flushed": True}
 
     def close(self, _params: dict) -> dict:
         for memory in self.instances.values():
             memory.flush()
+        self.save_fingerprints()
         return {"closed": True}
 
 
@@ -171,29 +195,65 @@ def main() -> None:
         build_memory_context,
         args.input_mode,
     )
-    methods = {
-        "recall": runtime.recall,
-        "observe": runtime.observe,
-        "flush": runtime.flush,
-        "close": runtime.close,
-    }
-    for line in sys.stdin:
-        request = None
+    close = asyncio.run(_serve(runtime))
+    if close is not None:
         try:
-            request = json.loads(line)
-            method = str(request.get("method", ""))
-            if method not in methods:
-                raise ValueError(f"unsupported method: {method}")
-            result = methods[method](request.get("params") or {})
-            response = {"id": request.get("id"), "result": result}
-        except Exception as error:  # process boundary: return typed JSON failure
-            response = {
-                "id": request.get("id") if isinstance(request, dict) else None,
-                "error": f"{type(error).__name__}: {error}",
-            }
-        print(json.dumps(response, ensure_ascii=False), flush=True)
-        if isinstance(request, dict) and request.get("method") == "close":
-            break
+            _reply(close.get("id"), result=runtime.close(close.get("params") or {}))
+        except Exception as error:
+            _reply(close.get("id"), error=error)
+    else:
+        runtime.save_fingerprints()
+
+
+def _reply(request_id: object, *, result: object = None, error: Exception | None = None) -> None:
+    payload = {"result": result} if error is None else {"error": f"{type(error).__name__}: {error}"}
+    print(json.dumps({"id": request_id, **payload}, ensure_ascii=False), flush=True)
+
+
+async def _serve(runtime: Runtime) -> dict | None:
+    """Drain accepted requests and return the close request, or None at EOF."""
+    methods = {"recall": runtime.recall, "observe": runtime.observe, "flush": runtime.flush}
+    loop = asyncio.get_running_loop()
+    tails: dict[str, asyncio.Task] = {}
+    capacity = asyncio.Semaphore(_MAX_PENDING)
+
+    async def dispatch(owner, previous, request_id, method, params):
+        try:
+            # Wait outside the pool: a backlog for one owner must not occupy workers.
+            if previous is not None:
+                await previous
+            result = await loop.run_in_executor(pool, method, params)
+            _reply(request_id, result=result)
+        except Exception as error:
+            _reply(request_id, error=error)
+        finally:
+            if tails.get(owner) is asyncio.current_task():
+                del tails[owner]
+            capacity.release()
+
+    with ThreadPoolExecutor(max_workers=_MAX_WORKERS) as pool:
+        # stdin must stay readable even when all model workers are busy.
+        while line := await asyncio.to_thread(sys.stdin.readline):
+            request_id = None
+            try:
+                request = json.loads(line)
+                request_id = request.get("id")
+                method = str(request.get("method", ""))
+                params = request.get("params") or {}
+                if method == "close":
+                    await asyncio.gather(*tails.values())
+                    return request
+                if method not in methods:
+                    raise ValueError(f"unsupported method: {method}")
+                owner = str(params["ownerId"])
+                await capacity.acquire()
+                tails[owner] = asyncio.create_task(
+                    dispatch(owner, tails.get(owner), request_id, methods[method], params)
+                )
+            except Exception as error:
+                _reply(request_id, error=error)
+        await asyncio.gather(*tails.values())
+        return None
 
 
 if __name__ == "__main__":

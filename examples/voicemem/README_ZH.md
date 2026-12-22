@@ -35,6 +35,12 @@
 Node.js Gateway 按需启动一个长期运行的 Python Sidecar，通过标准输入输出传递逐行
 JSON 请求和响应。Python 代码和依赖不会进入核心 npm 包。
 
+Sidecar 最多并行处理 4 个 owner 的请求，同一 owner 的请求按到达顺序执行。不同 owner
+的响应可能乱序返回，Gateway 通过请求 ID 匹配。未完成请求达到 64 个时，Sidecar 会暂停
+接收，直到有空位。收到 `close` 后会先处理完已接收的请求，再对所有 owner 执行 `flush`。
+在仓库根目录执行 `python3 -B -m unittest discover -s examples/voicemem/sidecar` 即可
+验证调度行为，无需模型或凭据。
+
 ## 快速开始
 
 需要使用仓库要求的 Node.js 版本和 Python 3.10 或更高版本。在仓库根目录执行：

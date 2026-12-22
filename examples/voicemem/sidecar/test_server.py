@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import server
 
@@ -84,6 +84,58 @@ class SidecarTest(unittest.TestCase):
         for expected in (True, False):
             for response in self.run_requests(Memory, requests):
                 self.assertEqual(response['result']['observed'], expected)
+
+    def test_retry_failed_snapshot_without_repeating_ingest(self):
+        memory = Mock()
+        runtime = server.Runtime(self.root, memory, str)
+        params = {'ownerId': 'a', 'messages': [{'role': 'user', 'id': '1', 'content': 'tea'}]}
+        with patch.object(Path, 'replace', side_effect=OSError('snapshot unavailable')):
+            for _ in range(2):
+                with self.assertRaisesRegex(OSError, 'snapshot unavailable'):
+                    runtime.observe(params)
+        self.assertFalse(runtime.observe(params)['observed'])
+        restarted = server.Runtime(self.root, memory, str)
+        self.assertFalse(restarted.observe(params)['observed'])
+        memory.return_value.ingest.assert_called_once()
+
+    def test_another_owner_persists_pending_fingerprints(self):
+        memory = Mock()
+        runtime = server.Runtime(self.root, memory, str)
+        message = {'role': 'user', 'id': 'same-id', 'content': 'tea'}
+        a = {'ownerId': 'a', 'messages': [message]}
+        b = {'ownerId': 'b', 'messages': [message]}
+        with patch.object(Path, 'write_text', side_effect=OSError('disk full')):
+            with self.assertRaises(OSError):
+                runtime.observe(a)
+        self.assertTrue(runtime.observe(b)['observed'])
+        restarted = server.Runtime(self.root, memory, str)
+        for params in (a, b):
+            self.assertFalse(restarted.observe(params)['observed'])
+        self.assertEqual(memory.return_value.ingest.call_count, 2)
+
+    def test_flush_and_shutdown_retry_pending_snapshot(self):
+        replace = Path.replace
+        for action in ('flush', 'close', 'eof'):
+            with self.subTest(action=action):
+                memory = Mock()
+                message = {'role': 'user', 'id': action, 'content': 'tea'}
+                params = {'ownerId': 'a', 'messages': [message]}
+                requests = [('observe', params)]
+                if action != 'eof':
+                    requests.append((action, {'ownerId': 'a'}))
+
+                def fail_once(path, target):
+                    if save.call_count == 1:
+                        raise OSError('disk full')
+                    return replace(path, target)
+
+                with patch.object(Path, 'replace', autospec=True, side_effect=fail_once) as save:
+                    responses = self.run_requests(memory, requests)
+                self.assertIn('disk full', responses[0]['error'])
+                self.assertEqual(save.call_count, 2)
+                restarted = server.Runtime(self.root, memory, str)
+                self.assertFalse(restarted.observe(params)['observed'])
+                memory.return_value.ingest.assert_called_once()
 
     def test_burst_larger_than_capacity_preserves_owner_order(self):
         class Memory:

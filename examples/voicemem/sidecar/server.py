@@ -64,6 +64,7 @@ class Runtime:
         self.build_memory_context = build_memory_context
         self.instances: dict[str, object] = {}
         self.seen_lock = Lock()
+        self.seen_dirty = False
         self.seen_path = state_dir / "observed-messages.json"
         self.observed_order: list[str] = []
         if self.seen_path.exists():
@@ -93,6 +94,21 @@ class Runtime:
         )
         return self.build_memory_context(result)
 
+    def save_fingerprints(self, keys: list[str] | None = None) -> None:
+        with self.seen_lock:
+            if keys:
+                # Ingest already succeeded. Publish the merged snapshot before I/O
+                # so a retry after a disk error only repeats the file write.
+                self.observed_order = (self.observed_order + keys)[-20_000:]
+                self.observed_messages = set(self.observed_order)
+                self.seen_dirty = True
+            if not self.seen_dirty:
+                return
+            temporary = self.seen_path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(self.observed_order), encoding="utf-8")
+            temporary.replace(self.seen_path)
+            self.seen_dirty = False
+
     def observe(self, params: dict) -> dict:
         owner_id = str(params["ownerId"])
         # The fingerprint snapshot is replaced, never mutated in place.
@@ -118,6 +134,7 @@ class Runtime:
                 audio_path if self.input_mode == "audio" and audio_path.is_file() else None,
             ))
         if not unseen:
+            self.save_fingerprints()
             return {"observed": False, "messages": 0}
 
         memory = self.memory(owner_id)
@@ -141,14 +158,7 @@ class Runtime:
             transcript = "\n".join(f"- {content}" for _, content, _ in unseen)
             memory.ingest(transcript, session_id=session_id)
             batches = 1
-        # Owners share one file. Merge with the latest snapshot after ingest.
-        with self.seen_lock:
-            order = (self.observed_order + [key for key, _, _ in unseen])[-20_000:]
-            temporary = self.seen_path.with_suffix(".tmp")
-            temporary.write_text(json.dumps(order), encoding="utf-8")
-            temporary.replace(self.seen_path)
-            self.observed_order = order
-            self.observed_messages = set(order)
+        self.save_fingerprints([key for key, _, _ in unseen])
         return {
             "observed": True,
             "messages": len(unseen),
@@ -159,11 +169,13 @@ class Runtime:
 
     def flush(self, params: dict) -> dict:
         self.memory(str(params["ownerId"])).flush()
+        self.save_fingerprints()
         return {"flushed": True}
 
     def close(self, _params: dict) -> dict:
         for memory in self.instances.values():
             memory.flush()
+        self.save_fingerprints()
         return {"closed": True}
 
 
@@ -189,6 +201,8 @@ def main() -> None:
             _reply(close.get("id"), result=runtime.close(close.get("params") or {}))
         except Exception as error:
             _reply(close.get("id"), error=error)
+    else:
+        runtime.save_fingerprints()
 
 
 def _reply(request_id: object, *, result: object = None, error: Exception | None = None) -> None:

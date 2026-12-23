@@ -178,22 +178,32 @@ export class AnnouncementManager {
     taskIds.filter(Boolean).forEach(taskId => this.confirm(taskId))
   }
 
+  // A user interruption ends the active announcement before the client
+  // confirmed playback. The batch is still active only while no receipt has
+  // confirmed it, so postpone it instead of consuming it: it is announced
+  // again at the next safe window. Postponing is not a failed attempt.
   dismissActive() {
-    this.confirmMany(this.activeBatch?.taskIds || [])
+    this.retryMany(this.activeBatch?.taskIds || [], { countAttempt: false })
   }
 
-  retryMany(taskIds = []) {
+  retryMany(taskIds = [], { countAttempt = true } = {}) {
     if (
       !this.activeBatch
       || !taskIds.some(taskId => this.activeBatch.taskIds.includes(taskId))
     ) return
     this.activeBatch.responseCompleted = false
     this.activeBatch.retryRequested = true
+    // A real failure in the same attempt still spends the retry budget.
+    this.activeBatch.retryCountsAttempt = (
+      this.activeBatch.retryCountsAttempt === true || countAttempt
+    )
     this.clearAcknowledgementTimeout()
     this.clearRetry()
     if (!this.delivering) {
       this.activeBatch.retryRequested = false
-      this.scheduleRetry()
+      const counts = this.activeBatch.retryCountsAttempt !== false
+      this.activeBatch.retryCountsAttempt = undefined
+      this.scheduleRetry({ countAttempt: counts })
     }
   }
 
@@ -295,16 +305,16 @@ export class AnnouncementManager {
     this.deliveryTimer.unref?.()
   }
 
-  scheduleRetry() {
+  scheduleRetry({ countAttempt = true } = {}) {
     if (this.closed || !this.activeBatch || this.retryTimer) return
-    if (this.retryCount >= this.maxRetryAttempts) {
+    if (countAttempt && this.retryCount >= this.maxRetryAttempts) {
       this.abandonActiveBatch()
       return
     }
-    this.retryCount += 1
+    if (countAttempt) this.retryCount += 1
     const delay = Math.min(
       this.retryMaxMs,
-      this.retryBaseMs * (2 ** Math.min(this.retryCount - 1, 4)),
+      this.retryBaseMs * (2 ** Math.min(Math.max(this.retryCount - 1, 0), 4)),
     )
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null
@@ -427,7 +437,9 @@ export class AnnouncementManager {
         this.finishAcknowledgedBatch()
         if (this.activeBatch?.retryRequested) {
           this.activeBatch.retryRequested = false
-          this.scheduleRetry()
+          const counts = this.activeBatch.retryCountsAttempt !== false
+          this.activeBatch.retryCountsAttempt = undefined
+          this.scheduleRetry({ countAttempt: counts })
         }
         if (!this.activeBatch && this.pending.size) this.scheduleDelivery(0)
       }

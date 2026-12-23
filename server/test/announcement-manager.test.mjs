@@ -318,7 +318,7 @@ test('does not mark a generated result delivered until playback starts', async (
   manager.close()
 })
 
-test('dismisses an active result after user interruption without retrying it', async () => {
+test('postpones an unconfirmed active result after user interruption', async () => {
   let attempts = 0
   const delivered = []
   const manager = new AnnouncementManager({
@@ -333,20 +333,71 @@ test('dismisses an active result after user interruption without retrying it', a
     batchWindowMs: 0,
     retryBaseMs: 1,
     retryMaxMs: 1,
-    acknowledgementTimeoutMs: 5,
+    acknowledgementTimeoutMs: 1000,
     onDelivered: taskIds => delivered.push(...taskIds),
   })
   manager.completed({ id: 'task_1', objective: '播报结果', result: '完成' })
-  await new Promise(resolve => setTimeout(resolve, 2))
+  await waitFor(() => attempts === 1)
 
+  manager.dismissActive()
+  assert.deepEqual(delivered, [])
+  assert.deepEqual(manager.activeBatch?.taskIds, ['task_1'])
+  assert.equal(manager.pending.has('task_1'), true)
+  await waitFor(() => attempts === 2)
+
+  // The replay is confirmed once the client starts playing it.
+  manager.confirmMany(['task_1'])
+  // Once confirmed, a later interruption has nothing left to postpone.
   manager.dismissActive()
   manager.retryMany(['task_1'])
   await new Promise(resolve => setTimeout(resolve, 15))
 
-  assert.equal(attempts, 1)
+  assert.equal(attempts, 2)
   assert.deepEqual(delivered, ['task_1'])
   assert.equal(manager.activeBatch, null)
   assert.equal(manager.pending.size, 0)
+  manager.close()
+})
+
+test('repeated user interruptions do not exhaust the retry budget of a postponed result', async () => {
+  let attempts = 0
+  const released = []
+  let blocked = false
+  const manager = new AnnouncementManager({
+    getFrontend: () => ({
+      ready: true,
+      injectResult: async () => {
+        attempts += 1
+        return { completed: true, contextInjected: true }
+      },
+    }),
+    isDeliveryBlocked: () => blocked,
+    batchWindowMs: 0,
+    retryBaseMs: 1,
+    retryMaxMs: 1,
+    acknowledgementTimeoutMs: 1000,
+    maxRetryAttempts: 2,
+    onRelease: taskIds => released.push(...taskIds),
+  })
+  manager.completed({ id: 'task_1', objective: '播报结果', result: '完成' })
+  await waitFor(() => attempts === 1)
+  for (let round = 0; round < 4; round += 1) {
+    blocked = true
+    manager.dismissActive()
+    manager.retryMany(['task_1'], { countAttempt: false })
+    blocked = false
+    const before = attempts
+    manager.flush()
+    await waitFor(() => attempts > before)
+  }
+  assert.deepEqual(released, [])
+  assert.equal(manager.pending.has('task_1'), true)
+
+  // Genuine delivery failures still release the batch after bounded retries.
+  manager.retryMany(['task_1'])
+  manager.retryMany(['task_1'])
+  manager.retryMany(['task_1'])
+  await waitFor(() => released.includes('task_1'))
   manager.close()
 })
 

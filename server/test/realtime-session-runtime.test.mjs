@@ -1847,3 +1847,168 @@ test('input state separates client mute, host suspension and deactivation', asyn
   h.runtime.close()
   assert.equal(h.runtime.inputState().inputActive, false)
 })
+
+// A background result is delivered only once the client reports
+// playback.started. If the user interrupts before that receipt, the result was
+// never heard and must be announced again at the next safe window.
+const waitMs = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+async function announceResult(h, f, objectives = ['查一下明天的天气']) {
+  const tasks = objectives.map(objective => h.request(objective))
+  for (const task of tasks) {
+    await until(() => h.runs.has(task.id))
+    h.runs.get(task.id).resolve({ content: `${task.objective}：完成` })
+    await h.manager.wait(task.id)
+  }
+  await until(() => f.deliveries.some(d => d.origin === 'announcement'))
+  return {
+    tasks,
+    delivery: f.deliveries.find(d => d.origin === 'announcement'),
+    count: () => f.deliveries.filter(d => d.origin === 'announcement').length,
+    statuses: () => tasks.map(task => h.manager.get(task.id).notificationStatus),
+  }
+}
+
+function emitAnnouncement(f, id, delivery, { audio = true } = {}) {
+  f.emit({ type: 'response.created', response: { id }, __voiceContext: { ...delivery.context }, __voiceOrigin: 'announcement' })
+  if (audio) f.emit({ type: 'response.audio.delta', response_id: id, delta: 'AAA=', sampleRate: 24000 })
+}
+
+async function answerInterruptingTurn(h, f, { cancelledResponseId } = {}) {
+  f.emit({ type: 'input_audio_buffer.speech_stopped', item_id: 'user-2' })
+  f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'user-2', transcript: '顺便问一下现在几点' })
+  if (cancelledResponseId) f.emit({ type: 'response.done', response: { id: cancelledResponseId, status: 'cancelled' } })
+  f.emit({ type: 'response.created', response: { id: 'reply-2' } })
+  f.emit({ type: 'response.audio.delta', response_id: 'reply-2', delta: 'AAA=', sampleRate: 24000 })
+  f.emit({ type: 'response.done', response: { id: 'reply-2', status: 'completed' } })
+  h.send({ type: 'playback.started', responseId: 'reply-2' })
+  h.send({ type: 'playback.ended', responseId: 'reply-2' })
+}
+
+async function playReplayedAnnouncement(h, f, announced) {
+  await until(() => announced.count() >= 2)
+  const replay = f.deliveries.filter(d => d.origin === 'announcement').at(-1)
+  emitAnnouncement(f, 'replay-1', replay)
+  f.emit({ type: 'response.done', response: { id: 'replay-1', status: 'completed' } })
+  h.send({ type: 'playback.started', responseId: 'replay-1' })
+  h.send({ type: 'playback.ended', responseId: 'replay-1' })
+  await until(() => announced.statuses().every(status => status === 'delivered'))
+}
+
+const interruptions = {
+  speech: (h, f) => f.emit({ type: 'input_audio_buffer.speech_started', item_id: 'user-2' }),
+  'stop button': h => h.send({ type: Input.INTERRUPT }),
+  'typed input': h => h.send({ type: Input.TEXT_MESSAGE, text: '顺便问一下现在几点' }),
+}
+
+for (const [phase, audio] of [['while the result is being generated', false], ['while its audio is queued but not played', true]]) {
+  for (const [name, interrupt] of Object.entries(interruptions)) {
+    test(`replays a background result interrupted ${phase} by ${name}`, async t => {
+      const h = harness(t)
+      const f = await h.connect()
+      const announced = await announceResult(h, f)
+      if (phase !== 'while the result is being generated' || audio) {
+        emitAnnouncement(f, 'result-1', announced.delivery, { audio })
+      }
+      await waitMs(20)
+      assert.deepEqual(announced.statuses(), ['delivering'])
+
+      interrupt(h, f)
+      await waitMs(30)
+      assert.deepEqual(announced.statuses(), ['delivering'], 'an unheard result is postponed, not consumed')
+
+      await answerInterruptingTurn(h, f, { cancelledResponseId: 'result-1' })
+      await playReplayedAnnouncement(h, f, announced)
+      await waitMs(50)
+      assert.deepEqual(announced.statuses(), ['delivered'])
+    })
+  }
+}
+
+test('does not replay a background result interrupted after playback started', async t => {
+  const h = harness(t)
+  const f = await h.connect()
+  const announced = await announceResult(h, f)
+  emitAnnouncement(f, 'result-1', announced.delivery)
+  h.send({ type: 'playback.started', responseId: 'result-1' })
+  await waitMs(20)
+  assert.deepEqual(announced.statuses(), ['delivered'])
+
+  interruptions.speech(h, f)
+  h.send({ type: 'playback.cancelled', responseId: 'result-1', reason: 'user_interruption' })
+  await answerInterruptingTurn(h, f, { cancelledResponseId: 'result-1' })
+  await waitMs(1300)
+  assert.equal(announced.count(), 1)
+  assert.deepEqual(announced.statuses(), ['delivered'])
+})
+
+test('replays a queued full-duplex background result interrupted before playback started', async t => {
+  const h = harness(t)
+  h.provider.capabilities.concurrentVoicePlayback = true
+  const f = await h.connect()
+  f.capabilities = { ...f.capabilities, concurrentVoicePlayback: true }
+  const announced = await announceResult(h, f)
+  emitAnnouncement(f, 'result-1', announced.delivery)
+  await waitMs(20)
+  assert.deepEqual(announced.statuses(), ['delivering'])
+
+  interruptions.speech(h, f)
+  await waitMs(30)
+  assert.deepEqual(announced.statuses(), ['delivering'])
+  await answerInterruptingTurn(h, f)
+  await playReplayedAnnouncement(h, f, announced)
+})
+
+test('replays every result of a batch interrupted before playback started', async t => {
+  const h = harness(t)
+  const f = await h.connect()
+  const announced = await announceResult(h, f, ['查一下明天的天气', '查一下今天的日程'])
+  emitAnnouncement(f, 'result-1', announced.delivery)
+  await waitMs(20)
+  // Both results share one announcement response.
+  assert.deepEqual(announced.statuses(), ['delivering', 'delivering'])
+
+  interruptions['stop button'](h, f)
+  await waitMs(30)
+  assert.notDeepEqual(announced.statuses(), ['delivered', 'delivered'])
+  await answerInterruptingTurn(h, f, { cancelledResponseId: 'result-1' })
+  await until(() => announced.count() >= 2)
+  // Play replays until both results are confirmed.
+  for (let i = 1; i <= 3 && !announced.statuses().every(s => s === 'delivered'); i += 1) {
+    const replay = f.deliveries.filter(d => d.origin === 'announcement').at(-1)
+    const id = `replay-${i}`
+    emitAnnouncement(f, id, replay)
+    f.emit({ type: 'response.done', response: { id, status: 'completed' } })
+    h.send({ type: 'playback.started', responseId: id })
+    h.send({ type: 'playback.ended', responseId: id })
+    await waitMs(60)
+    if (!announced.statuses().every(s => s === 'delivered')) await until(() => announced.count() >= i + 2)
+  }
+  assert.deepEqual(announced.statuses(), ['delivered', 'delivered'])
+})
+
+test('replays a text-only result interrupted before its response completed', async t => {
+  const h = harness(t)
+  const f = await h.connect({ textOnly: true, inputEnabled: false }, {
+    capabilitiesNegotiated: true, capabilities: ['input.text'],
+  })
+  const announced = await announceResult(h, f, ['text-only work'])
+  f.emit({ type: 'response.created', response: { id: 'text-result' }, __voiceOrigin: 'announcement', __voiceContext: announced.delivery.context })
+  f.emit({ type: 'response.text.delta', response_id: 'text-result', delta: '结果' })
+  await waitMs(20)
+  assert.deepEqual(announced.statuses(), ['delivering'])
+
+  h.send({ type: Input.TEXT_MESSAGE, text: '另一个问题' })
+  await waitMs(30)
+  assert.deepEqual(announced.statuses(), ['delivering'])
+  f.emit({ type: 'response.done', response: { id: 'text-result', status: 'cancelled' } })
+  f.emit({ type: 'response.created', response: { id: 'reply-2' } })
+  f.emit({ type: 'response.text.done', response_id: 'reply-2', text: '回答' })
+  f.emit({ type: 'response.done', response: { id: 'reply-2', status: 'completed' } })
+  await until(() => announced.count() >= 2)
+  const replay = f.deliveries.filter(d => d.origin === 'announcement').at(-1)
+  f.emit({ type: 'response.created', response: { id: 'replay-1' }, __voiceOrigin: 'announcement', __voiceContext: replay.context })
+  f.emit({ type: 'response.text.done', response_id: 'replay-1', text: '结果' })
+  f.emit({ type: 'response.done', response: { id: 'replay-1', status: 'completed' } })
+  await until(() => announced.statuses()[0] === 'delivered')
+})

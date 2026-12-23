@@ -187,6 +187,49 @@ test('cleared audio ignores late audio and duplicate cancellation receipts', () 
   assert.equal(runtime.get('old-audio').suppressed, true)
 })
 
+for (const playbackStarted of [false, true]) {
+  test(`user interruption ${playbackStarted ? 'confirms' : 'postpones'} an announcement whose playback ${playbackStarted ? 'started' : 'never started'}`, () => {
+    const { runtime, calls } = harness()
+    deliver(runtime, {
+      type: 'response.audio.delta',
+      response_id: 'response-1',
+      delta: 'audio',
+      __voiceOrigin: 'announcement',
+      __voiceContext: { turnId: 'turn-1', turnGeneration: 1, taskIds: ['work-1'] },
+    })
+    if (playbackStarted) runtime.startPlayback('response-1')
+    runtime.clearPlayback({ reason: 'user_interruption' })
+    const retries = calls.filter(([name]) => name === 'retryMany')
+    const confirms = calls.filter(([name]) => name === 'confirmMany')
+    if (playbackStarted) {
+      assert.equal(retries.length, 0)
+      assert.ok(confirms.length >= 1)
+    } else {
+      assert.deepEqual(retries, [['retryMany', ['work-1']]])
+      assert.equal(confirms.length, 0)
+    }
+  })
+}
+
+test('user interruption retries a cleared announcement that has no playback receipt yet without spending the retry budget', () => {
+  const options = []
+  const { runtime, calls } = harness()
+  runtime.announcements.retryMany = (ids, retryOptions) => {
+    calls.push(['retryMany', ids])
+    options.push(retryOptions)
+  }
+  deliver(runtime, {
+    type: 'response.audio.delta',
+    response_id: 'response-1',
+    delta: 'audio',
+    __voiceOrigin: 'announcement',
+    __voiceContext: { turnId: 'turn-1', turnGeneration: 1, taskIds: ['work-1'] },
+  })
+  runtime.cancelPlayback('response-1', { reason: 'user_interruption' })
+  runtime.cancelPlayback('response-1', { reason: 'user_interruption' })
+  assert.deepEqual(options, [{ countAttempt: false }])
+})
+
 test('projects turn citations once on the final assistant transcript', () => {
   const stored = [{
     id: 'source_1',

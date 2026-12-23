@@ -692,8 +692,12 @@ export class RealtimePresentationRuntime {
     const playbackTurnId = this.playbackTurns.get(id) || this.turns.turnId
     this.playbackTurns.delete(id)
     if (context?.origin === 'announcement') {
-      if (reason === 'user_interruption') {
+      if (reason === 'user_interruption' && (context.playbackStarted || !this.getPlaybackReceipts())) {
         this.announcements.confirmMany(contextTaskIds(context))
+      } else if (reason === 'user_interruption') {
+        // Cleared before the client reported playback.started: the user never
+        // heard this announcement, so postpone it rather than consume it.
+        this.announcements.retryMany(contextTaskIds(context), { countAttempt: false })
       } else {
         this.announcements.retryMany(contextTaskIds(context))
       }

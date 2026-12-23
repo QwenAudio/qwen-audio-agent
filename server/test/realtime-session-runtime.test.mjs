@@ -1847,3 +1847,100 @@ test('input state separates client mute, host suspension and deactivation', asyn
   h.runtime.close()
   assert.equal(h.runtime.inputState().inputActive, false)
 })
+
+// Typed input whose request stays pending until the test settles it, like a
+// provider request that has not started its response yet.
+function deferredTypedInput(f) {
+  const requests = []
+  f.sendUserInput = (parts, context) => new Promise((resolve, reject) => {
+    requests.push({ parts, context, resolve, reject })
+  })
+  return requests
+}
+
+const speechAccepted = (h, f, itemId) => {
+  const before = h.events.filter(event => event.type === 'turn.started').length
+  f.emit({ type: 'input_audio_buffer.speech_started', item_id: itemId })
+  const accepted = h.events.filter(event => event.type === 'turn.started').length > before
+  f.emit({ type: 'input_audio_buffer.speech_stopped', item_id: itemId })
+  return accepted
+}
+
+test('stopping a typed turn before its reply starts lets the next spoken turn through', async t => {
+  const h = harness(t)
+  const f = await h.connect()
+  const requests = deferredTypedInput(f)
+  h.send({ type: Input.TEXT_MESSAGE, text: '帮我查一下明天天气' })
+  await until(() => requests.length === 1)
+  assert.equal(speechAccepted(h, f, 'voice-while-typed'), false, 'typed turn still owns the input')
+
+  h.send({ type: Input.INTERRUPT })
+  // The cancelled request settles later; speech right after stop must already work.
+  assert.equal(speechAccepted(h, f, 'voice-right-after-stop'), true)
+  requests[0].resolve({ cancelled: true })
+  await tick()
+  assert.equal(speechAccepted(h, f, 'voice-after-settlement'), true)
+})
+
+test('stopping a typed turn while its reply is speaking still lets the next spoken turn through', async t => {
+  const h = harness(t)
+  const f = await h.connect()
+  h.send({ type: Input.TEXT_MESSAGE, text: '帮我查一下明天天气' })
+  await until(() => f.inputs.length === 1)
+  f.emit({ type: 'response.created', response: { id: 'typed-1' }, __voiceContext: f.inputs[0].context })
+  f.emit({ type: 'response.audio.delta', response_id: 'typed-1', delta: 'AAA=' })
+  h.send({ type: Input.INTERRUPT })
+  f.emit({ type: 'response.done', response: { id: 'typed-1', status: 'cancelled' } })
+  await tick()
+  assert.equal(speechAccepted(h, f, 'voice-after-stop'), true)
+})
+
+test('a stopped typed turn settling late does not release the typed turn sent after it', async t => {
+  const h = harness(t)
+  const f = await h.connect()
+  const requests = deferredTypedInput(f)
+  h.send({ type: Input.TEXT_MESSAGE, text: '帮我查一下明天天气' })
+  await until(() => requests.length === 1)
+  h.send({ type: Input.INTERRUPT })
+  h.send({ type: Input.TEXT_MESSAGE, text: '换成查后天的' })
+  await until(() => requests.length === 2)
+
+  // Typed #1 settles as cancelled, timed out, or failed after typed #2 took over.
+  requests[0].resolve({ cancelled: true })
+  await tick()
+  assert.equal(speechAccepted(h, f, 'voice-after-cancel'), false, 'typed #2 still owns the input')
+  requests[0].resolve({ timedOut: true })
+  requests[0].reject(new Error('late failure of typed #1'))
+  await tick()
+  await tick()
+  assert.equal(speechAccepted(h, f, 'voice-after-late-failure'), false, 'typed #2 still owns the input')
+
+  f.emit({ type: 'response.created', response: { id: 'typed-2' }, __voiceContext: requests[1].context })
+  assert.equal(speechAccepted(h, f, 'voice-after-typed-2-reply'), true)
+})
+
+test('muting and unmuting after a typed turn that never replied lets the next spoken turn through', async t => {
+  const h = harness(t)
+  const f = await h.connect()
+  const requests = deferredTypedInput(f)
+  h.send({ type: Input.TEXT_MESSAGE, text: '帮我查一下明天天气' })
+  await until(() => requests.length === 1)
+  h.send({ type: Input.MUTE })
+  h.send({ type: Input.UNMUTE })
+  await until(() => h.runtime.status().state === 'connected')
+  const current = h.frontends.at(-1)
+  assert.equal(speechAccepted(h, current, 'voice-after-unmute'), true)
+})
+
+test('switching to external input interrupts a pending typed turn and releases it', async t => {
+  const h = harness(t)
+  const f = await h.connect()
+  const requests = deferredTypedInput(f)
+  h.send({ type: Input.TEXT_MESSAGE, text: '帮我查一下明天天气' })
+  await until(() => requests.length === 1)
+  h.runtime.setExternalInput(true)
+  h.runtime.setExternalInput(false)
+  requests[0].resolve({ cancelled: true })
+  await tick()
+  assert.equal(speechAccepted(h, f, 'voice-after-external-input'), true)
+})

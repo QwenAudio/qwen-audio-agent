@@ -34,7 +34,7 @@ function formatAnnouncements(announcements) {
   return formatWorkResults(announcements)
 }
 
-function announcementDelivery(batch) {
+function announcementDelivery(batch, maxChars) {
   const correlation = {
     turnId: batch.deliveryTurnId,
     taskId: batch.taskIds.length === 1 ? batch.taskIds[0] : null,
@@ -57,11 +57,15 @@ function announcementDelivery(batch) {
       },
     )
   }
+  const speechText = batch.announcements.map(item => item.status === 'completed'
+    ? item.result || '任务已完成。'
+    : item.error || '任务未完成。').join('\n')
   return createAgentDelivery({
     id: `task_result_${batch.deliveryTurnId}`,
     mode: 'respond',
     origin: 'announcement',
-    text: formatWorkResults(batch.announcements),
+    text: truncateResult(formatWorkResults(batch.announcements), maxChars),
+    presentation: { speechText: truncateResult(speechText, maxChars) },
     correlation,
   })
 }
@@ -375,27 +379,19 @@ export class AnnouncementManager {
     this.ensureLeaseRenewal()
     this.delivering = true
     try {
-      const formattedText = formatAnnouncements(batch.announcements)
-      // Gateway protocol envelopes must remain structurally complete. Their
-      // fields are bounded by the central event definition before this point.
-      const eventText = batch.announcements.every(isReminderDue)
-        ? formattedText
-        : truncateResult(formattedText, this.resultContextMaxChars)
-      const delivery = announcementDelivery(batch)
-      const boundedDelivery = eventText === delivery.text
-        ? delivery
-        : createAgentDelivery({ ...delivery, text: eventText })
+      const delivery = announcementDelivery(batch, this.resultContextMaxChars)
       const outcome = this.announceIntoContext
         ? await this.deliveryRuntime.deliver(
-            boundedDelivery,
+            delivery,
             { injectContext: !batch.contextInjected },
           )
         : await frontend.speak(
             batch.announcements.every(isReminderDue)
               ? batch.announcements.map(item => item.objective).join('\n')
-              : eventText,
+              : delivery.text,
             delivery.origin,
             delivery.correlation,
+            { speechText: delivery.presentation.speechText },
           )
       if (
         this.deliveryGeneration !== deliveryGeneration

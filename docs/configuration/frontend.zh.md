@@ -12,7 +12,7 @@
 | StepAudio 3 | `stepfun` | StepFun API Key | [StepFun](../voice-frontends/stepfun.zh.md) |
 | OpenAI | `openai` | OpenAI API Key | [GPT Realtime](../voice-frontends/openai-realtime.zh.md) / [GPT Live](../voice-frontends/gpt-live-1.zh.md) |
 | Google | `google` | Google API Key | [Gemini Live](../voice-frontends/google-live.zh.md) |
-| 火山引擎 | `volcengine` | 火山引擎语音 API Key | 豆包 Seeduplex 的模型、音色与服务地址见下表 |
+| 火山引擎 | `volcengine` | 火山引擎语音 API Key | [Seeduplex 3.0 / Seed Realtime 1.0](#火山引擎) |
 | speech-to-speech 服务 | `speech-to-speech` | 先启动服务；默认 `ws://127.0.0.1:8765/v1/realtime` | [自行部署模型链路](../voice-frontends/speech-to-speech.zh.md) |
 | 面壁智能 / MiniCPM-o 服务 | `minicpm-o` | 先启动服务或取得兼容地址；本机默认 `ws://127.0.0.1:8006/v1/realtime?mode=audio` | [音频 / 视频模式及限制](../voice-frontends/minicpm-o.zh.md) |
 
@@ -91,6 +91,12 @@ Audio 3.0 Plus / Flash 保持 `longanqian`。显式配置 `QWEN_AUDIO_REALTIME_V
 Audio Live 档案采用官方双工配置，默认音色为 `yunshu`。服务 ID 仍为
 `qwen-audio-3.1-live`，内部会话模型为 4.0 Realtime Preview。请先阅读
 [Live 指南](../voice-frontends/qwen-audio-live.zh.md#配置)，不要直接复用 Realtime 地址或音色。
+
+## 火山引擎
+
+`volcengine` 默认使用豆包 Seeduplex 3.0（`1.2.6.1`）。要切换到[豆包 Seed Realtime 1.0](https://docs.volcengine.com/docs/doubao-voice/seedrealtime?lang=zh)，在桌面版选择该模型，或设置 `QWEN_AUDIO_REALTIME_MODEL=1.3.0.0`。请将 `QWEN_AUDIO_REALTIME_URL` 留空，使用新模型的默认地址 `wss://openspeech.bytedance.com/api/v3/realtime`，不要沿用 Seeduplex 地址。两个模型的默认音色均为 `zh_female_vv_jupiter_bigtts`。
+
+框架目前仅为 Seed Realtime 1.0 接入了音频输入，支持通过麦克风进行全双工语音对话和调用前台工具。文字提问、图片和视频输入尚未接入。
 
 ## 选择受支持模型
 

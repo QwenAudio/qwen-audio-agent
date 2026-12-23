@@ -10,7 +10,7 @@ Users select a supported provider and model with `QWEN_AUDIO_REALTIME_PROVIDER` 
 
 Connection settings select the service and hold credentials and overrides; model records declare supported behavior; protocol adapters implement the wire protocol. For example, `openai.mjs` owns both `gpt-realtime-2.1` and `gpt-live-1`, with fixed `openai-realtime` and `openai-live` adapter bindings and separate default endpoints. The public provider is `openai` for both. Runtime selects the adapter from these declarations, never from a model-name heuristic or user-provided adapter field.
 
-`google.mjs` binds Gemini models to `google-live`; `volcengine.mjs` binds Doubao Seeduplex to `doubao-seeduplex`. These are internal adapter IDs, not public provider choices. Services such as speech-to-speech and MiniCPM-o manage models upstream and need no static catalog here. Each service declares its required and editable connection fields explicitly in `../realtime-provider-definitions.mjs`, independently of catalog presence.
+`google.mjs` binds Gemini models to `google-live`; `volcengine.mjs` binds Doubao Seeduplex 3.0 to `doubao-seeduplex` and Seed Realtime 1.0 to `doubao-seed-realtime`. These are internal adapter IDs, not public provider choices. Services such as speech-to-speech and MiniCPM-o manage models upstream and need no static catalog here. Each service declares its required and editable connection fields explicitly in `../realtime-provider-definitions.mjs`, independently of catalog presence.
 
 DashScope includes Qwen Audio 3.1 Plus and 3.1 Flash; both use `longanqian_v3.1` and `smart_turn_v2`. The default model remains 3.1 Plus. The catalog records implemented support, not live account authorization or a cloud-service verification.
 
@@ -26,7 +26,7 @@ To add framework support for a model, update the corresponding provider data fil
 
 连接配置选择服务并保存凭据与覆盖项；模型记录声明已支持的行为；协议适配器实现线协议。例如，`openai.mjs` 统一维护 `gpt-realtime-2.1` 和 `gpt-live-1`，分别固定绑定 `openai-realtime`、`openai-live` Adapter 和各自的默认地址，对用户均为 `openai`。运行时依据声明选择 Adapter，不根据模型名猜测，也不接受用户配置 Adapter 字段。
 
-`google.mjs` 将 Gemini 模型绑定到 `google-live`，`volcengine.mjs` 将豆包 Seeduplex 绑定到 `doubao-seeduplex`；这些是内部 Adapter 标识，不是公开的供应商选项。speech-to-speech 和 MiniCPM-o 等服务在上游管理模型，无需在此建立静态模型目录。各服务的连接必填项和可编辑字段在 `../realtime-provider-definitions.mjs` 显式声明，不依赖是否存在模型目录。
+`google.mjs` 将 Gemini 模型绑定到 `google-live`，`volcengine.mjs` 将豆包 Seeduplex 3.0 和 Seed Realtime 1.0 分别绑定到 `doubao-seeduplex` 和 `doubao-seed-realtime`；这些是内部 Adapter 标识，不是公开的供应商选项。speech-to-speech 和 MiniCPM-o 等服务在上游管理模型，无需在此建立静态模型目录。各服务的连接必填项和可编辑字段在 `../realtime-provider-definitions.mjs` 显式声明，不依赖是否存在模型目录。
 
 DashScope 内置 Qwen Audio 3.1 Plus 和 3.1 Flash，二者均使用 `longanqian_v3.1` 和 `smart_turn_v2`；默认模型仍为 3.1 Plus。目录表示代码已实现的支持，不代表实时账号授权或已完成云端验证。
 

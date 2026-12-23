@@ -83,6 +83,22 @@ for (const key of ['dashscope', 'stepfun', 'openai', 'google', 'volcengine']) {
   })
 }
 
+test('Volcengine selects only the Seed Realtime connection when its audio model is chosen', t => {
+  const seed = applyFrontend(t, {
+    QWEN_AUDIO_REALTIME_PROVIDER: 'volcengine',
+    QWEN_AUDIO_REALTIME_MODEL: '1.3.0.0',
+    QWEN_AUDIO_REALTIME_API_KEY: 'seed-test-only',
+  })
+  assert.equal(seed.key, 'doubao-seed-realtime')
+  assert.equal(seed.url(), 'wss://openspeech.bytedance.com/api/v3/realtime')
+  assert.deepEqual(seed.headers(), { 'X-Api-Key': 'seed-test-only' })
+  const legacy = defaultRealtimeProviderRegistry.list().find(p => p.key === 'doubao-seeduplex')
+  assert.equal(legacy.isConfigured(), false)
+  assert.equal(legacy.url(), '')
+  assert.equal(legacy.headers()['X-Api-Key'], '')
+  assert.deepEqual(describeActiveRealtime().providers.map(p => p.key), ['volcengine'])
+})
+
 for (const key of ['dashscope', 'stepfun']) {
   test(`${key}: a second protocol uses the declared adapter and isolates the original one`, t => {
     const original = applyFrontend(t, {

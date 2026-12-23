@@ -31,6 +31,7 @@ test('uses compact realtime provider labels in the desktop status card', () => {
   assert.equal(realtimeRuntimeLabel('stepfun', 'stepaudio-3-realtime-preview'), 'StepAudio 3 Preview')
   assert.equal(realtimeRuntimeLabel('doubao-seeduplex', '1.2.6.1'), 'Doubao Seeduplex 3.0')
   assert.equal(realtimeRuntimeLabel('volcengine', '1.2.6.1'), 'Doubao Seeduplex 3.0')
+  assert.equal(realtimeRuntimeLabel('volcengine', '1.3.0.0'), 'Doubao Seed Realtime 1.0')
   assert.equal(realtimeRuntimeLabel('google', 'gemini-3.8-live'), 'Gemini 3.8 Live')
   assert.equal(realtimeRuntimeLabel('google-live', 'gemini-3.8-live'), 'Gemini 3.8 Live')
 })

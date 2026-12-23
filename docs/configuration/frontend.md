@@ -12,7 +12,7 @@ Keep provider selection, credentials, endpoints, and the selected model in the `
 | StepAudio 3 | `stepfun` | StepFun API key | [StepFun](../voice-frontends/stepfun.md) |
 | OpenAI | `openai` | OpenAI API key | [GPT Realtime](../voice-frontends/openai-realtime.md) / [GPT Live](../voice-frontends/gpt-live-1.md) |
 | Google | `google` | Google API key | [Gemini Live](../voice-frontends/google-live.md) |
-| Volcengine | `volcengine` | Volcengine Speech API key | Doubao Seeduplex model, voice, and endpoint below |
+| Volcengine | `volcengine` | Volcengine Speech API key | [Seeduplex 3.0 / Seed Realtime 1.0](#volcengine) |
 | speech-to-speech service | `speech-to-speech` | Start the service; default: `ws://127.0.0.1:8765/v1/realtime` | [Self-hosted model pipeline](../voice-frontends/speech-to-speech.md) |
 | ModelBest / MiniCPM-o service | `minicpm-o` | Start the service or obtain a compatible endpoint; local default: `ws://127.0.0.1:8006/v1/realtime?mode=audio` | [Audio/video modes and limits](../voice-frontends/minicpm-o.md) |
 
@@ -93,6 +93,12 @@ The Audio Live profile instead uses the official duplex configuration and
 defaults to `yunshu`. Its service ID remains `qwen-audio-3.1-live`; the internal
 session model is 4.0 Realtime Preview. See the [Live guide](../voice-frontends/qwen-audio-live.md#configuration)
 before reusing a Realtime endpoint or voice.
+
+## Volcengine
+
+`volcengine` defaults to Doubao Seeduplex 3.0 (`1.2.6.1`). To switch to [Doubao Seed Realtime 1.0](https://docs.volcengine.com/docs/doubao-voice/seedrealtime?lang=zh), select it in Desktop or set `QWEN_AUDIO_REALTIME_MODEL=1.3.0.0`. Leave `QWEN_AUDIO_REALTIME_URL` empty to use `wss://openspeech.bytedance.com/api/v3/realtime` instead of the Seeduplex endpoint. Both models default to the `zh_female_vv_jupiter_bigtts` voice.
+
+The framework currently supports only audio input for Seed Realtime 1.0, with full-duplex microphone conversations and frontend tool calls. The integration does not yet handle typed prompts, images, or video.
 
 ## Select a Supported Model
 

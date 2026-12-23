@@ -205,6 +205,24 @@ test('non-DashScope defaults are shown without creating a voice override', () =>
   assert.equal(field('realtimeVoice').value, '')
 })
 
+test('Volcengine model selection switches protocols in both directions without losing the key', () => {
+  const { field, form, change } = formFixture({
+    realtimeProvider: 'volcengine', realtimeApiKey: 'saved-key', realtimeVoice: 'legacy-voice',
+  })
+  assert.equal(field('realtimeModel').value, '1.2.6.1')
+  assert.deepEqual(field('realtimeModel').options.map(option => option.textContent), [
+    'Doubao Seeduplex 3.0 Realtime', 'Doubao Seed Realtime 1.0',
+  ])
+  change('realtimeModel', '1.3.0.0')
+  assert.equal(field('realtimeUrl').value, 'wss://openspeech.bytedance.com/api/v3/realtime')
+  assert.equal(field('realtimeVoice').value, '')
+  assert.equal(field('realtimeVoice').placeholder, 'zh_female_vv_jupiter_bigtts')
+  assert.equal(form.values().realtimeApiKey, 'saved-key')
+  change('realtimeModel', '1.2.6.1')
+  assert.equal(field('realtimeUrl').value, 'wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue')
+  assert.equal(form.values().realtimeApiKey, 'saved-key')
+})
+
 test('Google and Volcengine use one canonical picker entry each and retain legacy connection drafts', () => {
   for (const [canonical, label, model, aliases] of [
     ['google', 'Google', 'gemini-3.8-live', ['google-live', 'gemini-live', 'googlelive']],

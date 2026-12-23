@@ -5,6 +5,7 @@ import test from 'node:test'
 import { WebSocketServer } from 'ws'
 import { RealtimeFrontend } from '../src/voice/realtime-provider.mjs'
 import { doubaoSeeduplexProvider } from '../src/voice/providers/doubao-seeduplex.mjs'
+import { doubaoSeedRealtimeProvider } from '../src/voice/providers/doubao-seed-realtime.mjs'
 import { googleLiveProvider } from '../src/voice/providers/google-live.mjs'
 import { ToolCallHandler } from '../src/frontend/tools/tool-call-handler.mjs'
 import { TurnTranscripts } from '../src/frontend/tools/turn-transcripts.mjs'
@@ -109,6 +110,7 @@ async function harness(t, provider, results) {
   })
   await frontend.connect()
   const start = () => {
+    if (provider === doubaoSeedRealtimeProvider) send({ type: 'response.created', question_id: 'q1' })
     const calls = names.map((name, index) => ({ call_id: `call_${index}`, name: `mcp__test__${name}`, arguments: '{}' }))
     send(provider.key === 'google-live'
       ? { toolCall: { functionCalls: calls.map(call => ({ id: call.call_id, name: call.name, args: {} })) } }
@@ -117,7 +119,7 @@ async function harness(t, provider, results) {
   return { frontend, handler, start, events, errors, operations, received, receipts, replies: () => replies }
 }
 
-for (const provider of [doubaoSeeduplexProvider, googleLiveProvider]) {
+for (const provider of [doubaoSeeduplexProvider, doubaoSeedRealtimeProvider, googleLiveProvider]) {
   for (const [label, results] of [
     ['MCP error result', [failure]],
     ['MCP request rejection', [new Error('transport unavailable')]],
@@ -132,6 +134,11 @@ for (const provider of [doubaoSeeduplexProvider, googleLiveProvider]) {
       await Promise.all(h.operations)
       assert.deepEqual(h.errors, [])
       assert.equal(h.replies(), 1)
+      if (provider === doubaoSeedRealtimeProvider) {
+        const outputs = h.received.filter(event => event.type === 'conversation.item.create')
+        assert.equal(outputs.length, 1)
+        assert.deepEqual(outputs[0].items.map(item => item.call_id), results.map((_, i) => `call_${i}`))
+      }
       assert.deepEqual(h.receipts.map(item => item.callId).sort(), results.map((_, index) => `call_${index}`))
       for (let index = 0; index < results.length; index += 1) {
         const output = h.receipts.find(item => item.callId === `call_${index}`).result

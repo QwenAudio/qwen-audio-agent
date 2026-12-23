@@ -41,6 +41,12 @@ const LEGACY_FIELDS = {
   'minicpm-o': { API_KEY: ['MINICPM_O_AUTH_TOKEN'], URL: ['MINICPM_O_REALTIME_URL'] },
 }
 
+// New protocols reuse service keys, not legacy protocol-specific URLs or voices.
+const LEGACY_ADAPTER_FIELDS = {
+  'openai-live': { API_KEY: ['OPENAI_API_KEY'] },
+  'doubao-seed-realtime': { API_KEY: LEGACY_FIELDS.volcengine.API_KEY },
+}
+
 export function legacyOmniVoiceFromEnvironment(env, model = env.QWEN_AUDIO_REALTIME_MODEL) {
   return resolveDashScopeRealtimeModelProfile(model).family === 'omni'
     ? env.QWEN_OMNI_REALTIME_VOICE : undefined
@@ -57,10 +63,8 @@ export function legacyRealtimeEnvironment(env, provider, { deferModelVoice = fal
   if (modelSource) result.QWEN_AUDIO_REALTIME_MODEL = env[modelSource]
   else if (legacyModel) result.QWEN_AUDIO_REALTIME_MODEL = legacyModel
   const selectedModel = String(result.QWEN_AUDIO_REALTIME_MODEL ?? model ?? '').trim() || legacyModel || ''
-  // OpenAI credentials are service-wide. Old Realtime-specific URL/model/voice
-  // variables must never configure a Live connection.
-  const fields = provider === 'openai' && resolveRealtimeModelProfile(selectedModel, provider).adapter === 'openai-live'
-    ? { API_KEY: ['OPENAI_API_KEY'] } : LEGACY_FIELDS[provider]
+  const adapter = resolveRealtimeModelProfile(selectedModel, provider).adapter
+  const fields = LEGACY_ADAPTER_FIELDS[adapter] || LEGACY_FIELDS[provider]
   for (const suffix of ['API_KEY', 'URL', 'VOICE']) {
     const key = 'QWEN_AUDIO_REALTIME_' + suffix
     const source = [key, ...(fields?.[suffix] || [])].find(name => env[name] !== undefined)

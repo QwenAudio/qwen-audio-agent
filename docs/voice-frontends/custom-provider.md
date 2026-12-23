@@ -74,7 +74,7 @@ Provider-specific model and API data live in `shared/realtime-models/dashscope.m
 
 For example, public provider `openai` supports `gpt-realtime-2.1` and `gpt-live-1`. Their model records bind to `openai-realtime` and `openai-live` respectively. The built-in registry selects the implementation from those bindings, while user configuration stays at provider + model. Adapter is not a configurable field. The custom registry injection contract above is unchanged.
 
-Likewise, `google` models bind to `google-live`, and `volcengine` models bind to `doubao-seeduplex`. The `speech-to-speech` and `minicpm-o` entries identify services whose models are managed upstream; they do not expose a Gateway model selector or require a cloud-vendor credential by implication.
+Likewise, `google` models bind to `google-live`. Under `volcengine`, Seeduplex 3.0 binds to `doubao-seeduplex` and Seed Realtime 1.0 to `doubao-seed-realtime`. The `speech-to-speech` and `minicpm-o` entries identify services whose models are managed upstream; they do not expose a Gateway model selector or require a cloud-vendor credential by implication.
 
 The form displays Service URL, API Key, Model, and Voice, mapped to the `endpoint`, `credential`, `model`, and `voice` slots. Providers expose only configurable slots; upstream-owned model and voice controls remain disabled. Bearer tokens use the API Key field. Switching provider must clear or replace the previous connection's values rather than send its credential to another service. Switching models within the same provider keeps the key; changing protocol adapters clears URL and voice overrides. Legacy variable names are handled at the configuration-read boundary, not in adapters. A remote Gateway continues to own its frontend configuration.
 

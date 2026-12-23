@@ -11,6 +11,7 @@ import { openaiRealtimeProvider } from './openai-realtime.mjs'
 import { openaiLiveProvider } from './openai-live.mjs'
 import { googleLiveProvider } from './google-live.mjs'
 import { doubaoSeeduplexProvider } from './doubao-seeduplex.mjs'
+import { doubaoSeedRealtimeProvider } from './doubao-seed-realtime.mjs'
 import { s2sProvider } from './s2s.mjs'
 import { miniCpmOProvider } from './minicpm-o.mjs'
 import { stepfunProvider } from './stepfun.mjs'
@@ -53,6 +54,7 @@ export const defaultRealtimeProviderRegistry = new BuiltinRealtimeProviderRegist
     openaiLiveProvider,
     googleLiveProvider,
     doubaoSeeduplexProvider,
+    doubaoSeedRealtimeProvider,
     s2sProvider,
     miniCpmOProvider,
   ],
@@ -132,6 +134,7 @@ export const REALTIME_PROVIDERS = Object.freeze({
   google: googleLiveProvider,
   'gemini-live': googleLiveProvider,
   'doubao-seeduplex': doubaoSeeduplexProvider,
+  'doubao-seed-realtime': doubaoSeedRealtimeProvider,
   doubao: doubaoSeeduplexProvider,
   seeduplex: doubaoSeeduplexProvider,
   volcengine: doubaoSeeduplexProvider,

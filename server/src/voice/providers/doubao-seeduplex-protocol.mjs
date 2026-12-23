@@ -1,28 +1,4 @@
-import { randomUUID } from 'node:crypto'
-
-function id(prefix) {
-  return `${prefix}_${randomUUID().replaceAll('-', '')}`
-}
-
-function eventId() {
-  return `event_${randomUUID().replaceAll('-', '')}`
-}
-
-function textFromItem(item) {
-  return (Array.isArray(item?.content) ? item.content : [])
-    .map(part => String(part?.text || '').trim())
-    .filter(Boolean)
-    .join('\n')
-    .trim()
-}
-
-function parseJson(value, fallback) {
-  try {
-    return JSON.parse(value)
-  } catch {
-    return fallback
-  }
-}
+import { conversationItem, doubaoOutput, doubaoWire, id, textFromItem } from './doubao-protocol.mjs'
 
 export function pcmFloat32Base64ToPcm16(value) {
   const input = Buffer.from(String(value || ''), 'base64')
@@ -40,145 +16,25 @@ export function pcmFloat32Base64ToPcm16(value) {
   return output.toString('base64')
 }
 
-function doubaoTools(tools = []) {
-  return tools
-    .map(tool => tool?.function ? { type: tool.type, ...tool.function } : tool)
-    .filter(tool => tool?.name)
-    .map(tool => ({
-      type: 'function',
-      name: tool.name,
-      ...(tool.description ? { description: tool.description } : {}),
-      ...(tool.parameters ? { parameters: tool.parameters } : {}),
-    }))
-}
-
-function conversationItem(item) {
-  if (item?.type === 'function_call_output') {
-    const output = parseJson(item.output, item.output)
-    return {
-      call_id: String(item.call_id || ''),
-      role: 'tool',
-      content: [{
-        type: 'input_text',
-        text: typeof output === 'string' ? output : JSON.stringify(output),
-      }],
-    }
-  }
-  const text = textFromItem(item)
-  if (!text) return null
-  return {
-    id: item.id,
-    type: 'message',
-    role: item.role || 'user',
-    content: [{ type: 'input_text', text }],
-  }
-}
-
 export function createDoubaoSeeduplexProtocol() {
   let activeResponseId = ''
   let pendingUserText = ''
   let activeAsrItemId = ''
   let endedAsrItemId = ''
 
-  const responseId = event => (
-    event.response_id
-    || event.response?.id
-    || activeResponseId
-    || id('response')
-  )
-
-  const ensureCreated = (events, source) => {
-    const shouldCreate = !activeResponseId
-    if (shouldCreate) activeResponseId = responseId(source)
-    if (shouldCreate) {
-      events.push({
-        type: 'response.created',
-        response: { id: activeResponseId },
-      })
-    }
-    return activeResponseId
-  }
-
+  // 1.2 starts streaming output without an explicit response.created.
   const normalizeResponseEvent = event => {
-    const events = []
-    if (
-      event.type === 'response.output_text.delta'
-      || event.type === 'response.output_text.done'
-      || event.type === 'response.output_audio.started'
-      || event.type === 'response.output_audio.delta'
-      || event.type === 'response.output_audio.done'
-      || event.type === 'response.function_call_arguments.done'
-      || event.type === 'response.done'
-    ) {
-      const current = ensureCreated(events, event)
-      if (event.type === 'response.output_text.delta') {
-        events.push({
-          ...event,
-          type: 'response.text.delta',
-          response_id: current,
-          delta: event.delta || event.text || '',
-        })
-        return events
-      }
-      if (event.type === 'response.output_text.done') {
-        events.push({
-          ...event,
-          type: 'response.text.done',
-          response_id: current,
-          text: event.text || event.transcript || '',
-        })
-        return events
-      }
-      if (event.type === 'response.output_audio.delta') {
-        events.push({
-          ...event,
-          response_id: current,
-          delta: pcmFloat32Base64ToPcm16(event.delta || event.audio || ''),
-          sampleRate: 24000,
-        })
-        return events
-      }
-      if (event.type === 'response.output_audio.done') {
-        events.push({ ...event, response_id: current })
-        return events
-      }
-      if (event.type === 'response.function_call_arguments.done') {
-        const items = Array.isArray(event.items) ? event.items : [event]
-        for (const item of items) {
-          events.push({
-            type: 'response.function_call_arguments.done',
-            response_id: current,
-            call_id: item.call_id || event.call_id || '',
-            name: item.name || event.name || '',
-            arguments: item.arguments || event.arguments || '{}',
-          })
-        }
-        return events
-      }
-      if (event.type === 'response.done') {
-        events.push({
-          ...event,
-          response_id: current,
-          response: {
-            ...(event.response || {}),
-            id: current,
-            status: event.response?.status || 'completed',
-          },
-        })
-        activeResponseId = ''
-        return events
-      }
-      events.push({ type: 'response.activity', response_id: current })
-      return events
-    }
-    return event
+    if (!event?.type?.startsWith('response.')) return event
+    const current = activeResponseId || event.response_id || event.response?.id || id('response')
+    const events = doubaoOutput(event, current, pcmFloat32Base64ToPcm16)
+    if (!events) return event
+    if (!activeResponseId) events.unshift({ type: 'response.created', response: { id: current } })
+    activeResponseId = event.type === 'response.done' ? '' : current
+    return events
   }
 
   return Object.freeze({
-    encodeOutgoing: payload => ({
-      event_id: eventId(),
-      ...payload,
-    }),
+    ...doubaoWire,
 
     normalizeIncoming(event) {
       if (event?.type === 'error') return event
@@ -244,37 +100,6 @@ export function createDoubaoSeeduplexProtocol() {
       return normalizeResponseEvent(event)
     },
 
-    connectionMessages: ({ session }) => [{
-      type: 'session.create',
-      session,
-    }],
-
-    sessionUpdate: session => ({
-      type: 'session.update',
-      session,
-    }),
-
-    sessionClose: () => ({ type: 'session.close' }),
-
-    audioAppend: audio => ({
-      type: 'input_audio_buffer.append',
-      audio,
-    }),
-
-    inputMute: () => ({
-      type: 'input_audio_mute.commit',
-    }),
-
-    inputUnmute: () => ({
-      type: 'input_audio_unmute.commit',
-    }),
-
-    imageAppend: () => null,
-
-    clearImageBuffer: () => {},
-
-    conversationItemId: () => id('item'),
-
     conversationItemCreate: (item, { contextOnly = true } = {}) => {
       const text = textFromItem(item)
       // Only interactive user input is deferred to speech_text_buffer.commit.
@@ -294,25 +119,8 @@ export function createDoubaoSeeduplexProtocol() {
       return text ? { type: 'speech_text_buffer.commit', text } : null
     },
 
-    correlateResponseCreate: payload => payload,
-    responseCorrelationId: () => '',
-
     responseCancel: () => ({
       type: 'response.cancel',
     }),
-
-    userTextItem: text => ({
-      type: 'message',
-      role: 'user',
-      content: [{ type: 'input_text', text }],
-    }),
-
-    functionOutputItem: (callId, output) => ({
-      type: 'function_call_output',
-      call_id: callId,
-      output: JSON.stringify(output),
-    }),
-
-    doubaoTools,
   })
 }

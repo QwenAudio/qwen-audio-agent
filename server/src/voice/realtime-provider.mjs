@@ -619,7 +619,7 @@ export class RealtimeFrontend {
   }
 
   sendUserInput(parts, context = {}, { modalities } = {}) {
-    if (!this.capabilities.conversationItems
+    if (this.modelCapabilities?.textInput === false || !this.capabilities.conversationItems
       || (!this.capabilities.clientResponses && !this.capabilities.automaticUserResponses)) {
       return Promise.reject(new Error(
         `${this.provider.label} 不支持离散文本或文件输入`,
@@ -789,6 +789,7 @@ export class RealtimeFrontend {
 
   speak(text, origin = 'agent', context = {}, {
     shouldSpeak,
+    speechText,
   } = {}) {
     const content = String(text || '').trim()
     if (!content) return Promise.resolve()
@@ -799,7 +800,7 @@ export class RealtimeFrontend {
       pending.isCurrent = shouldSpeak
       if (shouldSpeak && !shouldSpeak()) return false
       return this.sendResponse(
-        this.provider.buildSpeakResponse(content),
+        this.provider.buildSpeakResponse(content, { speechText }),
       )
     })
   }
@@ -828,6 +829,7 @@ export class RealtimeFrontend {
       route = 'respond',
       injectContext = true,
       instructions = '',
+      speechText,
       allowTools = false,
       contextTiming = 'response',
       shouldRespond,
@@ -851,7 +853,7 @@ export class RealtimeFrontend {
       throw new TypeError(`unsupported AgentDelivery route: ${route}`)
     }
     if (route === 'interrupt') this.cancel()
-    const injection = this.provider.buildResultInjection(content, { allowTools, origin })
+    const injection = this.provider.buildResultInjection(content, { allowTools, origin, speechText })
     const generation = this.responseQueueGeneration
     if (instructions && injection?.response) {
       injection.response.instructions = String(instructions)

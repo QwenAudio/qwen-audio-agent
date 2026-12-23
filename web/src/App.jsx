@@ -32,6 +32,7 @@ import {
   isBuiltinOrbSkin,
 } from '../../shared/orb-skin-catalog.mjs'
 import { supportsComposerInput } from '../../shared/client-input-capabilities.mjs'
+import { compactRealtimeModelLabel } from '../../shared/realtime-models/profile.mjs'
 import { resultLabel } from './presentation.js'
 import { setRuntimeLanguage, syncDocumentLanguage, t } from './i18n.js'
 import {
@@ -100,7 +101,6 @@ const initialDesktopSurfaceMode = (
 const activeClientType = gatewayClientType(desktopOrbMode ? 'desktop' : 'web')
 const activeClientInstanceId = gatewayClientInstanceId()
 const compactVoiceControl = desktopOrbMode || activeClientType === 'mobile'
-const composerEnabled = supportsComposerInput(activeClientType)
 const MODEL_INPUT_MODE_ORDER = ['text', 'image', 'video', 'audio']
 const MODEL_INPUT_MODE_LABELS = {
   text: 'Text',
@@ -229,6 +229,8 @@ export default function App() {
   const [activity, setActivity] = useState(t('正在检查后台 Agent'))
   const [frontend, setFrontend] = useState({ label: 'Realtime Agent' })
   const [modelStatus, setModelStatus] = useState(() => realtimeModelStatus())
+  const composerEnabled = supportsComposerInput(activeClientType)
+    && (modelStatus.metadataStatus !== 'current' || modelStatus.modelInputModes.includes('text'))
   const videoCallSupported = !compactVoiceControl
     && modelStatus.modelInputModes.includes('video')
     && modelStatus.transportInputModes.includes('video')
@@ -1173,9 +1175,7 @@ export default function App() {
     return () => clearInterval(timer)
   }, [autoHideSeconds, setDesktopLifecycle])
 
-  const modelLabel = (modelStatus.label || t('模型信息不可用'))
-    .replace(/\s+Realtime\b/gi, '')
-    .trim()
+  const modelLabel = compactRealtimeModelLabel(modelStatus.label || t('模型信息不可用'))
 
   const resetSession = () => {
     setVideoCallOpen(false)

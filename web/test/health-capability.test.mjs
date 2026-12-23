@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { realtimeModelCatalog, resolveRealtimeModelProfile } from '../../shared/realtime-model-catalog.mjs'
+import { compactRealtimeModelLabel } from '../../shared/realtime-models/profile.mjs'
 import * as voice from '../src/realtime/useRealtimeVoice.js'
 
 function realtimeModelStatus(...args) {
@@ -64,6 +66,17 @@ for (const activeProfile of [flash, plus]) {
     assert.equal(status.imageInputEnabled, false)
   })
 }
+
+test('Seed Realtime keeps its versioned name and only advertises audio input', () => {
+  const status = realtimeModelStatus({
+    realtimeModelProfile: resolveRealtimeModelProfile('1.3.0.0', 'volcengine'),
+    realtimeModelCatalog: realtimeModelCatalog('volcengine').profiles,
+  })
+  assert.equal(compactRealtimeModelLabel(status.label), 'Doubao Seed Realtime 1.0')
+  assert.deepEqual(status.modelInputModes, ['audio'])
+  assert.deepEqual(status.transportInputModes, ['audio'])
+  assert.equal(status.imageInputEnabled, false)
+})
 
 test('shows the legacy model without claiming image support', () => {
   const status = realtimeModelStatus({

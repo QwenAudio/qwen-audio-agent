@@ -4,12 +4,13 @@ import { RealtimeFrontend } from '../src/voice/realtime-provider.mjs'
 import { RealtimeAgentDeliveryRuntime } from '../src/voice/realtime-agent-delivery-runtime.mjs'
 import { createRealtimeTaskPresentation } from '../src/voice/realtime-task-presentation.mjs'
 import { doubaoSeeduplexProvider } from '../src/voice/providers/doubao-seeduplex.mjs'
+import { doubaoSeedRealtimeProvider } from '../src/voice/providers/doubao-seed-realtime.mjs'
 
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
-function fixture(t) {
+function fixture(t, provider = doubaoSeeduplexProvider) {
   const sent = []
-  const frontend = new RealtimeFrontend({ provider: doubaoSeeduplexProvider })
+  const frontend = new RealtimeFrontend({ provider })
   frontend.ready = true
   frontend.ws = {
     readyState: 1,
@@ -25,6 +26,43 @@ function complete(frontend) {
     frontend.handleLifecycle(event)
   }
 }
+
+test('Seed drops pending microphone frames on mute and close, even during a burst', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { frontend, sent } = fixture(t, doubaoSeedRealtimeProvider)
+  const burst = Buffer.alloc(640 * 4, 5).toString('base64')
+  frontend.appendAudio(burst)
+  frontend.setInputMuted(true)
+  t.mock.timers.tick(120)
+  frontend.setInputMuted(false)
+  frontend.appendAudio(burst)
+  frontend.close()
+  t.mock.timers.tick(120)
+  assert.deepEqual(sent.map(message => message.type), [
+    'input_audio_buffer.append', 'input_audio_mute.commit', 'input_audio_unmute.commit',
+    'input_audio_buffer.append', 'session.close',
+  ])
+})
+
+test('Seed joins parallel outputs in call order without delaying other batches', async t => {
+  const { frontend, sent } = fixture(t, doubaoSeedRealtimeProvider)
+  frontend.handleProviderEvent({ type: 'response.created', question_id: 'q1' })
+  for (const ids of [['a', 'b'], ['c', 'd']]) {
+    frontend.handleProviderEvent({
+      type: 'response.function_call_arguments.done',
+      items: ids.map(call_id => ({ name: 'lookup', call_id, arguments: '{}' })),
+    })
+  }
+  for (const key of ['b', 'd', 'c', 'a']) await frontend.sendFunctionOutput(key, { key })
+  assert.deepEqual(sent.map(event => event.items.map(item => item.call_id)), [['c', 'd'], ['a', 'b']])
+  for (const event of sent) {
+    assert.equal(event.type, 'conversation.item.create')
+    for (const item of event.items) {
+      assert.equal(item.role, 'tool')
+      assert.equal(JSON.parse(item.content[0].text).key, item.call_id)
+    }
+  }
+})
 
 test('Doubao sends consecutive context-only deliveries without triggering inference', async t => {
   const { frontend, sent } = fixture(t)

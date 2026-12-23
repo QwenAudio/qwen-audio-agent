@@ -216,7 +216,7 @@ export class ProgressAnnouncementManager {
         origin: 'progress',
         text: progressPayload(candidate),
         correlation: progressContext(candidate),
-        presentation: { instructions: progressResponseInstructions },
+        presentation: { instructions: progressResponseInstructions, speechText: candidate.message },
       }))
       if (!outcome?.completed) {
         candidate.notBefore = this.now() + this.retryMs

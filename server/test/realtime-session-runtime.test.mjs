@@ -722,6 +722,56 @@ test('frontend runtime chats without backend, socket, handshake or provider netw
   assert.equal(h.manager.list({}).length, 0)
 })
 
+test('Seed Realtime: transcripts leave speech playing; only a matching cancellation clears it', async t => {
+  const h = harness(t, { backend: false })
+  const session = await h.connect()
+  const frontend = new RealtimeFrontend({
+    provider: REALTIME_PROVIDERS['doubao-seed-realtime'],
+    onEvent: event => session.emit(event),
+  })
+  t.after(() => frontend.close())
+  session.modelCapabilities = frontend.modelCapabilities
+  const receive = event => frontend.handleProviderEvent(event)
+  const audio = response_id => receive({
+    type: 'response.output_audio.delta', response_id, delta: Buffer.alloc(960).toString('base64'),
+  })
+  const clears = () => h.events.filter(e => e.type === 'playback.clear').length
+  receive({ type: 'response.created', question_id: 'q1' })
+  audio('r1')
+  const first = h.events.findLast(e => e.type === 'audio.delta').responseId
+  h.send({ type: Input.PLAYBACK_STARTED, responseId: first })
+  const before = clears()
+  h.send({ type: Input.TEXT_MESSAGE, text: 'unsupported' })
+  assert.match(h.events.at(-1).message, /仅支持语音/)
+  receive({ type: 'conversation.item.input_audio_transcription.started', item_id: 'u2' })
+  receive({ type: 'conversation.item.input_audio_transcription.delta', item_id: 'u2', delta: '接着' })
+  receive({ type: 'input_audio_buffer.committed', item_id: 'u2' })
+  receive({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'u2', transcript: '接着讲' })
+  assert.ok(h.events.some(e => e.type === 'transcript.final' && e.content === '接着讲'))
+  audio('r1')
+  assert.equal(h.events.filter(e => e.type === 'audio.delta' && e.responseId === first).length, 2)
+  assert.equal(session.cancels, 0)
+  assert.equal(clears(), before)
+  receive({ type: 'response.canceled', question_id: 'q1' })
+  audio('r1')
+  receive({ type: 'response.done' })
+  assert.equal(clears(), before + 1)
+  assert.deepEqual(h.done, [{ id: first, status: 'cancelled' }])
+  receive({ type: 'response.created', question_id: 'q2' })
+  audio('r1')
+  receive({ type: 'response.done', response_id: 'r1' })
+  audio('r2')
+  receive({ type: 'response.canceled', question_id: 'q1' })
+  audio('r1')
+  audio('r2')
+  receive({ type: 'response.done' })
+  assert.equal(clears(), before + 1)
+  assert.equal(h.events.filter(e => e.type === 'audio.delta').length, 4)
+  assert.equal(h.done.length, 2)
+  assert.equal(h.done[1].status, 'completed')
+  assert.notEqual(first, h.done[1].id)
+})
+
 for (const [alreadyPlaying, samePacket] of [[false, false], [true, true]]) {
   test(`Google Live interruption clears ${alreadyPlaying ? 'scheduled' : 'buffered'} audio`, async t => {
     const h = harness(t, { backend: false })

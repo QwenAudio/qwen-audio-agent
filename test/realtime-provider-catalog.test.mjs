@@ -119,6 +119,26 @@ test('Doubao Seeduplex resolves aliases, endpoint, model and voice independently
   )
 })
 
+test('Seed Realtime shares the Volcengine key but not legacy Seeduplex endpoint and voice fields', () => {
+  const env = {
+    QWEN_AUDIO_REALTIME_PROVIDER: 'volcengine',
+    QWEN_AUDIO_REALTIME_MODEL: '1.3.0.0',
+    DOUBAO_API_KEY: 'doubao-test',
+    DOUBAO_SEEDUPLEX_REALTIME_URL: 'wss://legacy.example/duplex',
+    DOUBAO_SEEDUPLEX_REALTIME_VOICE: 'legacy-voice',
+  }
+  const { active, credential } = resolveRealtimeFrontendConfiguration(env)
+  assert.equal(active.adapter, 'doubao-seed-realtime')
+  assert.equal(active.endpoint, 'wss://openspeech.bytedance.com/api/v3/realtime')
+  assert.equal(active.voice, '')
+  assert.equal(credential, 'doubao-test')
+  const custom = resolveRealtimeFrontendConfiguration({
+    ...env, QWEN_AUDIO_REALTIME_URL: 'wss://router.example/realtime', QWEN_AUDIO_REALTIME_VOICE: 'seed-voice',
+  })
+  assert.equal(custom.active.endpoint, 'wss://router.example/realtime')
+  assert.equal(custom.active.voice, 'seed-voice')
+})
+
 const omniModelCapabilities = {
   textInput: true,
   audioInput: true,

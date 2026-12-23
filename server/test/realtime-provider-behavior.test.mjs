@@ -7,6 +7,7 @@ import { config } from '../src/core/config.mjs'
 import { RealtimeFrontend } from '../src/voice/realtime-provider.mjs'
 import { RealtimeAgentDeliveryRuntime } from '../src/voice/realtime-agent-delivery-runtime.mjs'
 import { createRealtimeTaskPresentation } from '../src/voice/realtime-task-presentation.mjs'
+import { AnnouncementManager } from '../src/voice/announcement/announcement-manager.mjs'
 import { permissionResponseInstructions } from '../src/frontend/frontend-tools.mjs'
 import { RealtimeProviderSession } from '../src/voice/realtime-provider-session.mjs'
 import { defaultRealtimeProviderRegistry } from '../src/voice/providers/registry.mjs'
@@ -35,6 +36,8 @@ async function waitFor(predicate) {
 }
 
 async function service(t, key) {
+  const seed = key === 'doubao-seed-realtime'
+  const doubao = seed || key === 'doubao-seeduplex'
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
   await once(server, 'listening')
   const connections = []
@@ -60,7 +63,8 @@ async function service(t, key) {
           // service sends audio/words, not Responses lifecycle events.
           this.send({ type: 'session.output_transcript.delta', delta: 'reply', start_ms: this.replies * 5000, end_ms: this.replies * 5000 + 100 })
           this.send({ type: 'session.output_audio.delta', delta: LIVE_PCM_REPLY })
-        } else if (key === 'doubao-seeduplex') {
+        } else if (doubao) {
+          if (seed) this.send({ type: 'response.created', question_id: id })
           this.send({ type: 'response.output_text.delta', response_id: id, delta: 'reply' })
         } else if (key === 'minicpm-o') {
           this.send({ type: 'response.output.delta', response_id: id, kind: 'text', text: 'reply' })
@@ -85,7 +89,7 @@ async function service(t, key) {
           // The service falls quiet; the adapter closes its playback segment.
           // There is no response.done / response.completed on this wire.
           return
-        } else if (status === 'cancelled' && key === 'doubao-seeduplex') {
+        } else if (status === 'cancelled' && doubao) {
           this.send({ type: 'response.canceled', response_id: response.id })
         } else if (status === 'cancelled' && key === 'stepfun') {
           this.send({ type: 'response.cancelled', response_id: response.id })
@@ -100,7 +104,7 @@ async function service(t, key) {
         } else {
           this.active = { id: `response_${++this.replies}` }
           if (key !== 'doubao-seeduplex') this.send({ type: 'response.created', response: this.active })
-          this.send(key === 'doubao-seeduplex'
+          this.send(doubao
             ? { type: 'response.function_call_arguments.done', response_id: this.active.id, items: [call] }
             : { type: 'response.function_call_arguments.done', response_id: this.active.id, ...call })
           this.finish()
@@ -122,11 +126,13 @@ async function service(t, key) {
         peer.send({ type: 'session.input_audio.muted', client_event_id: message.event_id })
       } else if (key === 'dashscope-live' && message.type === 'session.instruction.append') {
         peer.send({ type: 'session.instructions.appended', client_event_id: message.event_id })
+      } else if (seed && message.type === 'session.create') {
+        peer.send({ type: 'session.created', session: { id: 'seed1' } })
       } else if (['session.create', 'session.update'].includes(message.type)) {
         // Speech-to-Speech deliberately does not acknowledge session.update.
         if (key !== 'speech-to-speech') peer.send({ type: 'session.updated', session: {} })
       } else if (message.type === 'conversation.item.create') {
-        if (key === 'doubao-seeduplex') {
+        if (doubao) {
           if (message.items?.some(item => item.role === 'tool')) peer.start()
         } else {
           if (key === 'openai-realtime' && message.item.id.length > 32) {
@@ -152,7 +158,7 @@ async function service(t, key) {
       }
     })
     if (key === 'minicpm-o') peer.send({ type: 'session.queue_done' })
-    else if (!['google-live', 'doubao-seeduplex', 'openai-live'].includes(key)) peer.send({ type: 'session.created', session: {} })
+    else if (!doubao && !['google-live', 'openai-live'].includes(key)) peer.send({ type: 'session.created', session: {} })
   })
   if (key === 'dashscope-live') {
     // The provider validates its selected connection before opening the mocked
@@ -211,6 +217,73 @@ for (const { key, model, provider } of cases) {
     Object.assign(config, { audioProvider: provider || key, realtimeModel: model || realtimeModelCatalog(key)?.defaultModel || null, realtimeVoice: '' })
     t.after(() => Object.assign(config, previous))
     const nativeDelegation = defaultRealtimeProviderRegistry.resolve(key).capabilities?.nativeDelegation === true
+    const seed = key === 'doubao-seed-realtime'
+    const startTurn = (frontend, text) => seed ? frontend.speak(text) : frontend.sendUserText(text)
+
+    if (seed) {
+      for (const announceIntoContext of [true, false]) {
+        await t.test(`literal task speech never reads the result envelope (context=${announceIntoContext})`, async t => {
+          const { frontend, peer, flush } = await connect(t, key)
+          const manager = new AnnouncementManager({
+            getFrontend: () => frontend, announceIntoContext, batchWindowMs: 0,
+          })
+          t.after(() => manager.close())
+          manager.completed({ id: 'task_42', objective: '查看内存容量', result: '内存容量是 32 GB。' })
+          await waitFor(() => peer.replies === 1 && !frontend.pendingResponses.length)
+          await flush()
+          const speech = peer.messages.filter(m => m.type === 'speech_text_buffer.commit')
+          assert.deepEqual(speech.map(m => m.text), ['内存容量是 32 GB。'])
+          const history = peer.messages.filter(m => m.type === 'conversation.item.create')
+          assert.equal(history.length, announceIntoContext ? 1 : 0)
+          if (announceIntoContext) {
+            assert.deepEqual(history[0].items.map(item => item.role), ['user', 'assistant'])
+            assert.match(history[0].items[0].content[0].text, /task_id: task_42/)
+          }
+        })
+      }
+
+      await t.test('audio-only session frames microphone PCM, handles mute and preserves 16-bit replies', async t => {
+        const { frontend, peer, events, flush } = await connect(t, key)
+        const create = peer.messages[0]
+        assert.equal(create.type, 'session.create')
+        assert.equal(create.session.model, '1.3.0.0')
+        assert.equal(create.extension?.video, undefined)
+        assert.deepEqual(create.session.audio.input.format, { type: 'pcm', rate: 16000 })
+        assert.deepEqual(create.session.audio.output.format, { type: 'pcm_s16le', rate: 24000 })
+        assert.ok(create.session.tools.some(tool => tool.name === 'spawn_thinking'))
+        assert.equal(frontend.appendImage('AAAA'), false)
+        await assert.rejects(frontend.sendUserText('hello'), /不支持/)
+        const frames = () => peer.messages.filter(m => m.type === 'input_audio_buffer.append')
+        const audio = Buffer.alloc(1280, 7)
+        frontend.appendAudio(audio.subarray(0, 98).toString('base64'))
+        frontend.appendAudio(audio.subarray(98).toString('base64'))
+        await waitFor(() => frames().length === 2)
+        assert.deepEqual(frames().map(m => Buffer.from(m.audio, 'base64').length), [640, 640])
+        assert.deepEqual(Buffer.concat(frames().map(m => Buffer.from(m.audio, 'base64'))), audio)
+        frontend.appendAudio(Buffer.alloc(240, 11).toString('base64'))
+        frontend.setInputMuted(true)
+        frontend.setInputMuted(true)
+        frontend.appendAudio(audio.toString('base64'))
+        peer.send({ type: 'response.created', question_id: 'question_1' })
+        peer.send({ type: 'response.output_audio.delta', response_id: 'speech_1', delta: LIVE_PCM_REPLY })
+        peer.send({ type: 'response.output_audio.done', response_id: 'speech_1' })
+        peer.send({ type: 'response.done', response: { usage: { total_tokens: 93 } } })
+        await waitFor(() => events.some(e => e.type === 'response.done'))
+        const reply = events.find(e => e.type === 'response.output_audio.delta')
+        assert.equal(reply.delta, LIVE_PCM_REPLY)
+        assert.equal(reply.sampleRate, 24000)
+        assert.equal(reply.response_id, events.find(e => e.type === 'response.created').response.id)
+        assert.equal(events.find(e => e.type === 'response.done').response.usage.total_tokens, 93)
+        frontend.setInputMuted(false)
+        frontend.appendAudio(Buffer.alloc(640, 23).toString('base64'))
+        await flush()
+        assert.equal(frames().length, 3)
+        assert.equal(frames()[2].audio, Buffer.alloc(640, 23).toString('base64'))
+        assert.deepEqual(peer.messages.filter(m => m.type.endsWith('.commit')).map(m => m.type),
+          ['input_audio_mute.commit', 'input_audio_unmute.commit'])
+        assert.equal(frontend.activeResponses.size, 0)
+      })
+    }
 
     if (key === 'dashscope') {
       await t.test('audio session configures PCM and streams input and spoken output', async t => {
@@ -443,6 +516,10 @@ for (const { key, model, provider } of cases) {
             const commits = peer.messages.filter(message => message.type === 'speech_text_buffer.commit')
             assert.deepEqual(commits.map(message => message.text), [permissionResponseInstructions])
           }
+          if (seed) {
+            const commits = peer.messages.filter(message => message.type === 'speech_text_buffer.commit')
+            assert.deepEqual(commits.map(message => message.text), ['需要你的授权：read system memory。是否允许？'])
+          }
           if (key === 'openai-realtime') {
             const { response } = peer.messages.find(message => message.type === 'response.create')
             assert.equal(response.instructions, permissionResponseInstructions)
@@ -465,14 +542,15 @@ for (const { key, model, provider } of cases) {
       // A full-duplex service cannot cancel a running response: see the next test.
       if (frontend.capabilities.concurrentVoicePlayback) return
       peer.autoComplete = false
-      const pending = frontend.sendUserText('hello')
+      const pending = startTurn(frontend, 'hello')
       await waitFor(() => frontend.activeResponses.size === 1)
       frontend.cancel()
+      if (seed) peer.finish('cancelled')
       assert.equal((await pending).cancelled, true)
       await flush()
       assert.equal(frontend.activeResponses.size, 0)
       peer.autoComplete = true
-      assert.equal((await frontend.sendUserText('next turn')).completed, true)
+      assert.equal((await startTurn(frontend, 'next turn')).completed, true)
       assert.equal(frontend.ready, true)
     })
 
@@ -501,8 +579,16 @@ for (const { key, model, provider } of cases) {
       if (!frontend.capabilities.clientResponses) return
       const fullDuplex = frontend.capabilities.concurrentVoicePlayback
       peer.autoComplete = false
-      const pending = frontend.sendUserText('hello')
+      const pending = startTurn(frontend, 'hello')
       await waitFor(() => frontend.activeResponses.size === 1)
+      if (seed) {
+        peer.finish('cancelled')
+        await waitFor(() => events.some(event => event.type === 'response.interrupted'))
+        assert.equal(peer.messages.some(event => event.type === 'response.cancel'), false)
+        assert.equal((await pending).status, 'cancelled')
+        assert.equal(frontend.activeResponses.size, 0)
+        return
+      }
       frontend.cancel({ reason: 'user_interruption' })
       peer.autoComplete = true
       if (fullDuplex) {
@@ -549,7 +635,7 @@ for (const { key, model, provider } of cases) {
         return
       }
       peer.autoComplete = false
-      const first = frontend.sendUserText('hello')
+      const first = startTurn(frontend, 'hello')
       await waitFor(() => frontend.activeResponses.size === 1)
       const result = frontend.injectDelivery('async result', 'agent', { taskId: 'job_1' })
       await flush()

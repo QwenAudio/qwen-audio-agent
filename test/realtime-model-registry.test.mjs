@@ -15,6 +15,7 @@ import {
   DEFAULT_DASHSCOPE_REALTIME_VOICE,
   DEFAULT_DOUBAO_SEEDUPLEX_REALTIME_MODEL,
   DEFAULT_DOUBAO_SEEDUPLEX_REALTIME_VOICE,
+  DOUBAO_SEED_REALTIME_MODEL,
   DEFAULT_GOOGLE_LIVE_REALTIME_MODEL,
   DEFAULT_OPENAI_REALTIME_MODEL,
   DEFAULT_GPT_LIVE_1_REALTIME_MODEL,
@@ -33,6 +34,11 @@ const audioCapabilities = {
 const visualCapabilities = { ...audioCapabilities, imageInput: true, videoInput: true }
 const audioTransport = { textInput: true, audioInput: true, imageInput: false, imageBufferInput: false }
 const visualTransport = { ...audioTransport, imageBufferInput: true }
+const adapterEndpoints = {
+  'openai-live': 'wss://api.openai.com/v1/live/sessions',
+  'openai-realtime': 'wss://api.openai.com/v1/realtime',
+  'doubao-seed-realtime': 'wss://openspeech.bytedance.com/api/v3/realtime',
+}
 
 function assertDeepFrozen(value) {
   if (!value || typeof value !== 'object') return
@@ -67,6 +73,7 @@ test('preserves every built-in ID, label, family, voice, capability and order', 
     ]],
     ['volcengine', 'QWEN_AUDIO_REALTIME_MODEL', DEFAULT_DOUBAO_SEEDUPLEX_REALTIME_MODEL, [
       [DEFAULT_DOUBAO_SEEDUPLEX_REALTIME_MODEL, 'Doubao Seeduplex 3.0 Realtime', 'doubao-seeduplex', 'doubao-seeduplex', DEFAULT_DOUBAO_SEEDUPLEX_REALTIME_VOICE, 'server_vad', false],
+      [DOUBAO_SEED_REALTIME_MODEL, 'Doubao Seed Realtime 1.0', 'doubao-seed-realtime', 'doubao-seed-realtime', DEFAULT_DOUBAO_SEEDUPLEX_REALTIME_VOICE, null, false, false],
     ]],
   ]
   assert.equal(DEFAULT_DASHSCOPE_REALTIME_MODEL, 'qwen-audio-3.1-realtime-plus')
@@ -77,18 +84,17 @@ test('preserves every built-in ID, label, family, voice, capability and order', 
     assert.equal(catalog.environment, environment)
     assert.equal(catalog.defaultModel, defaultModel)
     assert.deepEqual(catalog.profiles.map(profile => profile.id), models.map(([id]) => id))
-    for (const [id, label, api, family, voice, vad, visual] of models) {
+    for (const [id, label, api, family, voice, vad, visual, textInput = true] of models) {
       const profile = resolveRealtimeModelProfile(id, provider)
+      const adapter = ['openai', 'google', 'volcengine'].includes(provider) || api === 'live' ? family : provider
       assert.deepEqual(profile, {
-        id, label, api, family,
-        adapter: ['openai', 'google', 'volcengine'].includes(provider) || api === 'live' ? family : provider,
-        endpoint: provider === 'openai' ? (api === 'live'
-          ? 'wss://api.openai.com/v1/live/sessions' : 'wss://api.openai.com/v1/realtime') : null,
+        id, label, api, family, adapter,
+        endpoint: adapterEndpoints[adapter] ?? null,
         sessionDefaults: { voice, turnDetection: vad ? { type: vad } : null },
-        modelCapabilities: api === 'live'
-          ? { ...audioCapabilities, functionCalling: false }
-          : visual ? visualCapabilities : audioCapabilities,
-        transportCapabilities: visual ? visualTransport : audioTransport,
+        modelCapabilities: {
+          ...(visual ? visualCapabilities : audioCapabilities), textInput, functionCalling: api !== 'live',
+        },
+        transportCapabilities: { ...(visual ? visualTransport : audioTransport), textInput },
         sessionConstraints: api === 'omni' ? { unsupportedVoices: ['Cherry'] }
           : api === 'omni-v2' || family === 'dashscope-live' ? { workspaceEndpoint: true } : {},
       })
@@ -175,7 +181,7 @@ test('shared catalog only aggregates provider-owned model declarations', async (
     ['stepfun', 'stepfunModels'],
     ['openai', 'openaiModels'],
     ['google', 'googleLiveModels'],
-    ['volcengine', 'doubaoSeeduplexModels'],
+    ['volcengine', 'volcengineModels'],
   ]
   for (const [provider, exportName] of modules) {
     const owned = await import('../shared/realtime-models/' + provider + '.mjs')

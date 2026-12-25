@@ -21,9 +21,9 @@ export default function DesktopComputerModeButton() {
   }, [desktop])
 
   if (typeof enabled !== 'boolean') return null
-  const hint = enabled ? t('关闭双脑桌面控制') : t('开启双脑桌面控制（主屏截图和转写将发送给后台模型，允许键鼠操作）')
+  const hint = enabled ? t('关闭 Computer Use 并切回原后台') : t('切换到 Computer Use 后台（主屏截图和转写将发送给后台模型，允许键鼠操作）')
   return <button type="button" className="computer-mode" disabled={pending}
-    aria-label={t('双脑桌面控制')} aria-pressed={enabled}
+    aria-label={t('Computer Use 后台')} aria-pressed={enabled}
     data-error={failed} title={failed ? t('切换失败，点击重试') : hint}
     onClick={async event => {
       event.stopPropagation()

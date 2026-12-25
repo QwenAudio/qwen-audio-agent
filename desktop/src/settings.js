@@ -1,3 +1,4 @@
+import { COMPUTER_BACKEND, desktopBackendReport } from './backend/desktop-selection.mjs'
 import {
   backendOptionStates,
   backendSelectionAvailable,
@@ -58,9 +59,11 @@ const backendSearch = document.querySelector('#backend-search')
 const refreshBackends = document.querySelector('#refresh-backends')
 const settingsFooter = form.querySelector('footer')
 const computerFields = [...document.querySelectorAll('[data-computer-field]')]
-const computerTab = document.querySelector('#computer-tab')
+const computerSettings = document.querySelector('#computer-settings')
+let computerAvailable = false
+let activeBackend = 'none'
 function computerPatch() {
-  if (!settings || computerTab.hidden || destinationIsRemote()) return {}
+  if (!settings || selectedBackend() !== COMPUTER_BACKEND || destinationIsRemote()) return {}
   const patch = {}
   for (const input of computerFields) {
     const field = input.dataset.computerField
@@ -654,7 +657,7 @@ function renderBackendConnection() {
   const externalService = state?.externalService
   const supported = externalService?.supported === true
   backendConnectionRow.hidden = !supported
-  if (state && !supported) backendOwnership.value = 'owned'
+  if (state && !supported && id !== COMPUTER_BACKEND) backendOwnership.value = 'owned'
   const external = supported && backendOwnership.value === 'external'
   const manualLlm = id === 'llm' && !activeVoiceReuse(id)
   backendUrlRow.hidden = !external && !manualLlm
@@ -689,8 +692,8 @@ function renderBackendOptions(currentValue) {
   const selected = requestedValue || 'none'
   const selectedState = states.find(state => state.id === selected) || states[0]
   const selectedRuntimeReady = selectedState && backendRuntimeReady(selectedState, {
-    selectedBackend: settings?.agentProtocol,
-    runtimeBackend: runtime?.backend,
+    selectedBackend: activeBackend,
+    runtimeBackend: activeBackend === COMPUTER_BACKEND ? { connected: runtime?.gatewayConnected } : runtime?.backend,
   })
   const pendingChoice = installingBackend && backendInstall?.showInPicker
   backendPickerName.textContent = pendingChoice
@@ -770,8 +773,8 @@ function renderBackendRow(state, selected) {
   row.append(choice)
 
   const runtimeReady = backendRuntimeReady(state, {
-    selectedBackend: settings?.agentProtocol,
-    runtimeBackend: runtime?.backend,
+    selectedBackend: activeBackend,
+    runtimeBackend: activeBackend === COMPUTER_BACKEND ? { connected: runtime?.gatewayConnected } : runtime?.backend,
   })
   const installPhase = backendInstall?.id === state.id ? backendInstall.phase : ''
   if (installPhase && !['installed', 'applied'].includes(installPhase)) {
@@ -886,7 +889,7 @@ async function installBackendRow(id, { manual = false } = {}) {
   sizeBackendPicker({ keepVisible: true })
   try {
     const result = await window.qwenAudioAgentDesktop.installBackend(id)
-    if (result?.report) backendReport = result.report
+    if (result?.report) backendReport = desktopBackendReport(result.report, computerAvailable)
     if (!result?.ok) {
       const code = result?.error?.code
       backendInstall.phase = ['DECLINED', 'CANCELLED'].includes(code) ? 'cancelled' : 'failed'
@@ -951,6 +954,12 @@ function selectBackend(id, { manual = false, useVoice = false } = {}) {
   showMessage('')
   backendSearch.value = ''
   setBackendPickerOpen(false)
+  if (id === COMPUTER_BACKEND) {
+    renderBackendOptions(id)
+    backendPickerTrigger.focus()
+    updateApplyState()
+    return
+  }
   if (manual) nativeBackends.add(id)
   if (useVoice) nativeBackends.delete(id)
   const state = backendOptionStates(backendReport).find(option => option.id === id)
@@ -1094,13 +1103,14 @@ async function openManualBackend(id) {
 }
 
 function backendLabel(value) {
+  if (value === COMPUTER_BACKEND) return 'Computer Use'
   if (!value || value === 'none') return t('未配置')
   return backendDefinition(value)?.label || value
 }
 
 function formSettings() {
   const agentProtocol = selectedBackend()
-  const reuse = activeVoiceReuse(agentProtocol)
+  const reuse = activeVoiceReuse(agentProtocol === COMPUTER_BACKEND ? settings.agentProtocol : agentProtocol)
   return {
     gatewayUrl: gatewayUrl.value,
     orbSkin: orbSkinSelect.value,
@@ -1131,7 +1141,6 @@ function fingerprint(value) {
     wakeWordEnabled: value.wakeWordEnabled,
     ...realtimeSettingsValues(value),
     computer: computerFields.map(input => value[input.dataset.computerField]),
-    agentProtocol: value.agentProtocol,
     backendModel: value.backendModel,
     backendVoiceReuse: value.backendVoiceReuse || '',
     backendNativePreferences: value.backendNativePreferences || '',
@@ -1402,6 +1411,10 @@ function updateApplyState() {
     note.hidden = !remote
   }
   const backend = selectedBackend()
+  const computer = backend === COMPUTER_BACKEND
+  computerSettings.hidden = remote || !computer
+  for (const input of computerFields) input.disabled = computerSettings.hidden
+  backendUrl.disabled = remote || computer
   const states = backendOptionStates(backendReport)
   const state = states.find(option => option.id === backend)
   const activeReuse = activeVoiceReuse(backend)
@@ -1417,7 +1430,7 @@ function updateApplyState() {
   const canReturnToVoice = usesNative && Boolean(canReuseVoice(state))
   backendUseVoice.hidden = remote || !canReturnToVoice
   backendUseVoice.disabled = applying || Boolean(installingBackend)
-  backendVoiceReuseNote.hidden = remote || !(usesNative || incompatible || needsAuthentication
+  backendVoiceReuseNote.hidden = remote || computer || !(usesNative || incompatible || needsAuthentication
     || state?.manualConfiguration || states.some(voiceReuseOption))
   let note = '兼容的后台可复用当前语音 API Key。'
   if (activeReuse) note = '使用 {provider} 的语音 API Key。'
@@ -1429,7 +1442,7 @@ function updateApplyState() {
   backendVoiceReuseNote.textContent = t(note, { provider: t(activeReuse?.label || '') })
   renderBackendRecovery(state, { incompatible, needsAuthentication })
   openSetupGuide.disabled = !settings || applying || Boolean(installingBackend)
-  backendModel.closest('.setting-row').hidden = backend === 'none'
+  backendModel.closest('.setting-row').hidden = computer || backend === 'none'
   if (setupStep) renderSetupControls(remote, backendAvailable)
   else setupBack.hidden = setupExit.hidden = setupContinue.hidden = true
   submit.disabled = (
@@ -1438,7 +1451,7 @@ function updateApplyState() {
     || recordingWakeShortcut
     || recordingMicToggleShortcut
     || (!remote && (incompatible || (gatewayUrl.value === settings?.gatewayUrl && !backendAvailable)))
-    || (fingerprint(formSettings()) === appliedFingerprint && (remote || !realtimeConfigurationPending))
+    || ((remote || backend === activeBackend) && fingerprint(formSettings()) === appliedFingerprint && (remote || !realtimeConfigurationPending))
   )
 }
 
@@ -1500,6 +1513,11 @@ function renderRuntime() {
         .join(' · '),
       state,
     )
+  }
+  if (activeBackend === COMPUTER_BACKEND) {
+    currentBackend.title = ''
+    setBackendStatus('Computer Use', true)
+    return
   }
   if (!runtime.backend) {
     setBackendStatus(t('未配置'), false)
@@ -1584,9 +1602,9 @@ async function refreshRuntime() {
 async function detectBackendOptions(force = false) {
   refreshBackends.disabled = true
   try {
-    backendReport = await window.qwenAudioAgentDesktop.detectBackends(
+    backendReport = desktopBackendReport(await window.qwenAudioAgentDesktop.detectBackends(
       force ? { force: true } : undefined,
-    )
+    ), computerAvailable)
     renderBackendOptions(selectedBackend() || settings?.agentProtocol)
     renderRuntime()
     updateApplyState()
@@ -1688,7 +1706,7 @@ function render() {
   backendOwnership.value = settings.backendOwnership || 'owned'
   backendUrl.value = settings.backendUrl || ''
   backendCredential.value = settings.backendCredential || ''
-  renderBackendOptions(settings.agentProtocol || 'none')
+  renderBackendOptions(activeBackend)
   nodePathInput.value = settings.nodePath || ''
   renderRuntime()
   appliedFingerprint = fingerprint(formSettings())
@@ -1810,9 +1828,25 @@ applyNodePath.addEventListener('click', async () => {
 // Constraint validation runs before submit; reveal a hidden invalid model so
 // the browser can focus its selector and show the model validation error.
 form.addEventListener('invalid', event => {
-  if (event.target.dataset.computerField) selectSettingsTab('computer')
+  if (event.target.dataset.computerField) selectSettingsTab('backend')
   if (event.target.matches('[data-realtime-slot="model"]')) selectSettingsTab('voice')
 }, true)
+
+function syncBackendSettings(value) {
+  computerAvailable = Boolean(value.computerAvailable)
+  activeBackend = value.activeBackend === COMPUTER_BACKEND ? COMPUTER_BACKEND : settings.agentProtocol
+  backendReport = desktopBackendReport(backendReport, computerAvailable)
+}
+
+window.qwenAudioAgentDesktop.onComputerModeChanged?.(enabled => {
+  if (!settings || applying) return
+  const follow = selectedBackend() === activeBackend
+  activeBackend = enabled ? COMPUTER_BACKEND : settings.agentProtocol
+  // Keep pending form edits intact when the shortcut changes the live backend.
+  renderBackendOptions(follow ? activeBackend : selectedBackend())
+  renderRuntime()
+  updateApplyState()
+})
 
 form.addEventListener('submit', async event => {
   event.preventDefault()
@@ -1851,6 +1885,7 @@ form.addEventListener('submit', async event => {
     const result = await window.qwenAudioAgentDesktop.saveSettings(formSettings())
     if (applyingInstalledBackend) backendInstall.phase = 'applied'
     settings = result.settings
+    syncBackendSettings(result)
     renderOrbAppearance(result.orbAppearance || { skin: settings.orbSkin })
     realtimeModelCatalogs = result.realtimeModelCatalogs
     realtimeConfigurationPending = result.realtimeConfigurationPending === true
@@ -1901,11 +1936,6 @@ form.addEventListener('submit', async event => {
 window.qwenAudioAgentDesktop.loadSettings().then(value => {
   renderMicToggleShortcutStatus(value.micToggleShortcutRegistered)
   settings = value.settings
-  computerTab.hidden = !value.computerAvailable
-  if (computerTab.hidden) {
-    for (const input of computerFields) input.setAttribute('data-setting-unavailable', '')
-    if (computerTab.classList.contains('active')) selectSettingsTab('voice')
-  }
   renderOrbAppearance(value.orbAppearance || { skin: settings.orbSkin })
   realtimeModelCatalogs = value.realtimeModelCatalogs
   realtimeConfigurationPending = value.realtimeConfigurationPending === true
@@ -1914,6 +1944,7 @@ window.qwenAudioAgentDesktop.loadSettings().then(value => {
     configuredBackend: settings.agentProtocol,
     firstRun: value.firstRun && value.setupRequired && !guidedSetup,
   })
+  syncBackendSettings(value)
   skins = value.skins || []
   runtime = value.runtime
   renderWakeShortcutStatus(value.wakeShortcutRegistered)

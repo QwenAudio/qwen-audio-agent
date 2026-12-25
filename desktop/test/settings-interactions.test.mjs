@@ -64,6 +64,8 @@ function fixture({ save = async value => ({
     form: element(), submit: element(), gatewayUrl: element('http://127.0.0.1:18888'),
     setupStep: '', installingBackend: '', backendInstall: null,
     openSetupGuide: element(), setupBack: element(), setupExit: element(), setupContinue: element(),
+    COMPUTER_BACKEND: 'computer_use', computerSettings: element(), computerFields: [],
+    activeBackend: 'none', backendUrl: element(), syncBackendSettings() {},
     backendModel: { closest: () => element() },
     wakeShortcut: element(WAKE), micToggleShortcut: element(MIC),
     recordWakeShortcut: element(), resetWakeShortcut: element(),

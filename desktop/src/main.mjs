@@ -67,6 +67,7 @@ import {
 } from './desktop-surface-layout.mjs'
 import { createOrbPlacement } from './orb-placement.mjs'
 import { bindOrbShell, configureOrbWindow } from './orb-shell.mjs'
+import { COMPUTER_BACKEND, createDesktopSelection, gatewaySettingsPatch } from './backend/desktop-selection.mjs'
 import { computerKeys, publicComputerSettings } from '../../shared/computer-settings.mjs'
 import { createSettingsStore } from './settings-store.mjs'
 import { desktopClientPaths } from './client-paths.mjs'
@@ -225,7 +226,9 @@ const computerAvailable = process.platform === 'darwin' && !app.isPackaged
   && ['0', '1'].includes(process.env.QWEN_AUDIO_COMPUTER_USE)
   && existsSync(resolve(sourceRoot, 'dist/pixel-input.node'))
 let computerGeneration = 0
-let computerMode = computerAvailable && process.env.QWEN_AUDIO_COMPUTER_USE === '1'
+const backendSelection = createDesktopSelection(
+  initialSettings.agentProtocol, computerAvailable && process.env.QWEN_AUDIO_COMPUTER_USE === '1',
+)
 function ensurePixelHost() {
   if (pixels) return
   pixels = pixelHost({
@@ -245,14 +248,22 @@ function ensurePixelHost() {
   })
 }
 function switchComputerMode(enabled, reason = 'mode_switch') {
+  selectDesktopBackend(enabled ? COMPUTER_BACKEND : backendSelection.previous, reason)
+}
+
+function selectDesktopBackend(id, reason) {
+  if (id === backendSelection.current) return
+  const enabled = id === COMPUTER_BACKEND
+  const changed = enabled !== backendSelection.computer
   if (enabled && !embeddedGateway?.child) {
     dialog.showErrorBox('Computer Use', '双脑模式需要当前桌面应用启动的内置 Gateway。')
     createTray()
     return
   }
   if (enabled) ensurePixelHost()
-  if (computerMode && !enabled) computerGeneration++
-  computerMode = enabled
+  if (backendSelection.computer && !enabled) computerGeneration++
+  backendSelection.select(id)
+  if (!changed) return
   if (!enabled) {
     pixels?.close('mode_off')
     pixels = undefined
@@ -260,8 +271,10 @@ function switchComputerMode(enabled, reason = 'mode_switch') {
   embeddedGateway?.child?.postMessage({ type: 'computer-mode', enabled, reason, generation: computerGeneration })
   logger.info('computer_use.mode', { enabled, reason })
   createTray()
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('qwen-audio-agent:computer-mode-changed', computerMode)
+  for (const win of [mainWindow, settingsWindow]) {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('qwen-audio-agent:computer-mode-changed', backendSelection.computer)
+    }
   }
 }
 let gatewayAccessToken = String(
@@ -385,7 +398,7 @@ function configuredGatewayEnvironment() {
       ...configured,
       ...runtimePathEnvironment(runtimeEnvironment),
       QWEN_AUDIO_DESKTOP_AUTO_HIDE_SECONDS: String(settings.autoHideSeconds),
-      QWEN_AUDIO_COMPUTER_USE: computerAvailable ? (computerMode ? '1' : '0') : '',
+      QWEN_AUDIO_COMPUTER_USE: computerAvailable ? (backendSelection.computer ? '1' : '0') : '',
       QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET: computerUsePreview.socketPath || '',
       ...(process.platform === 'darwin' && { QWEN_AUDIO_DESKTOP_COMPUTER_USE_NATIVE: computerUseExecutable() || '' }),
     },
@@ -447,11 +460,11 @@ async function startLocalGateway(origin, accessToken = gatewayAccessToken) {
     })
     embeddedGateway.onGatewayMessage = message => {
       if (message?.type === 'computer-mode-query' && computerAvailable) {
-        embeddedGateway?.child?.postMessage({ type: 'computer-mode', enabled: computerMode, generation: computerGeneration })
+        embeddedGateway?.child?.postMessage({ type: 'computer-mode', enabled: backendSelection.computer, generation: computerGeneration })
         return
       }
       if (message?.type === 'pixel-request' && computerAvailable && embeddedGateway?.child) {
-        if (!computerMode || !pixels) {
+        if (!backendSelection.computer || !pixels) {
           embeddedGateway.child.postMessage({ type: 'pixel-reply', id: message.id, seq: message.seq, error: 'Computer mode disabled' })
         } else {
           void pixels.handle(embeddedGateway.child, message)
@@ -543,7 +556,7 @@ async function startConfiguredRuntime(settings = configuredOrigin().settings) {
   appOrigin = isLoopbackUrl(configuredGatewayOrigin)
     ? await startLocalGateway(configuredGatewayOrigin)
     : configuredGatewayOrigin
-  if (computerMode && !embeddedGateway?.child) {
+  if (backendSelection.computer && !embeddedGateway?.child) {
     switchComputerMode(false)
     dialog.showErrorBox('Computer Use', '当前连接不是内置 Gateway，已保留普通模式。')
   }
@@ -782,10 +795,10 @@ function createTray() {
     ...(computerAvailable ? [{
       label: 'Computer Use · 双脑桌面控制',
       type: 'checkbox',
-      checked: computerMode,
+      checked: backendSelection.computer,
       click: item => switchComputerMode(item.checked),
     }] : []),
-    ...(computerMode && pixels ? [{
+    ...(backendSelection.computer && pixels ? [{
       label: desktopText('清除屏幕绘画和标注'),
       click: () => void pixels?.clearMarks().catch(() => dialog.showErrorBox('Computer Use', desktopText('清除标注失败'))),
     }] : []),
@@ -1185,15 +1198,15 @@ ipcMain.on('qwen-audio-agent:open-external', async (event, value) => {
 
 ipcMain.handle('qwen-audio-agent:orb-computer-mode-read', event => {
   if (!mainWindow || event.sender !== mainWindow.webContents || !computerAvailable) return null
-  return computerMode
+  return backendSelection.computer
 })
 
 ipcMain.handle('qwen-audio-agent:orb-computer-mode', (event, enabled) => {
   if (!mainWindow || event.sender !== mainWindow.webContents || !computerAvailable || typeof enabled !== 'boolean') {
     throw new Error('无法切换双脑桌面控制')
   }
-  if (enabled !== computerMode) switchComputerMode(enabled)
-  return computerMode
+  if (enabled !== backendSelection.computer) switchComputerMode(enabled)
+  return backendSelection.computer
 })
 
 ipcMain.handle('qwen-audio-agent:settings-load', async event => {
@@ -1216,7 +1229,8 @@ ipcMain.handle('qwen-audio-agent:settings-load', async event => {
     : await runtimeStatus()
   return {
     settings: publicComputerSettings(settings),
-    computerAvailable,
+    computerAvailable: computerAvailable && !borrowedGatewayOrigin,
+    activeBackend: backendSelection.current,
     orbAppearance: computerUsePreview.appearance(),
     realtimeModelCatalogs: modelCatalogs,
     realtimeConfigurationPending: Boolean(
@@ -1414,7 +1428,11 @@ async function applyDesktopSettings(settings) {
   const { origin: nextOrigin, remote } = target
   // Remote configuration belongs to its Gateway host. Only client preferences
   // are applied here; stale local model/backend fields must not block pairing.
-  settings = { ...(remote ? clientSettingsPatch(settings) : settings), gatewayUrl: nextOrigin }
+  const useComputer = !remote && settings.agentProtocol === COMPUTER_BACKEND
+  if (useComputer && (!computerAvailable || borrowedGatewayOrigin)) {
+    throw Error('Computer Use 仅支持本机内置 Gateway。')
+  }
+  settings = { ...(remote ? clientSettingsPatch(settings) : gatewaySettingsPatch(settings)), gatewayUrl: nextOrigin }
   const current = readFileSync(runtimeEnvironment.configPath, 'utf8')
   const previous = desktopSettingsStore.load()
   const content = updateSettingsContent(current, settings, { scope: 'gateway', effectiveSettings: previous })
@@ -1434,6 +1452,11 @@ async function applyDesktopSettings(settings) {
     throw new Error(frontend.missingConfigurationMessage)
   }
   const gatewayChanged = nextOrigin !== configuredGatewayOrigin
+  if (useComputer && connection.connected && nextOrigin !== embeddedGateway?.origin
+    && (gatewayChanged || !embeddedGateway?.running)) {
+    throw Error('Computer Use 仅支持本机内置 Gateway。')
+  }
+  const nextBackend = useComputer ? COMPUTER_BACKEND : normalized.agentProtocol
   // An owned Gateway may have selected another loopback port. Compare its
   // actual snapshot, not two settings views resolved against the new catalog.
   const runningSignature = connection.realtimeConfigurationSignature || (
@@ -1544,13 +1567,13 @@ async function applyDesktopSettings(settings) {
   }
   logger.info('settings.applied', {
     realtimeProvider: normalized.realtimeProvider,
-    backend: normalized.agentProtocol,
+    backend: nextBackend,
     remoteGateway: remote,
     changes: {
       gateway: gatewayChanged,
       realtime: realtimeChanged,
       realtimeProvider: realtimeProviderChanged,
-      backend: backendChanged,
+      backend: backendChanged || nextBackend !== backendSelection.current,
       backendModel: backendModelChanged,
       backendConnection: backendConnectionChanged,
       orbSkin: orbSkinChanged,
@@ -1562,6 +1585,7 @@ async function applyDesktopSettings(settings) {
     },
   })
   let restarted = false
+  if (!useComputer) selectDesktopBackend(nextBackend, 'settings')
   configuredGatewayOrigin = nextOrigin
   if (remote || (connection.connected && gatewayChanged && nextOrigin !== embeddedGateway?.origin)) {
     if (embeddedGateway) {
@@ -1591,6 +1615,7 @@ async function applyDesktopSettings(settings) {
   process.env.QWEN_AUDIO_AGENT_URL = appOrigin
   process.env.QWEN_AUDIO_ORB_STYLE = normalized.orbStyle
   process.env.QWEN_AUDIO_ORB_SKIN = normalized.orbSkin
+  if (useComputer) selectDesktopBackend(nextBackend, 'settings')
   await ensureDesktopUi()
   const desktopRendererChanged = (
     (gatewayChanged || credentialChanged)
@@ -1614,6 +1639,8 @@ async function applyDesktopSettings(settings) {
   const runtime = await runtimeStatus(appOrigin)
   return {
     settings: publicComputerSettings(normalized),
+    activeBackend: backendSelection.current,
+    computerAvailable: computerAvailable && !borrowedGatewayOrigin,
     orbAppearance: computerUsePreview.appearance(),
     realtimeModelCatalogs: desktopSettingsStore.modelCatalogs(),
     realtimeConfigurationPending: false,
@@ -1727,7 +1754,7 @@ if (!app.requestSingleInstanceLock()) {
     if (process.env.QWEN_AUDIO_COMPUTER_USE === '1' && !computerAvailable) {
       dialog.showErrorBox('Computer Use', '双脑桌面模式需要 macOS 开发版和已编译的 dist/pixel-input.node。')
     }
-    if (computerMode) ensurePixelHost()
+    if (backendSelection.computer) ensurePixelHost()
     createTray()
     const launchPairingCode = pendingGatewayPairingCode
       || gatewayPairingCodeFromArguments(process.argv)

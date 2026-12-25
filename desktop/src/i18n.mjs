@@ -140,7 +140,7 @@ const ENGLISH = {
   '慢脑截图数': 'Review frames',
   '已配置，留空保持不变': 'Configured · leave blank to keep',
   'Computer Use 仅支持本机内置 Gateway。': 'Computer Use requires the built-in local Gateway.',
-  '仅在悬浮球开启 Computer Use 后使用。快脑操作桌面，慢脑异步审核。': 'Only active when Computer Use is enabled on the orb. The action model controls the desktop while the review model monitors it.',
+  '快脑操作桌面，慢脑异步审核。使用悬浮球快捷按钮可切回之前的后台。': 'The action model controls the desktop while the review model monitors it. Use the orb shortcut to return to the previous backend.',
   '各保留最近 1–32 张截图。超出后只移除旧图，保留全部文字。': 'Keep the latest 1–32 screenshots per model. Older images are removed and all text is retained.',
   '快慢脑共用以下视觉模型接口。屏幕截图和任务记录会发送到此地址。': 'Both models send screenshots and task history to this endpoint.',
   '更换地址需重新填写密钥。应用更改会重启本机 Gateway。': 'Enter a new key when changing endpoints. Applying changes restarts the local Gateway.',

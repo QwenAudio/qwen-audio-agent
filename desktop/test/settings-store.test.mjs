@@ -226,3 +226,22 @@ test('computer settings persist independently of backend and do not copy the lau
   assert.throws(() => store.preview({ computerFastFrames: 0 }))
   assert.throws(() => store.preview({ computerBaseUrl: 'http://example.test' }))
 })
+
+test('applying Computer Use fields keeps the original Gateway connection intact', async t => {
+  const { gatewaySettingsPatch, COMPUTER_BACKEND } = await import('../src/backend/desktop-selection.mjs')
+  const root = temporaryRoot(t)
+  const store = createSettingsStore({ configDir: root, clientDir: join(root, 'client'), env: {} })
+  const profile = {
+    agentProtocol: 'llm', backendModel: 'ordinary',
+    backendUrl: 'https://example.test/v1', backendCredential: 'test-value',
+  }
+  store.save(gatewaySettingsPatch(profile))
+  store.save(gatewaySettingsPatch({
+    agentProtocol: COMPUTER_BACKEND, backendModel: '', backendUrl: '', backendCredential: '',
+    backendVoiceReuse: '', backendNativePreferences: '', backendOwnership: 'owned',
+    computerFastFrames: '7',
+  }))
+  const restored = store.load()
+  for (const [key, value] of Object.entries(profile)) assert.equal(restored[key], value, key)
+  assert.equal(restored.computerFastFrames, 7)
+})

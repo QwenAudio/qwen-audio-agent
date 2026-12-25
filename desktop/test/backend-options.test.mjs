@@ -385,3 +385,31 @@ test('offers an already configured generic ACP command even when another backend
   assert.equal(backendOptionStates(detection).some(item => item.id === 'acp'), true)
   assert.equal(backendSelectionAvailable(detection, 'acp'), true)
 })
+
+test('Computer Use is a selectable desktop backend only on supported Gateways', async () => {
+  const { desktopBackendReport, COMPUTER_BACKEND } = await import('../src/backend/desktop-selection.mjs')
+  const base = report([backend({ id: 'codex', ready: true })])
+  const available = desktopBackendReport(base, true)
+  const refreshed = desktopBackendReport(available, true)
+  const rows = backendOptionStates(refreshed).filter(row => row.id === COMPUTER_BACKEND)
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].installable, false)
+  assert.equal(rows[0].voiceReuseAvailable, false)
+  assert.equal(backendSelectionAvailable(available, COMPUTER_BACKEND), true)
+  assert.deepEqual(desktopBackendReport(available, false), base)
+})
+
+test('desktop shortcut restores the latest non-computer choice, including voice only', async () => {
+  const { createDesktopSelection, COMPUTER_BACKEND } = await import('../src/backend/desktop-selection.mjs')
+  const selection = createDesktopSelection('codex', true)
+  assert.equal(selection.computer, true)
+  for (const id of ['codex', 'none', 'llm']) {
+    selection.select(id)
+    selection.select(COMPUTER_BACKEND)
+    selection.select(COMPUTER_BACKEND)
+    assert.equal(selection.current, COMPUTER_BACKEND)
+    selection.select(selection.previous)
+    assert.equal(selection.current, id)
+    assert.equal(selection.computer, false)
+  }
+})

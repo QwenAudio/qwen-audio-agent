@@ -1897,3 +1897,122 @@ test('input state separates client mute, host suspension and deactivation', asyn
   h.runtime.close()
   assert.equal(h.runtime.inputState().inputActive, false)
 })
+
+test('desktop computer mode routes ASR to the controller, suppresses images and switches off live', async t => {
+  const { EventEmitter } = await import('node:events')
+  const computerPort = new EventEmitter()
+  const ops = [], contexts = []
+  computerPort.postMessage = message => {
+    if (message.type !== 'pixel-request') return
+    ops.push(message.action.op)
+    queueMicrotask(() => computerPort.emit('message', { data: { ...message, type: 'pixel-reply',
+      value: { width: 99, height: 99, data: 'image' } } }))
+  }
+  const h = harness(t, {
+    computerPort,
+    realtimeProviderRegistry: { resolve: () => ({ key: 'dashscope' }) },
+    computerModelFactory: () => async ({ role, periodic, messages }) => {
+      if (periodic) return { op: 'progress' }
+      if (role === 'fast') contexts.push(JSON.stringify(messages))
+      return role === 'fast' ? { op: 'check' } : { op: 'report', outcome: 'completed', text: 'verified' }
+    },
+  })
+  const f = await h.connect({}, { descriptor: { type: 'desktop', instanceId: 'desktop' } })
+  assert.equal(f.initialContext.frontend.dualBrain, true)
+  h.send({ type: Input.IMAGE_APPEND, image: '/9j/2Q==' })
+  assert.equal(f.images.length, 0)
+  const speak = item_id => {
+    f.emit({ type: 'input_audio_buffer.speech_started', item_id })
+    f.emit({ type: 'input_audio_buffer.speech_stopped', item_id })
+    f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id, transcript: '检查桌面' })
+  }
+  speak('first')
+  const cancels = f.cancels
+  await until(() => f.updates.at(-1)?.context.computerState?.phase === 'reported')
+  assert.equal(f.updates.at(-1).context.computerState.text, 'verified')
+  assert.deepEqual(f.deliveries, [])
+  assert.equal(f.cancels, cancels)
+  const captures = ops.length
+  f.emit({ type: 'input_audio_buffer.speech_started', item_id: 'status' })
+  f.emit({ type: 'input_audio_buffer.speech_stopped', item_id: 'status' })
+  f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'status', transcript: '现在做到哪了？' })
+  await tick()
+  assert.equal(ops.length, captures)
+  assert.equal(f.updates.at(-1).context.computerState.text, 'verified')
+  assert.ok(ops.includes('stop'))
+  h.send({ type: Input.INPUT_MUTE })
+  h.send({ type: Input.INPUT_UNMUTE })
+  speak('followup')
+  await until(() => contexts.length === 2 && ops.filter(op => op === 'stop').length === 2)
+  assert.match(contexts[1], /runEnd/)
+  computerPort.emit('message', { data: { type: 'computer-mode', enabled: false } })
+  assert.equal(f.updates.at(-1).context.frontend.dualBrain, undefined)
+  assert.equal(f.updates.at(-1).context.computerState, null)
+  const before = ops.length
+  speak('second')
+  await tick()
+  assert.equal(ops.length, before)
+  computerPort.emit('message', { data: { type: 'computer-mode', enabled: true } })
+  speak('fresh')
+  await until(() => contexts.length === 3)
+  assert.doesNotMatch(contexts[2], /runEnd/)
+})
+
+test('desktop reads the last original ASR snapshot at speech stop even if the speaker rejects the turn', async t => {
+  const { EventEmitter } = await import('node:events')
+  const computerPort = new EventEmitter()
+  const goals = [], spoken = []
+  computerPort.postMessage = message => {
+    if (message.type !== 'pixel-request') return
+    queueMicrotask(() => computerPort.emit('message', { data: { ...message, type:'pixel-reply',
+      value: {width: 90, height: 90, data:'image'} } }))
+  }
+  const h = harness(t, {
+    computerPort,
+    realtimeProviderRegistry: { resolve: () => ({ key:'dashscope' }) },
+    computerModelFactory: () => async ({ role, periodic, history }) => {
+      if (periodic) return {op:'progress'}
+      if (role === 'fast') {
+        goals.push(history.at(-1).user)
+        return {op:'check'}
+      }
+      return {op:'report', outcome: goals.length === 1 ? 'needs_input' : 'completed', text:'private detail'}
+    },
+  })
+  const f = await h.connect({}, { descriptor:{type:'desktop', instanceId:'desktop'} })
+  f.speak = async (text, origin, context, options) => {
+    spoken.push({text, valid:options.shouldSpeak(), options})
+    return {completed:true}
+  }
+  const start = item_id => f.emit({type:'input_audio_buffer.speech_started', item_id})
+  const delta = (item_id, text, stash) => f.emit({type:'conversation.item.input_audio_transcription.delta', item_id, text, stash})
+  const stop = (item_id, reason) => f.emit({type:'input_audio_buffer.speech_stopped', item_id, reason})
+  start('a')
+  delta('a','', '情')
+  delta('a','请打开','论文')
+  await tick()
+  assert.deepEqual(goals,[])
+  stop('a','turn_invalid')
+  await until(() => spoken.length === 1)
+  assert.deepEqual(goals,['请打开论文'])
+  assert.equal(spoken[0].valid,true)
+  assert.equal(spoken[0].text,'我没听清，能再说一遍吗？')
+  start('b')
+  assert.equal(spoken[0].options.shouldSpeak(),false)
+  stop('b','turn_invalid')
+  await tick()
+  assert.equal(goals.length,1)
+  start('c')
+  delta('c','','打开第一页')
+  stop('c')
+  f.emit({type:'conversation.item.input_audio_transcription.completed', item_id:'c', transcript:'打开第一页。'})
+  await until(() => f.updates.at(-1)?.context.computerState?.phase === 'reported')
+  assert.deepEqual(goals,['请打开论文','打开第一页'])
+  assert.equal(spoken.length,1)
+  start('d')
+  delta('d','旧指令','')
+  computerPort.emit('message',{data:{type:'computer-mode',enabled:false}})
+  stop('d','turn_invalid')
+  await tick()
+  assert.equal(goals.length,2)
+})

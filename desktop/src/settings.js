@@ -57,6 +57,19 @@ const setupInstalledBackend = document.querySelector('#setup-installed-backend')
 const backendSearch = document.querySelector('#backend-search')
 const refreshBackends = document.querySelector('#refresh-backends')
 const settingsFooter = form.querySelector('footer')
+const computerFields = [...document.querySelectorAll('[data-computer-field]')]
+const computerTab = document.querySelector('#computer-tab')
+function computerPatch() {
+  if (!settings || computerTab.hidden || destinationIsRemote()) return {}
+  const patch = {}
+  for (const input of computerFields) {
+    const field = input.dataset.computerField
+    const value = input.value.trim()
+    if (value !== String(settings[field] ?? '')) patch[field] = value
+  }
+  return patch
+}
+
 const backendModel = document.querySelector('#backend-model')
 const backendVoiceReuseNote = document.querySelector('#backend-voice-reuse')
 const backendUseVoice = document.querySelector('#backend-use-voice')
@@ -172,7 +185,7 @@ const realtimeForm = createRealtimeSettingsForm({
 })
 
 function selectSettingsTab(value, { focus = false } = {}) {
-  const selected = settingsTabs.some(tab => tab.dataset.settingsTab === value)
+  const selected = settingsTabs.some(tab => !tab.hidden && tab.dataset.settingsTab === value)
     ? value
     : 'voice'
   for (const tab of settingsTabs) {
@@ -195,10 +208,11 @@ for (const tab of settingsTabs) {
   tab.addEventListener('keydown', event => {
     if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return
     event.preventDefault()
-    const current = settingsTabs.indexOf(tab)
+    const visible = settingsTabs.filter(item => !item.hidden)
+    const current = visible.indexOf(tab)
     const offset = event.key === 'ArrowRight' ? 1 : -1
-    const next = (current + offset + settingsTabs.length) % settingsTabs.length
-    selectSettingsTab(settingsTabs[next].dataset.settingsTab, { focus: true })
+    const next = (current + offset + visible.length) % visible.length
+    selectSettingsTab(visible[next].dataset.settingsTab, { focus: true })
   })
 }
 selectSettingsTab(localStorage.getItem('qwen-audio-agent.settings-tab'))
@@ -1095,6 +1109,7 @@ function formSettings() {
     micToggleShortcut: micToggleShortcut.value,
     wakeWordEnabled: wakeWordEnabled.checked,
     ...realtimeForm.values(),
+    ...computerPatch(),
     agentProtocol,
     backendModel: backendModel.value,
     backendVoiceReuse: reuse?.marker || '',
@@ -1115,6 +1130,7 @@ function fingerprint(value) {
     micToggleShortcut: value.micToggleShortcut,
     wakeWordEnabled: value.wakeWordEnabled,
     ...realtimeSettingsValues(value),
+    computer: computerFields.map(input => value[input.dataset.computerField]),
     agentProtocol: value.agentProtocol,
     backendModel: value.backendModel,
     backendVoiceReuse: value.backendVoiceReuse || '',
@@ -1660,6 +1676,12 @@ function render() {
   recordingMicToggleShortcut = false
   renderMicToggleShortcut()
   realtimeForm.load(settings, realtimeModelCatalogs)
+  for (const input of computerFields) {
+    const field = input.dataset.computerField
+    input.value = settings[field] ?? ''
+    if (field === 'computerApiKey') input.placeholder = settings.computerKeyConfigured
+      ? t('已配置，留空保持不变') : t('未设置')
+  }
   backendVoiceReuse = settings.backendVoiceReuse || ''
   nativeBackends = new Set((settings.backendNativePreferences || '').split(',').filter(Boolean))
   backendModel.value = settings.backendModel || ''
@@ -1674,6 +1696,7 @@ function render() {
 }
 
 for (const control of [
+  ...computerFields,
   gatewayUrl,
   orbSkinSelect,
   autoHideSeconds,
@@ -1787,6 +1810,7 @@ applyNodePath.addEventListener('click', async () => {
 // Constraint validation runs before submit; reveal a hidden invalid model so
 // the browser can focus its selector and show the model validation error.
 form.addEventListener('invalid', event => {
+  if (event.target.dataset.computerField) selectSettingsTab('computer')
   if (event.target.matches('[data-realtime-slot="model"]')) selectSettingsTab('voice')
 }, true)
 
@@ -1877,6 +1901,11 @@ form.addEventListener('submit', async event => {
 window.qwenAudioAgentDesktop.loadSettings().then(value => {
   renderMicToggleShortcutStatus(value.micToggleShortcutRegistered)
   settings = value.settings
+  computerTab.hidden = !value.computerAvailable
+  if (computerTab.hidden) {
+    for (const input of computerFields) input.setAttribute('data-setting-unavailable', '')
+    if (computerTab.classList.contains('active')) selectSettingsTab('voice')
+  }
   renderOrbAppearance(value.orbAppearance || { skin: settings.orbSkin })
   realtimeModelCatalogs = value.realtimeModelCatalogs
   realtimeConfigurationPending = value.realtimeConfigurationPending === true

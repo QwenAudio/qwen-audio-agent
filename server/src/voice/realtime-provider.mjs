@@ -454,7 +454,8 @@ export class RealtimeFrontend {
     if (!this.capabilities.conversationItems) return
     if (!this.capabilities.restoreConversationContext) return
     const recent = buildRecentConversationContext(
-      this.agentContext.recentMessages,
+      this.agentContext.recentMessages?.filter(message =>
+        message.role !== 'assistant' || !/<spawn_thinking\b/i.test(message.content)),
     )
     if (!recent) return
     const item = this.protocol.userTextItem([
@@ -477,6 +478,12 @@ export class RealtimeFrontend {
     this.agentContext = { ...this.agentContext, ...patch }
     if (!refreshSession) return
     if (!this.ready) return
+    // Server VAD can start generating before the ASR final arrives. Push
+    // speaker context on speech onset, even if previous audio is playing.
+    if (refreshSession === 'speechStart' && this.agentContext.frontend?.dualBrain) {
+      this.updateSession()
+      return
+    }
     const refresh = async () => {
       await this.whenIdle()
       if (this.ready) this.updateSession()

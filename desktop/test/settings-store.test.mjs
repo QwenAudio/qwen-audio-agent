@@ -202,3 +202,27 @@ test('preview validates without persisting either settings file', t => {
   assert.equal(existsSync(store.path), false)
   assert.equal(existsSync(store.clientSettingsPath), false)
 })
+
+test('computer settings persist independently of backend and do not copy the launch secret', async t => {
+  const { publicComputerSettings } = await import('../../shared/computer-settings.mjs')
+  const root = temporaryRoot(t)
+  const env = { QWEN_AUDIO_COMPUTER_API_KEY: 'test-only', QWEN_AUDIO_COMPUTER_BASE_URL: 'https://example.test/v1',
+    QWEN_AUDIO_COMPUTER_FAST_MODEL: 'fast', QWEN_AUDIO_COMPUTER_SLOW_MODEL: 'slow' }
+  const store = createSettingsStore({ configDir: root, clientDir: join(root, 'client'), env })
+  const view = publicComputerSettings(store.load())
+  assert.equal(view.computerKeyConfigured, true)
+  assert.equal(view.computerApiKey, undefined)
+  assert.equal(view.computerFastFrames, 5)
+  assert.equal(view.computerSlowFrames, 10)
+  store.save({ backendModel: 'ordinary' })
+  store.save({ computerFastFrames: '4', computerSlowFrames: '12', computerSlowModel: 'review' })
+  const stored = store.load()
+  assert.equal(stored.backendModel, 'ordinary')
+  assert.equal(stored.computerFastFrames, 4)
+  assert.equal(stored.computerSlowFrames, 12)
+  assert.equal(stored.computerSlowModel, 'review')
+  assert.equal(env.QWEN_AUDIO_COMPUTER_SLOW_FRAMES, '12')
+  assert.doesNotMatch(readFileSync(join(root, SETTINGS_FILE), 'utf8'), /test-only|COMPUTER_API_KEY/)
+  assert.throws(() => store.preview({ computerFastFrames: 0 }))
+  assert.throws(() => store.preview({ computerBaseUrl: 'http://example.test' }))
+})

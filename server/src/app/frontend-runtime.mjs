@@ -1,3 +1,4 @@
+import { DesktopConversationStore } from '../voice/computer-session.mjs'
 import { config as defaultConfig } from '../core/config.mjs'
 import { logger as defaultLogger } from '../core/logger.mjs'
 import { conversationSync as defaultConversationSync } from '../conversation/conversation-sync.mjs'
@@ -38,6 +39,7 @@ export function createFrontendRuntime({
     error: error.message,
   }))
   const dependencies = {
+    desktopConversations: new DesktopConversationStore(),
     config, taskManager, inputAssets, conversationSync, realtimeProviderRegistry,
     defaultRealtimeProvider, taskAnnouncementFactory, frontendToolSources,
     frontendToolSourcesReady, observers, memoryService, sessionDigests, notesStore,

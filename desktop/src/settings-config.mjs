@@ -1,3 +1,4 @@
+import { computerKeys, computerFields } from '../../shared/computer-settings.mjs'
 import { parseEnv } from 'node:util'
 import {
   backendDefinition,
@@ -62,6 +63,7 @@ export function clientSettingsPatch(settings) {
 }
 
 const SETTING_KEYS = {
+  ...computerKeys,
   ...CLIENT_SETTING_KEYS,
   agentProtocol: 'AGENT_PROTOCOL',
   backendModel: 'QWEN_AUDIO_AGENT_BACKEND_MODEL',
@@ -263,6 +265,8 @@ export function parseSettings(content = '', fallback = {}) {
     fallback.QWEN_AUDIO_ORB_SKIN || '',
   )
   return {
+    ...computerFields(Object.fromEntries(Object.entries(computerKeys)
+      .map(([field, key]) => [field, configured(values, key, fallback[key])]))),
     gatewayUrl: configured(
       values,
       'QWEN_AUDIO_AGENT_URL',
@@ -352,6 +356,7 @@ export function normalizeSettings(settings = {}) {
   const reuse = settings.backendVoiceReuse
   const backendNativePreferences = cleanBackendNativePreferences(settings.backendNativePreferences)
   return {
+    ...computerFields(settings),
     gatewayUrl: cleanUrl(
       settings.gatewayUrl,
       DEFAULTS.gatewayUrl,

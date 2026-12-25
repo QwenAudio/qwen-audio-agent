@@ -61,6 +61,7 @@ export function bindOrbShell({
   logger = null,
   onOpenSettings = null,
   onLoadSurface = null,
+  isComputerActive = () => false,
   onSetSurface = null,
   onSetConversationSession = null,
   onQuit = null,
@@ -145,7 +146,7 @@ export function bindOrbShell({
     // inactivity timer from the compact orb must never disconnect its
     // realtime session while the panel remains visible and interactive.
     const explicit = options?.explicit === true
-    if (!explicit && onLoadSurface?.() === 'panel') {
+    if (!explicit && (isComputerActive() || onLoadSurface?.() === 'panel')) {
       return { state: presence.state }
     }
     const state = presence.hide(explicit ? 'requested' : 'inactivity')

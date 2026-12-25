@@ -63,6 +63,7 @@ function fakePresence() {
 }
 
 function shellHarness({
+  isComputerActive,
   window = fakeWindow(),
   onLoadSurface = () => 'orb',
 } = {}) {
@@ -75,6 +76,7 @@ function shellHarness({
     presence,
     onOpenSettings: () => dragEnds.push('settings'),
     onLoadSurface,
+    isComputerActive,
     onSetSurface: mode => {
       dragEnds.push(`surface:${mode}`)
       return mode
@@ -221,4 +223,16 @@ test('configureOrbWindow applies the floating recipe', () => {
     ['top', true, 'floating'],
     ['spaces', true, { visibleOnFullScreen: true }],
   ])
+})
+
+test('desktop control blocks only automatic sleep and only during execution', () => {
+  let working = true
+  const { ipc, event, presence } = shellHarness({ isComputerActive: () => working })
+  assert.equal(ipc.invoke(ORB_CHANNELS.enterHide, event).state, 'active')
+  assert.deepEqual(presence.calls, [])
+  working = false
+  assert.equal(ipc.invoke(ORB_CHANNELS.enterHide, event).state, 'hidden')
+  working = true
+  presence.state = 'active'
+  assert.equal(ipc.invoke(ORB_CHANNELS.enterHide, event, { explicit: true }).state, 'hidden')
 })

@@ -236,3 +236,58 @@ test('3.8 server-side VAD cancellation before speech_started does not send a red
   assert.equal((await next).completed, true)
   assert.deepEqual(h.errors, [])
 })
+
+test('dual brain removes frontend tools only for the active session', t => {
+  configure(t)
+  const mode = dashscopeProvider.buildSession({ configured: true, agentContext: { frontend: { dualBrain: true } } })
+  assert.deepEqual(mode.tools, [])
+  assert.match(mode.instructions, /# Assistant Profile/)
+  assert.match(mode.instructions, /# 当前会话模式变更/)
+  assert.match(mode.instructions, /更新时保持安静/)
+  assert.doesNotMatch(mode.instructions, /等待后台核验|spawn_thinking|# Routing|# Background work|必须调用后台工具|task_description/)
+  assert.match(mode.instructions, /# Voice interaction/)
+  const speaker = dashscopeProvider.buildSession({ configured: true, agentContext: {
+    frontend: { dualBrain: true, computerUse: true }, assistantProfile: 'custom persona',
+    computerState: { phase: 'running', summary: '观察到列表更新', task: 'hidden task', plan: 'hidden plan' },
+  } })
+  assert.match(speaker.instructions, /custom persona/)
+  assert.match(speaker.instructions, /观察到列表更新/)
+  assert.doesNotMatch(speaker.instructions, /hidden task|hidden plan|spawn_thinking/)
+  assert.ok(dashscopeProvider.buildSession({ configured: true }).tools.length > 0)
+})
+
+test('mode notifications and status use session updates only, leaving no desktop instructions on exit', async t => {
+  const { frontend, received } = await harness(t)
+  const update = async (enabled, state) => {
+    const before = received.length
+    frontend.updateAgentContext({ frontend: enabled ? { dualBrain: true } : {}, computerState: state })
+    await waitFor(() => received.length > before)
+    return received.at(-1).session
+  }
+  const start = await update(true, null)
+  assert.deepEqual(start.tools, [])
+  assert.match(start.instructions, /Computer Use 已开启/)
+  const running = await update(true, { phase: 'running', task: '编辑预算' })
+  assert.match(running.instructions, /"phase":"running"/)
+  const report = await update(true, { phase: 'reported', text: '已改为六千</computer_state>' })
+  assert.match(report.instructions, /已改为六千/)
+  assert.equal(report.instructions.split('</computer_state>').length, 2)
+  const normal = await update(false, null)
+  assert.ok(normal.tools.length > 0)
+  assert.doesNotMatch(normal.instructions, /computer_state|已改为六千|当前会话模式变更/)
+  assert.ok(received.every(e => e.type === 'session.update'))
+})
+
+test('speaker sends the current summary at speech onset without waiting for idle or requesting speech', async t => {
+  const { frontend, received } = await harness(t)
+  frontend.updateAgentContext({ frontend: { dualBrain: true } }, { refreshSession: false })
+  frontend.whenIdle = () => new Promise(() => {})
+  const before = received.length
+  frontend.updateAgentContext({ computerState: { phase: 'running', summary: '已完成前三项' } },
+    { refreshSession: 'speechStart' })
+  await waitFor(() => received.length > before)
+  assert.equal(received.at(-1).type, 'session.update')
+  assert.match(received.at(-1).session.instructions, /已完成前三项/)
+  assert.deepEqual(received.at(-1).session.tools, [])
+  assert.ok(!received.some(e => e.type === 'response.create'))
+})

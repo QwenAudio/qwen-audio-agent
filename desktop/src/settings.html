@@ -104,6 +104,8 @@
             aria-controls="backend-settings"
             data-settings-tab="backend"
           >后台 Agent</button>
+          <button id="computer-tab" class="settings-tab" type="button" role="tab"
+            aria-selected="false" aria-controls="computer-settings" data-settings-tab="computer">Computer Use</button>
           <button
             id="app-tab"
             class="settings-tab"
@@ -262,6 +264,49 @@
                 <p class="setting-hint">
                   如果自动检测不到 npm，请在这里填写 Node.js 安装目录（包含 node.exe 的文件夹路径）。
                 </p>
+              </div>
+            </div>
+          </section>
+
+          <section id="computer-settings" class="settings-group" role="tabpanel"
+            aria-labelledby="computer-tab" data-settings-panel="computer" hidden>
+            <p class="setting-hint" data-remote-gateway-note hidden>Computer Use 仅支持本机内置 Gateway。</p>
+            <div data-local-gateway-settings>
+              <p class="computer-note">仅在悬浮球开启 Computer Use 后使用。快脑操作桌面，慢脑异步审核。</p>
+              <div class="settings-card">
+                <datalist id="computer-models">
+                  <option value="deepseek-v4.1-flash-1214"></option>
+                  <option value="qwen4-max"></option>
+                </datalist>
+                <div class="setting-row">
+                  <label for="computer-fast">快脑模型</label>
+                  <input id="computer-fast" data-computer-field="computerFastModel" type="text" list="computer-models" autocomplete="off" spellcheck="false" required />
+                </div>
+                <div class="setting-row">
+                  <label for="computer-fast-frames">快脑截图数</label>
+                  <input id="computer-fast-frames" data-computer-field="computerFastFrames" type="number" min="1" max="32" required />
+                </div>
+                <div class="setting-row">
+                  <label for="computer-slow">慢脑模型</label>
+                  <input id="computer-slow" data-computer-field="computerSlowModel" type="text" list="computer-models" autocomplete="off" spellcheck="false" required />
+                </div>
+                <div class="setting-row">
+                  <label for="computer-slow-frames">慢脑截图数</label>
+                  <input id="computer-slow-frames" data-computer-field="computerSlowFrames" type="number" min="1" max="32" required />
+                  <p class="setting-hint">各保留最近 1–32 张截图。超出后只移除旧图，保留全部文字。</p>
+                </div>
+              </div>
+              <p class="computer-note">快慢脑共用以下视觉模型接口。屏幕截图和任务记录会发送到此地址。</p>
+              <div class="settings-card">
+                <div class="setting-row">
+                  <label for="computer-base">服务地址</label>
+                  <input id="computer-base" data-computer-field="computerBaseUrl" type="url" autocomplete="off" placeholder="https://…/v1" spellcheck="false" />
+                </div>
+                <div class="setting-row">
+                  <label for="computer-key">API Key</label>
+                  <input id="computer-key" data-computer-field="computerApiKey" type="password" autocomplete="new-password" />
+                  <p class="setting-hint">更换地址需重新填写密钥。应用更改会重启本机 Gateway。</p>
+                </div>
               </div>
             </div>
           </section>

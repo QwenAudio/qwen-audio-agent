@@ -1165,6 +1165,13 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
   color: #cbb98f;
   background: #cbb98f14;
 }
+.desktop-orb-controls .computer-mode[aria-pressed="true"] {
+  color: #073e32;
+  background: #74e4bc;
+}
+.desktop-orb-controls .computer-mode[data-error="true"] {
+  color: #ff9f9f;
+}
 .desktop-orb-controls button.danger:hover,
 .desktop-orb-controls button.danger:focus-visible {
   color: #d99aa4;
@@ -1182,6 +1189,7 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
 
 .desktop-orb-controls:has(> button:nth-child(6)) { gap: 2px; }
 .desktop-orb-controls:has(> button:nth-child(6)) button { width: 23px; }
+.desktop-orb-controls:has(> button:nth-child(7)) button { width: 20px; }
 
 .messages {
   flex: 1;

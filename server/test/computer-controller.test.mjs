@@ -1,0 +1,545 @@
+import { DesktopConversationStore } from '../src/voice/computer-session.mjs'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { ComputerController, validateAction } from '../src/voice/computer-controller.mjs'
+import { createComputerModel } from '../src/voice/computer-model.mjs'
+
+const final = (content, turnId = '1') => ({ type: 'transcript.final', role: 'user', turnId, content })
+const draft = { ...final('change', '2'), type: 'transcript.delta' }
+const completed = { op: 'report', outcome: 'completed', text: 'verified' }
+const click = { op: 'click', x: 3, y: 6 }
+const frame = { width: 10, height: 10, data: 'abcd' }
+
+function setup(t, predict) {
+  // Scripted foreground tests have a silent, independent observer.
+  return withMonitor(t, input => input.periodic ? { op: 'progress' } : predict(input))
+}
+
+function withMonitor(t, infer) {
+  const calls = [], deliveries = [], errors = []
+  const host = {
+    async call(action) {
+      calls.push(action.op)
+      if (action.op === 'frame') return { ...frame, time: calls.length }
+    },
+    close() {},
+  }
+  const c = new ComputerController({ host, infer, publish: v => deliveries.push(v), onError: e => errors.push(e) })
+  t.after(() => c.close())
+  return { c, calls, deliveries, errors }
+}
+
+test('only slow reports to the frontend after a fresh observation and can replan', async t => {
+  const roles = [], times = []
+  const decisions = [click, { op: 'check' }, { op: 'plan', text: 'try again' },
+    { op: 'check' }, completed]
+  const { c, calls, deliveries, errors } = setup(t, async input => {
+    roles.push(input.role)
+    times.push(input.frame.time)
+    return decisions.shift()
+  })
+  await c.receive(final('open'))
+  assert.deepEqual(roles, ['fast', 'fast', 'slow', 'fast', 'slow'])
+  assert.ok(times.every((x, i) => !i || x > times[i - 1]))
+  assert.deepEqual(deliveries.map(d => d.phase), ['observing', 'running', 'checking', 'running', 'checking', 'reported'])
+  assert.equal(deliveries.at(-1).text, 'verified')
+  assert.ok(deliveries.every(d => !d.mode))
+  assert.equal(calls.at(-1), 'stop')
+  assert.deepEqual(errors, [])
+})
+
+for (const pendingRole of ['fast', 'slow']) {
+  test('latest instruction preempts a non-cooperative ' + pendingRole + ' prediction', { timeout: 1500 }, async t => {
+    const started = Promise.withResolvers(), release = Promise.withResolvers()
+    const inputs = []
+    const { c, calls, errors, deliveries } = setup(t, async input => {
+      inputs.push(input)
+      if (input.revision === 0) {
+        if (input.role !== pendingRole) return { op: 'check' }
+        started.resolve(input)
+        return release.promise
+      }
+      assert.equal(input.history.at(-1).user, 'latest')
+      if (input.role === 'slow') return completed
+      return input.steps.length ? { op: 'check' } : { op: 'scroll', dy: 3 }
+    })
+    const pending = c.receive(final('original'))
+    const old = await started.promise
+    c.receive(draft)
+    c.receive({ ...draft, type: 'transcript.discard' })
+    assert.equal(old.signal.aborted, false)
+    c.receive(final('new', '3'))
+    c.receive(final('latest', '3'))
+    c.receive(final('latest', '3'))
+    assert.equal(old.signal.aborted, true)
+    await pending
+    release.resolve(pendingRole === 'fast' ? click : { ...completed, text: 'stale' })
+    await new Promise(resolve => setImmediate(resolve))
+    const next = inputs.find(i => i.revision)
+    assert.equal(next.role, 'fast')
+    assert.equal(next.revision, 2)
+    assert.ok(next.frame.time > old.frame.time)
+    assert.deepEqual(calls.filter(op => ['start', 'click', 'scroll', 'stop'].includes(op)), ['start', 'scroll', 'stop'])
+    assert.deepEqual(deliveries.filter(d => d.phase === 'reported').map(d => d.task), ['latest'])
+    assert.deepEqual(errors, [])
+  })
+}
+
+test('a user correction cuts short a long wait and clears the old plan', { timeout: 1500 }, async t => {
+  const waiting = Promise.withResolvers()
+  const { c, errors } = setup(t, async ({ role, revision, condition, steps }) => {
+    if (revision) {
+      assert.equal(condition, null)
+      assert.ok(!steps.some(s => s.op === 'plan'))
+      return role === 'slow' ? completed : { op: 'check' }
+    }
+    if (role === 'slow') return { op: 'plan', condition: 'old', text: 'wait' }
+    if (!steps.length) return { op: 'check' }
+    waiting.resolve()
+    return { op: 'wait', ms: 5000 }
+  })
+  const pending = c.receive(final('old'))
+  await waiting.promise
+  await new Promise(resolve => setImmediate(resolve))
+  c.receive(final('new', '2'))
+  await pending
+  assert.deepEqual(errors, [])
+})
+
+test('an already dispatched action finishes once before changing course', async t => {
+  const sent = Promise.withResolvers(), finish = Promise.withResolvers()
+  const { c, calls, errors } = setup(t, async ({ revision, role, steps }) => {
+    if (!revision) return click
+    assert.equal(steps[0].op, 'click')
+    return role === 'slow' ? completed : { op: 'check' }
+  })
+  const call = c.host.call
+  c.host.call = async action => {
+    if (action.op === 'click') {
+      sent.resolve()
+      await finish.promise
+    }
+    return call(action)
+  }
+  const pending = c.receive(final('original'))
+  await sent.promise
+  c.receive(final('change', '2'))
+  finish.resolve()
+  await pending
+  assert.equal(calls.filter(op => op === 'click').length, 1)
+  assert.deepEqual(errors, [])
+})
+
+test('assistant and draft transcripts cannot start desktop capture', async t => {
+  const { c, calls } = setup(t, () => click)
+  c.receive({ ...final('computer'), role: 'assistant' })
+  c.receive(draft)
+  c.receive({ ...draft, type: 'transcript.discard' })
+  assert.deepEqual(calls, [])
+})
+
+test('a fast report or a slow action fails closed', async t => {
+  for (const path of [[{ op: 'report', text: 'fake' }], [{ op: 'ask' }, click]]) {
+    const { c, calls, errors, deliveries } = setup(t, async () => path.shift())
+    await c.receive(final('select'))
+    assert.equal(errors.length, 1)
+    assert.ok(!deliveries.some(d => d.phase === 'reported'))
+    assert.ok(!calls.includes('click'))
+    assert.equal(calls.at(-1), 'stop')
+  }
+})
+
+test('reject unknown tools and out-of-bounds coordinates', () => {
+  for (const action of [{ op: 'shell' }, { ...click, x: -1 }, { ...click, y: 10 }]) {
+    assert.throws(() => validateAction(action, frame))
+  }
+})
+
+test('model requests route by role and use independent thinking settings', async () => {
+  const requests = []
+  const call = createComputerModel({ base: 'https://example.test/v1', key: 'test',
+    fastModel: 'fast-m', slowModel: 'slow-m',
+    request: async (url, init) => {
+      requests.push(JSON.parse(init.body))
+      return Response.json({ choices: [{ message: { content: '{"op":"check"}' } }] })
+    },
+  })
+  for (const role of ['fast', 'slow']) await call({ role, frame, signal: new AbortController().signal })
+  assert.deepEqual(requests.map(r => [r.model, r.enable_thinking]), [['fast-m', false], ['slow-m', true]])
+})
+
+test('frontend replies cannot delegate work to either brain', async t => {
+  const seen = []
+  const { c, deliveries } = setup(t, async ({ role, history }) => {
+    seen.push([role, history.at(-1).frontendReplies])
+    return role === 'fast' ? { op: 'check' } : completed
+  })
+  c.receive({ ...final('looking now'), role: 'assistant', responseId: 'r' })
+  await c.receive(final('select'))
+  c.receive({ ...final('done'), role: 'assistant', responseId: 's' })
+  assert.deepEqual(seen, [['fast', undefined], ['slow', undefined]])
+  assert.equal(deliveries.filter(d => d.phase === 'reported').length, 1)
+})
+
+test('late revisions of completed turns cannot renew control', async t => {
+  const { c, calls } = setup(t, async () => ({ op: 'idle' }))
+  await c.receive(final('first', '1'))
+  await c.receive(final('second', '2'))
+  await c.receive(final('first revision', '1'))
+  await c.receive(final('second', '2'))
+  assert.equal(calls.filter(x => x === 'start').length, 2)
+})
+
+test('a spoken progress question keeps the task running without an interruption', async t => {
+  const started = Promise.withResolvers(), release = Promise.withResolvers()
+  const { c, calls, deliveries, errors } = setup(t, async ({ history, role }) => {
+    assert.equal(history.at(-1).user, 'open')
+    if (role === 'slow') return completed
+    if (started.used) return { op: 'check' }
+    started.used = true
+    started.resolve()
+    await release.promise
+    return click
+  })
+  const pending = c.receive(final('open'))
+  await started.promise
+  c.receive(draft)
+  release.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  c.receive(final('现在做到哪一步了？', '2'))
+  await pending
+  assert.deepEqual(errors, [])
+  assert.ok(calls.includes('click'))
+  assert.equal(calls.filter(x => x === 'start').length, 1)
+  assert.equal(deliveries.at(-1).phase, 'reported')
+})
+
+test('long runs retain full text and bounded images and log safe timings', async t => {
+  let actions = 0
+  const logs = []
+  const { c, errors } = setup(t, async ({ role, periodic, steps, messages, frames, onMetrics }) => {
+    assert.ok(frames.length <= (role === 'fast' ? 5 : 10))
+    if (actions === 40 && role === 'fast') {
+      assert.equal(steps.length, 40)
+      assert.equal(messages.filter(m => m.role === 'assistant').length, 40)
+      assert.match(JSON.stringify(messages), /private input/)
+    }
+    onMetrics({ outputTokens: 9 })
+    if (role === 'slow') {
+      assert.equal(actions % 5, 0)
+      return periodic ? { op: 'progress', summary: 'private result' } : completed
+    }
+    if (actions === 40) return { op: 'check' }
+    actions++
+    return actions === 1 ? { op: 'text', text: 'private input' } : { op: 'press', key: 'right' }
+  })
+  c.logger = { info: (event, fields) => logs.push({ event, ...fields }) }
+  await c.receive(final('private speech'))
+  assert.deepEqual(errors, [])
+  const rounds = logs.filter(l => l.event === 'computer_use.inference')
+  const moves = logs.filter(l => l.event === 'computer_use.action')
+  assert.equal(rounds.filter(l => !l.periodic).length, 42)
+  assert.equal(moves.length, 40)
+  assert.equal(moves.at(-1).key, 'right')
+  assert.ok(rounds.every(l => l.inferenceMs >= 0 && (l.periodic || l.outputTokens === 9)))
+  assert.ok(moves.every(l => l.actionMs >= 0 && l.status === 'ok'))
+  assert.ok(logs.every(l => l.runId === logs[0].runId && l.elapsedMs >= 0))
+  assert.equal(logs.at(-1).reason, 'completed')
+  assert.equal(logs.at(-1).actionCount, 40)
+  assert.doesNotMatch(JSON.stringify(logs), /private|abcd/)
+})
+
+test('failed requests and interrupted inferences record distinct exit reasons', async t => {
+  const logs = []
+  const { c } = setup(t, async () => { throw Error('computer_use HTTP 429') })
+  c.logger = { info: (event, fields) => logs.push({ event, ...fields }) }
+  await c.receive(final('one'))
+  assert.equal(logs.at(-1).reason, 'http_429')
+  const started = Promise.withResolvers()
+  c.infer = ({ signal }) => new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason))
+    started.resolve()
+  })
+  c.receive(final('two', '2'))
+  await started.promise
+  await c.close('emergency_stop')
+  assert.equal(logs.at(-2).status, 'aborted')
+  assert.equal(logs.at(-1).reason, 'emergency_stop')
+})
+
+test('repetition is dispatched unchanged and the slow decision ends work directly', async t => {
+  const path = [click, click, click, click, click, { op: 'check' }, completed]
+  const { c, calls, errors, deliveries } = setup(t, async () => path.shift())
+  await c.receive(final('increase the value five times'))
+  assert.equal(calls.filter(op => op === 'click').length, 5)
+  assert.deepEqual(errors, [])
+  assert.equal(deliveries.at(-1).reason, 'completed')
+})
+
+test('idle during work delegates to the slow model and progress preserves the goal', async t => {
+  const path = [click, { op: 'idle' }, { op: 'progress', condition: 'all items processed', text: 'one left' },
+    { op: 'scroll', dy: 1 }, { op: 'check' }, completed]
+  const inputs = []
+  const { c, calls, deliveries, errors } = setup(t, async ({ role, condition }) => {
+    inputs.push({ role, condition })
+    return path.shift()
+  })
+  await c.receive(final('process the whole list'))
+  assert.deepEqual(errors, [])
+  assert.ok(calls.includes('scroll'))
+  assert.equal(inputs[2].role, 'slow')
+  assert.equal(inputs.at(-1).condition, 'all items processed')
+  assert.equal(deliveries.at(-1).phase, 'reported')
+})
+
+test('a request for user input pauses immediately without extra decisions', async t => {
+  const path = [{ op: 'ask' }, { op: 'report', outcome: 'needs_input', text: 'Which item?' }]
+  const { c, deliveries, errors } = setup(t, async () => path.shift())
+  await c.receive(final('select an item'))
+  assert.deepEqual(errors, [])
+  assert.equal(deliveries.at(-1).phase, 'paused')
+  assert.equal(deliveries.at(-1).reason, 'needs_input')
+})
+
+test('a pending monitor does not stall actions or replace the fast prediction on progress', { timeout: 1500 }, async t => {
+  const monitor = Promise.withResolvers()
+  let actions = 0, samples = 0
+  const { c, calls, deliveries, errors } = withMonitor(t, async ({ periodic, role, signal }) => {
+    if (periodic) {
+      samples++
+      if (samples > 1) return new Promise(() => {})
+      return monitor.promise
+    }
+    if (role === 'slow') return completed
+    if (actions === 10) {
+      monitor.resolve({ op: 'progress', summary: 'ten processed' })
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(signal.aborted, false)
+      return { op: 'check' }
+    }
+    actions++
+    return click
+  })
+  await c.receive(final('process items'))
+  assert.deepEqual(errors, [])
+  assert.equal(samples, 2)
+  assert.equal(calls.filter(op => op === 'click').length, 10)
+  assert.ok(deliveries.some(d => d.summary === 'ten processed'))
+})
+
+test('monitor correction preempts a pending fast action without executing it', { timeout: 1500 }, async t => {
+  const monitor = Promise.withResolvers()
+  let count = 0
+  const { c, calls, errors } = withMonitor(t, async ({ periodic, role, steps }) => {
+    if (periodic) return monitor.promise
+    if (role === 'slow') return completed
+    if (++count <= 5) return click
+    if (count === 6) {
+      monitor.resolve({ op: 'plan', text: 'check the result' })
+      return new Promise(() => {})
+    }
+    assert.equal(steps.at(-1).op, 'plan')
+    return { op: 'check' }
+  })
+  await c.receive(final('process items'))
+  assert.deepEqual(errors, [])
+  assert.equal(calls.filter(op => op === 'click').length, 5)
+})
+
+test('a late monitor cannot stop a newer user instruction', { timeout: 1500 }, async t => {
+  const stale = Promise.withResolvers()
+  let count = 0, monitorSignal
+  const { c, errors, deliveries } = withMonitor(t, async ({ periodic, role, revision, signal }) => {
+    if (periodic) {
+      if (!revision) monitorSignal = signal
+      return stale.promise
+    }
+    if (revision) {
+      stale.resolve({ op: 'report', text: 'old result' })
+      return role === 'slow' ? completed : { op: 'check' }
+    }
+    if (++count <= 5) return click
+    queueMicrotask(() => c.receive(final('new instruction', '2')))
+    return new Promise(() => {})
+  })
+  await c.receive(final('old'))
+  assert.equal(monitorSignal.aborted, true)
+  assert.deepEqual(errors, [])
+  assert.deepEqual(deliveries.filter(d => d.phase === 'reported').map(d => d.task), ['new instruction'])
+})
+
+test('busy observer skips backlog, retains the larger slow window and carries progress to fast memory', { timeout: 1500 }, async t => {
+  const release = Promise.withResolvers()
+  const samples = [], fast = []
+  const { c, errors } = withMonitor(t, async ({ frames, memory, role, periodic }) => {
+    const ids = frames.map(f => f.actionCount)
+    if (periodic) {
+      samples.push(ids)
+      if (samples.length === 1) return release.promise
+      return new Promise(() => {})
+    }
+    if (role === 'slow') return completed
+    fast.push(ids)
+    assert.equal(memory.originalGoal, 'process list')
+    if (memory.actionCount === 8) {
+      release.resolve({ op: 'progress', summary: 'observed changes' })
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    if (memory.actionCount === 9) {
+      assert.equal(memory.progress, 'observed changes')
+      return { op: 'check' }
+    }
+    return click
+  })
+  await c.receive(final('process list'))
+  assert.deepEqual(errors, [])
+  assert.deepEqual(samples, [[0], [0, 1, 2, 3, 4, 5, 6, 7, 8]])
+  assert.deepEqual(fast.at(-1), [5, 6, 7, 8, 9])
+})
+
+test('model receives ordered images, cursor feedback and task memory', async () => {
+  let body
+  const infer = createComputerModel({ base: 'https://example.test/v1', key: 'test',
+    request: async (_, init) => {
+      body = JSON.parse(init.body)
+      return Response.json({ choices: [{ message: { content: '{"op":"check"}' } }] })
+    },
+  })
+  const frames = ['old', 'new'].map((data, i) => ({ ...frame, data, actionCount: i, x: i, y: 3 }))
+  await infer({ role: 'fast', frame: frames[1], frames, memory: { originalGoal: 'goal' }, signal: new AbortController().signal })
+  const [context, ...images] = body.messages[1].content
+  const meta = JSON.parse(context.text)
+  assert.equal(meta.memory.originalGoal, 'goal')
+  assert.deepEqual(meta.observations.map(o => o.cursorX), [0, 1])
+  assert.deepEqual(images.map(i => i.image_url.url.split(',')[1]), ['old', 'new'])
+})
+
+test('wire requests preserve each brain’s own replies and drop only the oldest image', async t => {
+  const bodies = []
+  let fastCalls = 0
+  const model = createComputerModel({
+    base: 'https://example.test/v1', key: 'test', fastModel: 'fast', slowModel: 'slow',
+    request: async (_, init) => {
+      const body = JSON.parse(init.body)
+      bodies.push(body)
+      const decision = body.model === 'fast'
+        ? (++fastCalls <= 6 ? click : { op: 'check' })
+        : body.messages[0].content.includes('observing concurrently')
+          ? { op: 'progress', summary: 'public update', privateNote: 'slow only' } : completed
+      return Response.json({ choices: [{ message: { content: JSON.stringify(decision) } }] })
+    },
+  })
+  const { c, errors } = withMonitor(t, model)
+  let index = 0
+  c.host.call = async ({ op }) => op === 'frame' ? { ...frame, data: 'image' + ++index, time: index } : undefined
+  await c.receive(final('first goal'))
+  assert.deepEqual(errors, [])
+  for (const role of ['fast', 'slow']) {
+    const body = bodies.filter(b => b.model === role).at(-1)
+    const images = body.messages.flatMap(m => Array.isArray(m.content) ? m.content : [])
+      .filter(part => part.type === 'image_url').map(part => part.image_url.url.split(',')[1])
+    assert.deepEqual(images, role === 'fast' ? ['image3','image4','image5','image6','image7']
+      : ['image1','image2','image3','image4','image5','image6','image7','image8'])
+    const transcript = JSON.stringify(body.messages)
+    assert.match(transcript, /first goal/)
+    assert.match(transcript, /observation.*time\\":1/)
+    const replies = body.messages.filter(m => m.role === 'assistant').map(m => JSON.parse(m.content))
+    assert.ok(replies.length > 0)
+    assert.ok(replies.every(r => r.op === (role === 'fast' ? 'click' : 'progress')))
+    if (role === 'fast') assert.doesNotMatch(transcript, /slow only/)
+  }
+  const before = bodies.length
+  await c.receive(final('second goal', '2'))
+  for (const role of ['fast', 'slow']) {
+    const body = bodies.slice(before).find(b => b.model === role)
+    assert.match(JSON.stringify(body.messages), /first goal.*runEnd.*second goal/)
+    const images = body.messages.flatMap(m => Array.isArray(m.content) ? m.content : [])
+      .filter(part => part.type === 'image_url')
+    assert.equal(images.length, role === 'fast' ? 5 : 9)
+  }
+})
+
+test('overlay operations dispatch without pointer input and include receipts in both sessions', async t => {
+  const path = [
+    { op: 'draw_screen', action: 'show', strokes: 'red 3 20,30 40,70' },
+    { op: 'annotate_screen', boxes: [{ x: 1, y: 1, x2: 5, y2: 6 }] },
+    { op: 'explain_screen', x: 2, y: 2, x2: 5, y2: 6, text: 'private explanation' },
+    { op: 'draw_screen', action: 'clear' }, { op: 'check' }, completed,
+  ]
+  const logs = []
+  const { c, calls, errors } = setup(t, async ({ messages, role, steps }) => {
+    if (steps.length >= 4 || role === 'slow') assert.match(JSON.stringify(messages), /rendered/)
+    return path.shift()
+  })
+  const call = c.host.call
+  c.host.call = async a => (await call(a)) ?? { rendered: true, count: 1, boxes: 1 }
+  c.logger = { info: (event, fields) => logs.push({ event, ...fields }) }
+  await c.receive(final('draw and explain'))
+  assert.deepEqual(errors, [])
+  assert.deepEqual(calls.filter(op => op !== 'frame'),
+    ['start', 'draw_screen', 'annotate_screen', 'explain_screen', 'clear_annotations', 'stop'])
+  assert.equal(logs.filter(l => l.rendered).length, 4)
+  const actions = logs.filter(l => l.rendered)
+  assert.deepEqual(actions.map(l=>l.overlayAction), ["show","add","add","clear"])
+  assert.equal(actions[1].actionDefaulted,true)
+  assert.equal(actions[3].requestedOp,"draw_screen")
+  assert.doesNotMatch(JSON.stringify(logs), /private explanation|red 3/)
+})
+
+test('drawing validation returns safe feedback to the fast model before retrying', async t => {
+  const draw = { op: 'draw_screen', action: 'show', strokes: 'red 3 0,0 100,200' }
+  const decisions = [{ ...draw, strokes: 'bad stroke' }, draw, { op: 'check' }, completed]
+  const logs = []
+  const { c, errors, deliveries } = setup(t, async ({ messages }) => {
+    if (decisions.length === 3) assert.match(JSON.stringify(messages), /stroke_format/)
+    return decisions.shift()
+  })
+  const call = c.host.call
+  c.host.call = async a => {
+    if (a.strokes === 'bad stroke') throw Error('Invalid stroke')
+    if (a.op === 'draw_screen') return { rendered: true, strokes: 1 }
+    return call(a)
+  }
+  c.logger = { info: (event, fields) => logs.push({ event, ...fields }) }
+  await c.receive(final('draw'))
+  assert.deepEqual(errors, [])
+  assert.equal(deliveries.at(-1).reason, 'completed')
+  assert.equal(logs.find(l => l.status === 'error').errorCode, 'stroke_format')
+  assert.doesNotMatch(JSON.stringify(logs), /bad stroke/)
+})
+
+test('new runs reuse the same pair of brain sessions', async t => {
+  const logs = []
+  const { c } = setup(t, async ({role}) => role === 'fast' ? {op:'check'} : completed)
+  c.logger = { info: (event, fields) => logs.push({event,...fields}) }
+  await c.receive(final('draw'))
+  await c.receive(final('add ears','2'))
+  const [first,next] = logs.filter(l=>l.event==='computer_use.start')
+  assert.equal(first.createReason,'first_instruction')
+  assert.equal(next.previousRunId,first.runId)
+  assert.equal(next.previousExitReason,'completed')
+  assert.equal(next.sessionsReused,true)
+  assert.notEqual(next.runId,first.runId)
+  assert.ok(next.sincePreviousExitMs >= 0)
+  assert.notEqual(first.fastSessionId,first.slowSessionId)
+  assert.equal(first.fastSessionId,next.fastSessionId)
+  assert.equal(first.slowSessionId,next.slowSessionId)
+})
+
+test('reconnect retains desktop context, new session and mode off erase it', () => {
+  const store = new DesktopConversationStore()
+  const first = store.select('owner','one')
+  first.fast.observe(frame)
+  first.slow.record({ user: 'old' })
+  assert.equal(store.select('owner','one'),first)
+  const second = store.select('owner','two')
+  assert.notEqual(first,second)
+  assert.equal(first.fast.snapshot({}).frames.length,0)
+  assert.doesNotMatch(JSON.stringify(first.slow.snapshot({})),/old/)
+  assert.equal(second.reason,'new_session')
+  store.reset('mode_off')
+  const third = store.select('owner','two')
+  assert.notEqual(second,third)
+  assert.equal(third.reason,'mode_off')
+  assert.notEqual(third,store.select('another','two'))
+})

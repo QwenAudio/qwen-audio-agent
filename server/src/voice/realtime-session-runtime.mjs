@@ -1,3 +1,7 @@
+import { DesktopConversationStore } from './computer-session.mjs'
+import { ComputerController } from './computer-controller.mjs'
+import { createComputerModel } from './computer-model.mjs'
+import { desktopChannel } from './pixel-stream.mjs'
 import { randomUUID } from 'node:crypto'
 import { normalizeInputParts } from '../../../shared/input-parts.mjs'
 import { GatewayClientEvent, GatewayServerEvent } from '../../../shared/protocol/realtime-events.mjs'
@@ -87,14 +91,101 @@ export function createRealtimeSessionRuntime({
   defaultRealtimeProvider, realtimeFrontendFactory,
   frontendRetrieval, frontendKnowledge, frontendToolSources,
   spawnThinkingDescription, taskAnnouncementFactory,
+  computerPort = process.platform === 'darwin' && ['0', '1'].includes(process.env.QWEN_AUDIO_COMPUTER_USE)
+    ? process.parentPort : null,
+  computerModelFactory = createComputerModel,
+  desktopConversations = new DesktopConversationStore(),
 }) {
   let closed = false
   let started = false
   let presentationRuntime
+  let desktopController
+  let computerState = null
+  let modeEnabled = Boolean(computerPort) && process.env.QWEN_AUDIO_COMPUTER_USE !== '0'
+  const dualBrain = () => modeEnabled && descriptor.type === 'desktop'
+    && realtimeSession?.adapterKey === 'dashscope'
+  // DashScope streams replacement snapshots, not concatenated tokens. Keep
+  // desktop input separate from the speaker's accept/discard decision.
+  let computerDraft, spokenTurn, speechGeneration = 0
+  const stopComputer = reason => {
+    computerDraft = spokenTurn = undefined
+    void desktopController?.close(reason).catch(() => {})
+    desktopController = undefined
+    computerState = null
+  }
+  const computerEvent = event => {
+    if (event.role !== 'user' || event.type !== GatewayServerEvent.TRANSCRIPT_FINAL) return
+    const active = () => !closed && dualBrain() && !inputSuspended && !inputCollecting
+      && !sleeping && !waking && voiceAccess.isActive() && outputEnabled
+    if (!active()) return
+    const onError = error => {
+      if (!closed) send({ type: GatewayServerEvent.ERROR, message: 'Computer Use: ' + error.message })
+    }
+    try {
+      desktopController ||= new ComputerController({
+        conversation: desktopConversations.select(ownerId, sessionId, connectionLogger),
+        infer: computerModelFactory(), host: desktopChannel(computerPort),
+        onError, active, logger: connectionLogger,
+        // Never speak model-provided task text. Only a fixed request to repeat
+        // is allowed to enqueue audio, and only while this result is current.
+        publish: state => {
+          if (!active()) return
+          const { phase, text, summary } = state
+          const clarify = phase === 'paused' && state.reason === 'needs_input'
+          const next = { phase }
+          if (phase === 'running' || phase === 'checking') {
+            next.summary = summary || computerState?.summary
+          } else if (phase === 'reported' || phase === 'paused') {
+            next.text = clarify ? '我没听清，能再说一遍吗？' : text
+          }
+          if (computerState?.phase === phase && computerState.summary === next.summary
+            && computerState.text === next.text) return
+          computerState = next
+          realtimeSession.updateAgentContext({ computerState })
+          if (clarify && !computerDraft && realtimeSession.frontend?.speak) {
+            const generation = speechGeneration
+            const shouldSpeak = () => active() && computerState === next
+              && generation === speechGeneration && !turns.userSpeaking
+            void realtimeSession.frontend.speak(next.text, 'agent', { turnId: gatewayTurnId() }, { shouldSpeak })
+              .then(result => connectionLogger.info('computer_use.clarification', {
+                completed: result?.completed === true, skipped: result?.skipped === true,
+              })).catch(() => connectionLogger.warn('computer_use.clarification_failed', {}))
+          }
+        },
+      })
+      const task = desktopController.receive(event)
+      if (task) void task.then(() => sleepController?.recordActivity())
+    } catch (error) {
+      connectionLogger.warn('computer_use.exit', { reason: 'initialization_error', round: 0, actionCount: 0 })
+      onError(error)
+    }
+  }
   const emit = event => {
     if (closed) return
     if (event.type === GatewayServerEvent.PLAYBACK_CLEAR) {
       presentationRuntime?.clearPlayback({ reason: event.reason })
+    }
+    if (modeEnabled && event.role === 'user' && dualBrain()) {
+      if (event.type === GatewayServerEvent.TRANSCRIPT_DELTA && computerDraft && computerDraft.turnId === event.turnId) {
+        computerDraft.content = event.content
+        computerDraft.updates++
+      } else if (event.type === GatewayServerEvent.TRANSCRIPT_FINAL) {
+        if (computerDraft?.turnId === event.turnId) computerDraft = undefined
+        // Ignore punctuation-only changes. A substantive revision can steer
+        // the same running task but must never launch it a second time.
+        const sameTurn = spokenTurn && spokenTurn.turnId === event.turnId
+        const duplicate = sameTurn && spokenTurn.content.replace(/[。！？，,.!?\s]+$/u, '')
+          === event.content.replace(/[。！？，,.!?\s]+$/u, '')
+        connectionLogger.info('computer_use.transcript', {
+          turnId: event.turnId, characters: event.content.length,
+          source: duplicate ? 'duplicate' : sameTurn ? 'revision' : 'final',
+        })
+        if (!duplicate) computerEvent(event)
+        if (sameTurn) spokenTurn = undefined
+      } else if (event.type === GatewayServerEvent.TRANSCRIPT_DISCARD) {
+        if (computerDraft?.turnId === event.turnId) computerDraft = undefined
+        if (spokenTurn?.turnId === event.turnId) spokenTurn = undefined
+      }
     }
     send(event)
   }
@@ -191,7 +282,9 @@ export function createRealtimeSessionRuntime({
   )
   const getAgentContext = () => ({
     client: clientContext,
+    computerState,
     frontend: {
+      ...(dualBrain() ? { dualBrain: true } : {}),
       ...(spawnThinkingDescription ? { spawnThinkingDescription } : {}),
       ...(backendComputerUse ? { computerUse: true } : {}),
       ...buildFrontendToolContext({
@@ -220,7 +313,7 @@ export function createRealtimeSessionRuntime({
     presentation: createRealtimeTaskPresentation({
       getState: () => ({
         ready: realtimeSession?.ready === true,
-        outputEnabled, sleeping, waking,
+        outputEnabled: outputEnabled && !dualBrain(), sleeping, waking,
         nativeTaskDelivery: realtimeSession?.provider()?.capabilities?.nativeDelegation === true,
         notificationDeliverySupported: realtimeSession?.frontend?.capabilities?.clientResponses !== false
           && (nonVoiceClient || playbackReceipts),
@@ -313,6 +406,7 @@ export function createRealtimeSessionRuntime({
       }
     },
     onDisconnected: () => {
+      computerDraft = spokenTurn = undefined
       nativeDelegations?.detach()
       pendingProviderInputs.clear()
       for (const listener of realtimeEventListeners) listener({ type: 'session.disconnected' })
@@ -365,12 +459,42 @@ export function createRealtimeSessionRuntime({
   visualInput = new VisualInputBuffer({
     onFrame: image => realtimeSession.appendImage(image),
   })
+  const onComputerMode = ({ data }) => {
+    if (closed || data?.type !== 'computer-mode') return
+    const reason = data.reason === 'emergency_stop' ? 'emergency_stop' : 'mode_off'
+    // An off/on cycle can happen while the desktop socket is disconnected.
+    const changed = data.generation !== undefined && desktopConversations.generation !== undefined
+      && desktopConversations.generation !== data.generation
+    if (data.generation !== undefined) desktopConversations.generation = data.generation
+    if (!data.enabled || changed) desktopConversations.reset(reason, connectionLogger)
+    if (data.enabled === modeEnabled && !changed) return
+    modeEnabled = data.enabled === true
+    if (modeEnabled) connectionLogger.info('computer_use.models', {
+      fast: process.env.QWEN_AUDIO_COMPUTER_FAST_MODEL,
+      slow: process.env.QWEN_AUDIO_COMPUTER_SLOW_MODEL,
+    })
+    if (!modeEnabled || changed) stopComputer(reason)
+    if (descriptor.type === 'desktop') {
+      if (modeEnabled) desktopConversations.select(ownerId, sessionId, connectionLogger)
+      clearVisualInput()
+      // session.update replaces instructions and the tool list atomically.
+      // Off restores the original profile and drops every desktop-only rule.
+      realtimeSession.updateAgentContext(getAgentContext())
+      if (!modeEnabled) {
+        taskCoordinator.claimPendingNotifications()
+        announcements.flush()
+      }
+    }
+  }
+  computerPort?.on('message', onComputerMode)
+  computerPort?.postMessage({ type: 'computer-mode-query' })
   const applyInputSuspension = status => {
     if (closed) return
     const suspend = status.suspended === true
     if (suspend === inputSuspended) return
     inputSuspended = suspend
     if (suspend) {
+      stopComputer('input_suspended')
       // Buffered audio predates the suspension and is no longer wanted.
       realtimeSession.clearPendingAudio()
       syncProviderInputMute(true)
@@ -417,6 +541,7 @@ export function createRealtimeSessionRuntime({
     return result.granted
   }
   const releaseVoiceClient = () => {
+    stopComputer('voice_released')
     inputEnabled = false
     outputEnabled = false
     progressAnnouncements.clear()
@@ -644,12 +769,29 @@ export function createRealtimeSessionRuntime({
     ensurePermissionResponseFor,
     reportFrontendError,
     onSpeechStarted: fields => {
+      if (dualBrain()) {
+        speechGeneration++
+        computerDraft = { turnId: fields.turnId, content: '', updates: 0 }
+        spokenTurn = undefined
+        realtimeSession.updateAgentContext({ computerState }, { refreshSession: 'speechStart' })
+      }
       connectionLogger.info('realtime.provider.speech_started', fields)
       observeSessionAudio({ type: 'speech_started', ...fields })
     },
     onSpeechStopped: fields => {
       connectionLogger.info('realtime.provider.speech_stopped', fields)
       observeSessionAudio({ type: 'speech_stopped', ...fields })
+      const draft = computerDraft
+      if (!dualBrain() || !draft || draft.turnId !== fields.turnId) return
+      computerDraft = undefined
+      connectionLogger.info('computer_use.transcript', {
+        turnId: fields.turnId, source: draft.content ? 'stream' : 'no_stream_text',
+        updates: draft.updates, characters: draft.content.length, reason: fields.reason,
+      })
+      if (!draft.content) return
+      spokenTurn = draft
+      computerEvent({ type: GatewayServerEvent.TRANSCRIPT_FINAL, role: 'user',
+        turnId: draft.turnId, content: draft.content })
     },
   })
 
@@ -747,6 +889,7 @@ export function createRealtimeSessionRuntime({
       }
     }
     if (event.type === 'response.function_call_arguments.done') {
+      if (dualBrain()) return
       const id = realtimeResponseId(event)
       const callContext = presentationRuntime.get(id)
         || { turnId: '', turnGeneration: -1 }
@@ -924,6 +1067,7 @@ export function createRealtimeSessionRuntime({
     if (sleeping) return
     clearVisualInput()
     sleeping = true
+    stopComputer('sleep')
     waking = false
     syncProviderInputMute()
     announcementWindow.reset()
@@ -973,6 +1117,7 @@ export function createRealtimeSessionRuntime({
     timeoutMs: config.sleepTimeoutMs,
     canSleep: () => (
       inputEnabled
+      && !desktopController?.current
       && voiceAccess.isActive()
       && realtimeSession.ready
       && !turns.userSpeaking
@@ -1049,7 +1194,9 @@ export function createRealtimeSessionRuntime({
   const handleClientEvent = (event, { descriptor: nextDescriptor = descriptor, capabilities: negotiatedCapabilities = [], capabilitiesNegotiated = false } = {}) => {
     if (closed) return
     if (event.type === GatewayClientEvent.CONNECT) {
+      stopComputer('reconnect')
       descriptor = nextDescriptor
+      if (computerPort && descriptor.type === 'desktop' && modeEnabled) desktopConversations.select(ownerId, sessionId, connectionLogger)
       connectionLogger.info('voice_client.configured', {
         clientType: descriptor.type,
         clientLabel: descriptor.label,
@@ -1218,6 +1365,7 @@ export function createRealtimeSessionRuntime({
         sampleRate: Number(realtimeSession.provider()?.inputSampleRate) || 16_000,
       })
     } else if (event.type === GatewayClientEvent.IMAGE_APPEND) {
+      if (dualBrain()) return
       if (
         sleeping
         || !outputEnabled
@@ -1316,6 +1464,7 @@ export function createRealtimeSessionRuntime({
       progressAnnouncements.clear()
       realtimeSession.close({ notifyDisconnected: true })
     } else if (event.type === GatewayClientEvent.INPUT_MUTE) {
+      stopComputer('mic_muted')
       inputEnabled = false
       realtimeSession.clearPendingAudio()
       syncProviderInputMute(true)
@@ -1385,6 +1534,7 @@ export function createRealtimeSessionRuntime({
       if (closed || inputCollecting === (active === true)) return
       inputCollecting = active === true
       if (inputCollecting) {
+        stopComputer('input_collecting')
         if (sleeping) wakeFromSleep()
         handleClientEvent({ type: GatewayClientEvent.INTERRUPT })
         announcementWindow.beginTurn(gatewayTurnId())
@@ -1417,6 +1567,8 @@ export function createRealtimeSessionRuntime({
     close() {
       if (closed) return
       closed = true
+      computerPort?.off('message', onComputerMode)
+      stopComputer('disconnect')
       realtimeEventListeners.clear()
       pendingProviderInputs.clear()
       toolScope.abort(new Error('Client disconnected'))

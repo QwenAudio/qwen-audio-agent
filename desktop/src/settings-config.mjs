@@ -23,6 +23,32 @@ import { normalizeDesktopLanguage } from './i18n.mjs'
 import { BUILTIN_REALTIME_MODEL_CATALOGS } from '../../shared/realtime-model-catalog.mjs'
 
 const BACKEND_NATIVE_PREFERENCES_ENV = 'QWEN_AUDIO_AGENT_BACKEND_NATIVE_PREFERENCES'
+const DEFAULT_WAKE_WORD = '你好千问'
+const MAX_WAKE_WORDS = 8
+const MAX_WAKE_WORD_LENGTH = 64
+const MAX_RAW_WAKE_WORD_LENGTH = 160
+const WAKE_WORD_CONTROL_PATTERN = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/
+const WAKE_WORD_SEPARATOR_PATTERN = /[,，;；、\r\n]+/
+const WAKE_WORD_EDGE_PUNCTUATION_PATTERN = /^[。！？!?“”"「」『』]+|[。！？!?“”"「」『』]+$/g
+const WAKE_WORD_RAW_LABEL_MARKER_PATTERN = /(?:^|\s)@/
+const WAKE_WORD_TONE_MARK_PATTERN = /[āáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜńňǹḿ]/
+const WAKE_WORD_INITIALS = new Set([
+  'zh', 'ch', 'sh',
+  'b', 'p', 'm', 'f', 'd', 't', 'n', 'l',
+  'g', 'k', 'h', 'j', 'q', 'x', 'r', 'z', 'c', 's', 'y', 'w',
+])
+const WAKE_WORD_CMU_PHONES = new Set([
+  'AA0', 'AA1', 'AA2', 'AE0', 'AE1', 'AE2', 'AH0', 'AH1', 'AH2',
+  'AO0', 'AO1', 'AO2', 'AW0', 'AW1', 'AW2', 'AY0', 'AY1', 'AY2',
+  'B', 'CH', 'D', 'DH', 'EH0', 'EH1', 'EH2', 'ER0', 'ER1', 'ER2',
+  'EY0', 'EY1', 'EY2', 'F', 'G', 'HH', 'IH0', 'IH1', 'IH2',
+  'IY0', 'IY1', 'IY2', 'JH', 'K', 'L', 'M', 'N', 'NG',
+  'OW0', 'OW1', 'OW2', 'OY0', 'OY1', 'OY2', 'P', 'R', 'S', 'SH',
+  'T', 'TH', 'UH0', 'UH1', 'UH2', 'UW0', 'UW1', 'UW2',
+  'V', 'W', 'Y', 'Z', 'ZH',
+])
+const WAKE_WORD_SEGMENT_PATTERN = /\p{Script=Han}|[A-Za-zÀ-ÿāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜńňǹḿüÜ]+(?::[1-5]|[1-5])|[A-Za-zÀ-ÿāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜńňǹḿüÜ]+(?:['-][A-Za-z']+)*|\S+/gu
+const WAKE_WORD_NATURAL_TOKEN_PATTERN = /^(?:\p{Script=Han}|[A-Za-zÀ-ÿāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜńňǹḿüÜ]+(?::[1-5]|[1-5])|[A-Za-zÀ-ÿāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜńňǹḿüÜ]+(?:['-][A-Za-z']+)*)$/u
 
 const DEFAULTS = {
   gatewayUrl: 'http://127.0.0.1:3101',
@@ -32,6 +58,7 @@ const DEFAULTS = {
   wakeShortcut: 'CommandOrControl+Shift+Space',
   micToggleShortcut: 'CommandOrControl+Shift+M',
   wakeWordEnabled: false,
+  wakeWord: DEFAULT_WAKE_WORD,
   ...realtimeSettingsValues(),
   agentProtocol: 'none',
   backendModel: '',
@@ -52,6 +79,7 @@ const CLIENT_SETTING_KEYS = {
   wakeShortcut: 'QWEN_AUDIO_DESKTOP_WAKE_SHORTCUT',
   micToggleShortcut: 'QWEN_AUDIO_DESKTOP_MIC_TOGGLE_SHORTCUT',
   wakeWordEnabled: 'QWEN_AUDIO_WAKE_WORD_ENABLED',
+  wakeWord: 'QWEN_AUDIO_WAKE_WORD',
   language: 'QWEN_AUDIO_DESKTOP_LANGUAGE',
 }
 
@@ -174,6 +202,77 @@ function cleanWakeShortcut(value) {
 
 function cleanMicToggleShortcut(value) {
   return cleanShortcut(value, DEFAULTS.micToggleShortcut)
+}
+
+// Keep pure wake-word syntax rules here so published settings-config.mjs never
+// imports desktop-only wake-word modules (tokens/lexicon live under wake-word/).
+function splitWakeWordPhrases(value) {
+  const seen = new Set()
+  const phrases = []
+  for (const part of String(value ?? '').split(WAKE_WORD_SEPARATOR_PATTERN)) {
+    let text = part.normalize('NFC').trim().replace(/\s+/g, ' ')
+    if (text && !WAKE_WORD_RAW_LABEL_MARKER_PATTERN.test(text)) {
+      text = text.replace(WAKE_WORD_EDGE_PUNCTUATION_PATTERN, '').trim().replace(/\s+/g, ' ')
+    }
+    if (!text) continue
+    const key = text.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    phrases.push(text)
+  }
+  return phrases.length ? phrases : [DEFAULTS.wakeWord]
+}
+
+function isLikelyRawWakeWordPhrase(phrase) {
+  if (WAKE_WORD_RAW_LABEL_MARKER_PATTERN.test(phrase)) return true
+  const parts = phrase.split(/\s+/).filter(Boolean)
+  const core = parts.filter(part => (
+    !part.startsWith('@') && !part.startsWith(':') && !part.startsWith('#')
+  ))
+  if (core.length < 2) return false
+  const looksLikeToken = token => (
+    WAKE_WORD_CMU_PHONES.has(token)
+    || WAKE_WORD_INITIALS.has(token)
+    || (WAKE_WORD_TONE_MARK_PATTERN.test(token) && /^[a-zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜńňǹḿ]+$/.test(token))
+  )
+  return (
+    core.every(looksLikeToken)
+    && core.some(token => WAKE_WORD_CMU_PHONES.has(token) || WAKE_WORD_TONE_MARK_PATTERN.test(token))
+  )
+}
+
+function validateWakeWordSetting(value) {
+  const raw = String(value ?? '')
+  if (WAKE_WORD_CONTROL_PATTERN.test(raw)) {
+    throw new Error('唤醒词不能包含控制字符')
+  }
+  const phrases = splitWakeWordPhrases(raw)
+  if (phrases.length > MAX_WAKE_WORDS) {
+    throw new Error(`唤醒词数量不能超过 ${MAX_WAKE_WORDS} 个`)
+  }
+  for (const phrase of phrases) {
+    const isRaw = isLikelyRawWakeWordPhrase(phrase)
+    const maxLen = isRaw ? MAX_RAW_WAKE_WORD_LENGTH : MAX_WAKE_WORD_LENGTH
+    if (phrase.length > maxLen) {
+      throw new Error(`单个唤醒词长度不能超过 ${maxLen} 个字符`)
+    }
+    if (!isRaw) {
+      for (const segment of phrase.match(WAKE_WORD_SEGMENT_PATTERN) || []) {
+        if (!WAKE_WORD_NATURAL_TOKEN_PATTERN.test(segment)) {
+          throw new Error(`唤醒词包含不支持的字符：${segment}`)
+        }
+      }
+    }
+  }
+  return phrases.join(', ')
+}
+
+function cleanWakeWord(value) {
+  try {
+    return validateWakeWordSetting(value)
+  } catch {
+    return DEFAULTS.wakeWord
+  }
 }
 
 function encoded(value) {
@@ -307,6 +406,11 @@ export function parseSettings(content = '', fallback = {}) {
         fallback.QWEN_AUDIO_WAKE_WORD_ENABLED || '',
       ),
     ).toLowerCase() === 'true',
+    wakeWord: cleanWakeWord(configured(
+      values,
+      'QWEN_AUDIO_WAKE_WORD',
+      fallback.QWEN_AUDIO_WAKE_WORD ?? DEFAULTS.wakeWord,
+    )),
     ...parseRealtimeSettings(values, fallback),
     agentProtocol,
     backendModel: String(configured(
@@ -377,6 +481,7 @@ export function normalizeSettings(settings = {}) {
       settings.micToggleShortcut ?? DEFAULTS.micToggleShortcut,
     ),
     wakeWordEnabled: Boolean(settings.wakeWordEnabled),
+    wakeWord: validateWakeWordSetting(settings.wakeWord ?? DEFAULTS.wakeWord),
     ...realtime,
     agentProtocol,
     backendModel: String(

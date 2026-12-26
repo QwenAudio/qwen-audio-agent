@@ -11,6 +11,26 @@ function voiceReuseConfigurationError(message) {
   return new AgentError(message, { status: 422, protocol: 'acp' })
 }
 
+function parseSessionOptions(source) {
+  if (!clean(source)) return []
+  const invalid = () => new AgentError(
+    'QWEN_AUDIO_AGENT_BACKEND_SESSION_OPTIONS 必须是由非空配置 ID 和字符串或布尔值组成的 JSON 对象',
+    { status: 422, protocol: 'acp' },
+  )
+  let options
+  try {
+    options = JSON.parse(source)
+  } catch {
+    throw invalid()
+  }
+  if (!options || typeof options !== 'object' || Array.isArray(options)) throw invalid()
+  return Object.entries(options).map(([id, value]) => {
+    if (!id.trim() || id.trim() !== id) throw invalid()
+    if (typeof value !== 'boolean' && (typeof value !== 'string' || !value.trim())) throw invalid()
+    return { id, value }
+  })
+}
+
 function pickReusableProvider(providers, apiTypes) {
   for (const apiType of apiTypes) {
     const compatible = providers.filter(provider => provider.supported.includes(apiType))
@@ -70,6 +90,7 @@ export const genericAcpBackendDriver = {
     args = [],
     label,
     permissionMode,
+    sessionOptions = process.env.QWEN_AUDIO_AGENT_BACKEND_SESSION_OPTIONS,
   }) {
     const command = clean(cliPath)
     if (!command) {
@@ -81,6 +102,7 @@ export const genericAcpBackendDriver = {
     const reuse = backendVoiceReuse('acp', process.env)
     return {
       label: clean(label) || this.label,
+      extraSessionConfigOptions: parseSessionOptions(sessionOptions),
       acpConnection: processAcpConnection({
         command,
         args: Array.isArray(args) ? args.map(String) : [],

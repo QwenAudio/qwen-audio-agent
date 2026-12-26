@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 通用 ACP 后台支持通过 `QWEN_AUDIO_AGENT_BACKEND_SESSION_OPTIONS` 设置会话选项，例如降低推理强度。网关在选择模型后应用设置并检查后台回执（#652）。
+
 ## 2.3.0
 
 ### 新增功能

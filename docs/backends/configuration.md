@@ -539,6 +539,21 @@ recommended to be written as a JSON string array so that arguments containing sp
 be parsed accurately. It uses standard ACP Sessions and Gateway-provided Session MCP tools, and
 does not assume any Agent's private startup, permission, or UI capabilities.
 
+With `AGENT_PROTOCOL=acp`, you can set additional session options in `config.env`.
+For example, if the agent advertises a `thought_level` selector with a `low` value, use
+
+```dotenv
+QWEN_AUDIO_AGENT_BACKEND_SESSION_OPTIONS={"thought_level":"low"}
+```
+
+Use a JSON object with exact option IDs and either a select value ID (a string) or a
+JSON boolean for a boolean option. Leave it blank to keep the agent's defaults. The
+Gateway applies these settings after model selection for new and restored coordinator
+and project sessions. It skips values already in effect and reports an error for an
+unsupported setting or a missing confirmation. Use `QWEN_AUDIO_AGENT_BACKEND_MODEL` for
+the model. Keep mode and permission controls separate. Only configure options you trust
+and understand, since custom options can change agent behavior. Do not enter credentials.
+
 Action systems without ACP can implement `BackendPort` in a custom Node
 launcher; see the [Backend Adapter SDK](../reference/backend-adapter-sdk.md). SDK
 composition does not add an `AGENT_PROTOCOL` name or let configuration files

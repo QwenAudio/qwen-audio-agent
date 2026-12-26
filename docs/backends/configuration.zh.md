@@ -498,6 +498,19 @@ ACP_WORKSPACE=
 JSON 字符串数组，以便参数中包含空格时仍能准确解析。它使用标准 ACP Session 和
 Gateway 提供的 Session MCP 工具，不假设某个 Agent 私有的启动、权限或 UI 能力。
 
+使用 `AGENT_PROTOCOL=acp` 时，可在 `config.env` 配置额外的会话选项。例如，后台提供
+`thought_level` 且支持 `low` 时，可降低推理强度。
+
+```dotenv
+QWEN_AUDIO_AGENT_BACKEND_SESSION_OPTIONS={"thought_level":"low"}
+```
+
+填写 JSON 对象，键为后台声明的选项 ID。选择项使用精确的字符串值 ID，布尔项使用
+JSON 布尔值。留空沿用后台默认值。新建或恢复协调会话、项目会话时，网关先选模型，
+再应用额外设置。已生效的值会跳过，选项不受支持或回执未确认时会报错。
+模型请通过 `QWEN_AUDIO_AGENT_BACKEND_MODEL` 设置，模式和权限沿用原有配置入口。
+自定义选项可能改变后台行为，请只填写已了解其作用的可信选项，不要填写凭据。
+
 不提供 ACP 的办事系统可以在自定义 Node 启动器中实现 `BackendPort`，详见
 [Backend Adapter SDK](../reference/backend-adapter-sdk.zh.md)。SDK 接入不新增
 `AGENT_PROTOCOL` 名称，也不会让配置文件动态加载任意代码。

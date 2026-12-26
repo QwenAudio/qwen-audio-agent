@@ -41,6 +41,7 @@ const USER_CONFIG_TEMPLATE = [
   '# Kimi Code 可复用原生登录，或设置官方 KIMI_MODEL_* 临时模型变量',
   '# DeepSeek（Harness Developer Preview）：DEEPSEEK_API_KEY=your-key',
   '# 通用 ACP：ACP_COMMAND=your-agent，ACP_ARGS=["--acp"]',
+  '# 通用 ACP 可选会话配置：QWEN_AUDIO_AGENT_BACKEND_SESSION_OPTIONS={"thought_level":"low"}',
   '# 通用 ACP 如需额外环境变量：QWEN_AUDIO_AGENT_ACP_FORWARD_ENV=NAME_A,NAME_B',
   '# 裸 LLM（OpenAI-compatible）：AGENT_PROTOCOL=llm，并设置后台模型与 API Key',
   '# QWEN_AUDIO_AGENT_LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1',

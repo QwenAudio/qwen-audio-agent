@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { extractFile, listPackage } from '@electron/asar'
+import { waitForDesktopCommand } from './desktop-package-command.mjs'
 import { macComputerUseBundle, macComputerUseExecutable } from '../../desktop/src/computer-use-permissions.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -18,20 +19,9 @@ const environment = Object.fromEntries(Object.entries(process.env).filter(([key]
   ['path', 'systemroot', 'comspec', 'pathext', 'temp', 'tmp', 'tmpdir', 'lang'].includes(key.toLowerCase())
 )))
 
-function run(command, args, { env = environment, timeout = 180_000 } = {}) {
-  return new Promise((resolveRun, reject) => {
-    const child = spawn(command, args, { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] })
-    let output = ''
-    child.stdout.on('data', chunk => { output += chunk })
-    child.stderr.on('data', chunk => { output += chunk })
-    const timer = setTimeout(() => child.kill('SIGKILL'), timeout)
-    child.once('error', error => { clearTimeout(timer); reject(error) })
-    child.once('exit', (code, signal) => {
-      clearTimeout(timer)
-      if (code === 0) resolveRun(output.trim())
-      else reject(new Error(`Packaged desktop command failed (${signal || code}):\n${output}`))
-    })
-  })
+function run(command, args, { env = environment, ...options } = {}) {
+  const child = spawn(command, args, { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] })
+  return waitForDesktopCommand(child, options)
 }
 
 async function checkGateway(executable, archive) {
@@ -94,7 +84,10 @@ try {
       ...(process.platform === 'darwin' ? [
         '--config.mac.identity=-', '--config.mac.hardenedRuntime=false', '--config.mac.notarize=false',
       ] : []),
-    ], { env: { ...environment, CSC_IDENTITY_AUTO_DISCOVERY: 'false' } })
+    ], {
+      buildPlatform: process.platform,
+      env: { ...environment, CSC_IDENTITY_AUTO_DISCOVERY: 'false' },
+    })
     const platformDirectory = process.platform === 'darwin'
       ? `mac${process.arch === 'x64' ? '' : `-${process.arch}`}`
       : `${process.platform === 'win32' ? 'win' : 'linux'}${process.arch === 'x64' ? '' : `-${process.arch}`}-unpacked`

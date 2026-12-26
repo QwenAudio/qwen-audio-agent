@@ -532,6 +532,38 @@ async function testBrowserLanguage(context, diagnostics) {
   await finishPage(page, diagnostics)
 }
 
+async function testNarrowWebVoiceControls(context, diagnostics) {
+  for (const lang of ['zh', 'en']) {
+    const page = await preparePage(context, `?browser-smoke=video-call-header&lang=${lang}`, diagnostics)
+    await page.locator('.video-toggle').waitFor()
+    for (const width of [320, 390, 600, 601, 768, 1024]) {
+      await page.setViewportSize({ width, height: 844 })
+      const layout = await page.locator('.app > header').evaluate(header => {
+        const bar = header.getBoundingClientRect()
+        return [...header.querySelectorAll('button.voice, button.video-toggle')].map(button => {
+          const box = button.getBoundingClientRect()
+          return {
+            visible: box.width > 0 && box.height >= 44,
+            inside: box.left >= bar.left && box.right <= bar.right && box.top >= bar.top && box.bottom <= bar.bottom,
+            fits: button.scrollWidth <= button.clientWidth && button.scrollHeight <= button.clientHeight,
+          }
+        })
+      })
+      assert.equal(layout.length, 2)
+      for (const button of layout) {
+        assert.deepEqual(button, { visible: true, inside: true, fits: true }, `${lang} at ${width}px`)
+      }
+      if (width <= 600) {
+        const fits = await page.locator('.composer-row textarea').evaluate(input => (
+          input.scrollHeight <= input.clientHeight && input.clientWidth > innerWidth * 0.7
+        ))
+        assert.ok(fits, `composer placeholder: ${lang} at ${width}px`)
+      }
+    }
+    await finishPage(page, diagnostics)
+  }
+}
+
 async function testLivePlaybackPolicy(context, diagnostics) {
   for (const desktop of [false, true]) {
     const page = await preparePage(context, desktop
@@ -1380,6 +1412,7 @@ try {
   await testTaskControls(context, diagnostics)
   await testEnglishTaskPermissionLayout(context, diagnostics)
   await testBrowserLanguage(context, diagnostics)
+  await testNarrowWebVoiceControls(context, diagnostics)
   await testReconnectInterruptsPlayback(context, diagnostics)
   await testEndedTrackIsReacquired(context, diagnostics)
   await testPermissionDenied(context, diagnostics)

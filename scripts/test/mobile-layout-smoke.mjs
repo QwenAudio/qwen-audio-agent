@@ -21,7 +21,7 @@ const microphone = `<svg viewBox="0 0 24 24" aria-hidden="true">
   <path d="M6.5 11.5a5.5 5.5 0 0 0 11 0M12 17v3m-3 0h6" />
 </svg>`
 const appMarkup = (mobile = true) => `<main class="app">
-    <header>
+    <header${mobile ? '' : ' class="web-header"'}>
       <div class="brand"><span>V</span><div>qwen-audio-agent<small>REALTIME VOICE · LIVE</small></div></div>
       <a class="backend">Backend</a>
       <div class="model-status"><b>Realtime model</b><small>audio</small></div>

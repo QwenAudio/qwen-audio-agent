@@ -1527,7 +1527,7 @@ export default function App() {
     desktopOrbMode ? ' desktop-conversation-panel desktop-light-surface' : ''
   }`} data-orb-skin={desktopOrbMode ? activeOrbSkin : undefined}
     style={desktopOrbMode ? { '--orb-skin-color': spriteColor } : undefined}>
-    <header>
+    <header className={activeClientType === 'web' ? 'web-header' : undefined}>
       <div className="brand">
         {desktopOrbMode ? <span className="desktop-orb-mark" aria-hidden="true" /> : <span>V</span>}
         <div>{desktopOrbMode ? 'Qwen Audio Agent' : 'qwen-audio-agent'}<small>REALTIME VOICE · LIVE</small></div>

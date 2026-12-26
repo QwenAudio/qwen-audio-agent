@@ -1882,6 +1882,29 @@ article.user .message-body .inline-code { background: #5e44c9; color: #f0eaff; }
   .web-header + .workspace .composer-send { grid-column: -2; }
 }
 
+/* Keep the microphone orb and the composer reachable in landscape and
+   when a software keyboard reduces the viewport height. */
+@media (max-height: 560px) {
+  .web-header + .workspace { padding-block: 8px; overflow-y: auto; }
+  .web-header + .workspace .hero :is(p, h1) { display: none; }
+  .web-header + .workspace .hero .orb {
+    display: inline-grid;
+    vertical-align: middle;
+    width: 46px;
+    height: 46px;
+    margin: 0 12px 0 0;
+  }
+  .web-header + .workspace .hero .orb span { width: 18px; height: 18px; }
+  .web-header + .workspace .hero small {
+    display: inline-block;
+    vertical-align: middle;
+    max-width: calc(100% - 64px);
+    margin: 0;
+  }
+  .web-header + .workspace .messages { margin-block: 6px; padding-block: 2px; }
+  .web-header + .workspace .multimodal-composer { flex-shrink: 0; margin-bottom: 0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .orb,
   .orb::before,

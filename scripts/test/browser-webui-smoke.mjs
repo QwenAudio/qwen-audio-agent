@@ -560,6 +560,12 @@ async function testNarrowWebVoiceControls(context, diagnostics) {
         assert.ok(fits, `composer placeholder: ${lang} at ${width}px`)
       }
     }
+    for (const [width, height] of [[390, 440], [568, 320], [844, 390]]) {
+      await page.setViewportSize({ width, height })
+      const bounds = await page.locator('.composer-send').boundingBox()
+      assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= height, `send: ${lang} at ${width}x${height}`)
+      assert.equal(await page.locator('.hero .orb').isVisible(), true)
+    }
     await finishPage(page, diagnostics)
   }
 }

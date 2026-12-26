@@ -236,12 +236,14 @@ export class SkydiveInteraction {
       return
     }
 
-    if (turn?.voice && !turn.stopped) return
+    // VAD may have stopped before ASR yields any text. A question arriving
+    // in that gap still belongs to the previous instruction.
+    if (turn?.voice && (!turn.stopped || !sent)) return
     const message = completion ? skydiveCompletion(next.text) : skydiveQuestion(next.text)
     const event = completion ? 'computer_use.completion' : 'computer_use.clarification'
     // Recheck queued speech even for a correction within the same ASR turn.
     const current = () => this.active && this.lastUpdate === next && this.turn === turn && this.canSubmit(false)
-      && (!completion || turn?.sent === sent)
+      && turn?.sent === sent
     void this.requestSpeech(message, current).then(result => {
       this.logger.info(event, {
         turnId: turn?.turnId, responseId: result?.responseId,

@@ -2159,6 +2159,45 @@ test('skydive / switching off discards an outstanding verification without updat
   assert.deepEqual(f.deliveries, [])
 })
 
+test('skydive / a late clarification stays silent while the next transcript is pending', async t => {
+  const reviewing = Promise.withResolvers()
+  const verification = Promise.withResolvers()
+  const { f, actions } = await desktopIsolationHarness(t, {
+    enabled: true,
+    report() {
+      reviewing.resolve()
+      return verification.promise
+    },
+  })
+  const speak = item_id => {
+    f.emit({ type: 'input_audio_buffer.speech_started', item_id })
+    f.emit({ type: 'input_audio_buffer.speech_stopped', item_id })
+  }
+  speak('request')
+  f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'request', transcript: '打开设计稿' })
+  await reviewing.promise
+  speak('correction')
+  verification.resolve({ op: 'report', outcome: 'needs_input', text: '中文版还是英文版？' })
+  await until(() => actions.includes('stop'))
+  assert.deepEqual(f.deliveries, [])
+})
+
+test('skydive / a corrected final expires the question queued for the streaming transcript', async t => {
+  const { f, actions } = await desktopIsolationHarness(t, {
+    enabled: true,
+    report: () => ({ op: 'report', outcome: 'needs_input', text: '中文版还是英文版？' }),
+  })
+  const item_id = 'request'
+  f.emit({ type: 'input_audio_buffer.speech_started', item_id })
+  f.emit({ type: 'conversation.item.input_audio_transcription.delta', item_id, text: '打开设计稿' })
+  f.emit({ type: 'input_audio_buffer.speech_stopped', item_id })
+  await until(() => actions.includes('stop'))
+  const { shouldRespond } = f.deliveries[0].settings
+  assert.equal(shouldRespond(), true)
+  f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id, transcript: '打开英文版设计稿' })
+  assert.equal(shouldRespond(), false)
+})
+
 test('skydive / only needs_input asks the original question once and expires on new speech', async t => {
   const question = '有两份设计稿，要打开中文版还是英文版？'
   const reports = [

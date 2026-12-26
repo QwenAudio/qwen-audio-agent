@@ -54,12 +54,12 @@ model context, Task events, or logs.
   independent owners without changing GCP.
 
 The local operator can run `qwenaudio gateway pair` against a running Gateway.
-In LAN mode this issues an expiring, single-use ticket. The mobile app verifies
-the certificate fingerprint from the scanned QR for pairing and subsequent connections.
-For Tailnet and custom endpoints the command creates a browser-compatible connection code containing the exact Gateway
-endpoint and a revocable device token; the same code opens the WebUI. Device tokens are persisted
-only as SHA-256 hashes and plaintext credentials are shown once; a native remote Client does not need
-an HTTPS token exchange. The browser shell exchanges its fragment token for an HttpOnly cookie.
+In LAN mode this issues an expiring, single-use ticket. The mobile app exchanges it for a device
+token over HTTPS and verifies the scanned certificate fingerprint during pairing and on subsequent connections.
+For Tailnet and custom HTTPS endpoints the command creates a direct connection code containing
+the Gateway endpoint and a revocable device token. This code can also open the WebUI.
+Native clients using a direct code skip the HTTPS token exchange. The Gateway stores only
+SHA-256 hashes of device tokens and displays plaintext credentials once. The browser shell exchanges its fragment token for an HttpOnly cookie.
 Local management endpoints list and revoke devices.
 
 Host-management requests, including endpoint publication, device credential

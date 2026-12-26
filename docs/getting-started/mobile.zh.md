@@ -19,32 +19,17 @@ iPhone 真机测试需使用 Xcode 与开发签名。当前没有应用商店正
 
 ## 连接
 
-1. 在电脑和手机上安装官方 Tailscale，登录同一 Tailnet，然后在电脑上启动：
+1. 手机与电脑在同一个可信 Wi-Fi 下时，在电脑上运行 `qwenaudio gateway --lan`。
+   跨网络使用时，可以在两台设备上安装 Tailscale，加入同一 Tailnet 后运行 `qwenaudio gateway --tailnet`。
+2. 在电脑的另一个终端运行 `qwenaudio gateway pair`，用手机扫码或粘贴连接码。每台设备分别生成一个连接码。
+   如果使用自有 HTTPS 反向代理，运行 `qwenaudio gateway pair --endpoint https://voice.example.com`，将示例地址换成自己的地址。
+3. 首次通话时允许麦克风权限。以后会自动重连。若其他客户端正在使用，移动端会先请求接管确认。
 
-   ```bash
-   qwenaudio gateway --tailnet
-   ```
+局域网配对码有时效且只能用一次。手机通过 HTTPS 兑换设备令牌，配对和后续连接都会校验扫码获得的证书指纹。
+Tailnet 和自有 HTTPS 入口的直连码已包含设备令牌。旧版 HTTP 配置需更新客户端后重新扫码。
 
-   服务器也可以自行配置带可信证书的 HTTPS 反向代理；代理在另一台机器时，Gateway
-   使用 `--lan` 启动。
-2. 在电脑的另一个终端生成连接码：
-
-   ```bash
-   qwenaudio gateway pair
-   ```
-
-   使用反向代理时执行 `qwenaudio gateway pair --endpoint https://voice.example.com`。
-
-   移动端扫描二维码或粘贴连接码；桌面版也可以使用同一个连接码。
-3. 首次通话时允许麦克风权限。以后会自动重连；若其他客户端正在使用，移动端会先请求
-   接管确认。
-
-连接码包含独立、可撤销的设备凭据，只在网关主机显示一次；移动端导入后直接通过同一条
-WSS 完成认证与业务，不再调用 HTTPS 配对接口。使用
-`qwenaudio gateway devices` 查看设备，使用 `qwenaudio gateway revoke <设备 ID>` 撤销。
-Private Tailnet 地址只在同一 Tailnet 内可达；使用外部 HTTPS Endpoint 时由用户负责证书、
-反向代理和防火墙。所有方式共用同一套配对与客户端协议。底层机制和高级排障见
-[远程访问安全](../operations/remote-access.zh.md)。
+使用 `qwenaudio gateway devices` 查看设备，使用 `qwenaudio gateway revoke <设备 ID>` 撤销访问。
+地址配置和排障见[远程连接与配对](../operations/remote-access.zh.md)。
 
 ## 开发构建
 
@@ -57,8 +42,7 @@ npm run mobile:android
 ```
 
 iOS 构建需要完整 Xcode；Android 构建需要 JDK 21 和 Android SDK。`mobile:sync` 会先构建
-本地 Web 资源，再同步到 Capacitor 原生工程。公网 Gateway 地址必须是 HTTPS；显式 LAN
-连接允许使用带 Token 的 `ws://局域网IP`。
+本地 Web 资源，再同步到 Capacitor 原生工程。移动端连接 Gateway 需要 HTTPS/WSS，局域网也一样。
 
 内置 Web 资源在 iOS 使用固定本地 Origin `capacitor://qwaudio.local`
 （`iosScheme: "capacitor"`），Android 使用 `https://qwaudio.local`。WKWebView 无法将

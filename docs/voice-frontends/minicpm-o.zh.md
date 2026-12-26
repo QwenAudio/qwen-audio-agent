@@ -42,6 +42,9 @@ JPEG 帧，并在下一批一秒音频的 `input.append` 中作为 `video_frames
 `mode=audio` 地址时，Gateway 不协商 `input.image_buffer`，客户端不会展示不可用的
 摄像头控制。
 
+WebUI 在视频端点下显示 **Video · Audio**，音频端点下显示 **Audio**。
+两个端点都不支持文字消息和附件，界面会隐藏输入框。
+
 MiniCPM-o 当前公开的 Realtime 协议没有定义对话项、结构化 Function Call、客户端主动
 触发回复或输入转写事件。因此该接入聚焦实时语音对话；文字输入、历史转写恢复、
 主动播报、记忆写入和后台 Agent 工具在此 Provider 下暂不可用。客户端能够获得的内容

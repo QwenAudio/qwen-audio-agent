@@ -422,6 +422,20 @@ test('collection blocks vehicle side effects and late calls while the merged res
   assert.equal(h.frontends.length, 1, 'collection uses the same central connection')
 })
 
+test('a muted client cannot create a typed turn on a voice-only transport before connecting', async t => {
+  const h = harness(t)
+  h.provider.modelProfile = REALTIME_PROVIDERS['minicpm-o'].modelProfile
+  h.runtime.start()
+  h.send({ type: Input.CONNECT, inputEnabled: false, outputEnabled: false })
+  await tick()
+  assert.equal(h.frontends.length, 0)
+  h.send({ type: Input.TEXT_MESSAGE, text: 'unsupported' })
+  await tick()
+  assert.ok(h.events.some(event => event.type === 'error' && event.message.includes('麦克风')))
+  assert.equal(h.events.some(event => event.type === 'turn.started' || event.type === 'transcript.final'), false)
+  assert.equal(h.frontends.length, 0)
+})
+
 test('muted clients receive assistant text without waiting for an impossible playback receipt', async t => {
   const h = harness(t)
   h.runtime.start()

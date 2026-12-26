@@ -681,6 +681,7 @@ export function createRealtimeSessionRuntime({
       emit(event)
     },
     getFrontend: () => realtimeSession.frontend,
+    getModelProfile: () => realtimeSession.provider()?.modelProfile?.(),
     ensureFrontend: () => realtimeSession.ensure(),
     submitUserInput: async (parts, context) => {
       const frontend = realtimeSession.frontend

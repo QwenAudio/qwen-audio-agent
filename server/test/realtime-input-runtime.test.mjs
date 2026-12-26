@@ -57,8 +57,20 @@ function harness({ responseOutcome, submitUserInput, conversationSync } = {}) {
     onSpeechStopped: fields => speechStops.push(fields),
     createInputTurnId: () => 'text-1',
   })
-  return { runtime, turns, events, records, calls, speechStarts, speechStops }
+  return { runtime, turns, events, records, calls, speechStarts, speechStops, frontend }
 }
+
+test('rejects typed input before recording a turn or interrupting an audio-only transport', () => {
+  const { runtime, turns, events, records, calls, frontend } = harness()
+  frontend.modelCapabilities = { textInput: true, audioInput: true }
+  frontend.transportCapabilities = { textInput: false, audioInput: true }
+  runtime.submit({ text: '你好' })
+  assert.deepEqual(events.map(event => event.type), ['error'])
+  assert.match(events[0].message, /麦克风/)
+  assert.equal(turns.current().turnId, '')
+  assert.deepEqual(records, [])
+  assert.deepEqual(calls, [])
+})
 
 test('a client-owned input handler receives registered input after the visible user turn', async () => {
   const submitted = []

@@ -47,6 +47,10 @@ holds only the latest JPEG frame and adds it to the next one-second audio
 does not negotiate `input.image_buffer`, so clients cannot accidentally present
 an unsupported camera control.
 
+WebUI shows **Video · Audio** for the video endpoint and **Audio** for the audio
+endpoint. Neither endpoint accepts typed messages or file uploads, so the
+composer is hidden for both.
+
 MiniCPM-o's public Realtime protocol does not currently define conversation items, structured
 function-call events, client-triggered responses, or input transcription events. This integration
 therefore focuses on realtime voice conversation. Typed input, restored transcript history,

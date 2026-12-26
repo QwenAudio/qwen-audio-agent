@@ -19,6 +19,7 @@ export function createWebRetrieval({
     searchProvider: searchProvider === undefined
       ? createWebSearchProvider({
           webSearchProvider: config.provider,
+          webSearchContextDev: config.contextDev,
           webSearchMcpUrl: config.mcpUrl,
           webSearchMcpToken: config.mcpToken,
           webSearchMcpTool: config.mcpTool,

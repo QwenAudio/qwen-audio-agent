@@ -9,6 +9,7 @@ function clock(start = 1) {
   let nextId = 0
   const timers = []
   const setTimer = (callback, delay) => {
+    assert.ok(delay <= 2_147_483_647, `setTimeout delay overflows: ${delay} ms`)
     const timer = {
       id: ++nextId,
       at: now + delay,
@@ -108,6 +109,19 @@ test('coalesces Agent message chunks and first speaks after one minute', async (
     /阶段性更新，不是最终结果/,
   )
   testHarness.manager.close()
+})
+
+test('waits for the full interval across the Node timer limit without announcing early', async t => {
+  const intervalMs = 30 * 24 * 60 * 60 * 1000
+  const { manager, calls, advance } = harness({ intervalMs })
+  t.after(() => manager.close())
+  manager.offer({ taskId: 'task_1', message: '正在整理' })
+
+  await advance(intervalMs - 1)
+  assert.equal(calls.length, 0)
+  await advance(1)
+  assert.equal(calls.length, 1)
+  assert.match(calls[0][0], /正在整理/)
 })
 
 test('applies a session-wide one-minute interval across concurrent tasks', async () => {

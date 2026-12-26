@@ -1,10 +1,14 @@
 import { McpWebSearchProvider } from './mcp.mjs'
 import { BingWebSearchProvider } from './bing.mjs'
+import { ContextDevWebSearchProvider } from './contextdev.mjs'
 import { So360WebSearchProvider } from './so360.mjs'
 
 export function createWebSearchProvider(config, options = {}) {
   const provider = String(config?.webSearchProvider || 'none').toLowerCase()
   if (provider === 'none') return null
+  if (provider === 'contextdev') {
+    return new ContextDevWebSearchProvider({ ...config.webSearchContextDev, ...options })
+  }
   if (provider === 'bing') {
     return new BingWebSearchProvider(options)
   }

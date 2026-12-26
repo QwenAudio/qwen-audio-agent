@@ -21,6 +21,8 @@
 
 ## News
 
+- **2026-12-26 · [v2.3.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v2.3.0)**
+  🖥️ macOS 桌面端新增 [Skydive](https://github.com/QwenAudio/qwen-audio-agent/blob/main/docs/desktop/dual-brain.zh.md)，用语音操作电脑、标注屏幕，执行中也能随时改口。🎙️ 语音前台新增 Gemini 4 Live 和豆包 Seed Realtime 1.0（仅音频）。
 - **2026-12-06 · [v2.2.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v2.2.0)**
   🎙️ 接入 GPT Live 与 Qwen Audio 3.1 Live，原生任务委派复用后台 Agent；🚘 座舱示例新增四音区交互模拟；🎵 新增[音乐助手示例](https://github.com/QwenAudio/qwen-audio-agent/blob/main/examples/music-assistant/README_ZH.md)。
 - **2026-11-10 · [v2.1.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v2.1.0)**
@@ -123,6 +125,7 @@
 | --- | --- | --- | --- |
 | 无 | N/A | 仅前台模式，无需后台配置 | ★★★★★ |
 | 裸 LLM | 内置 Chat Completions | OpenAI-compatible API Key、URL 与模型 | 实验性 |
+| [Skydive](https://github.com/QwenAudio/qwen-audio-agent/blob/main/docs/desktop/dual-brain.zh.md) | macOS 桌面端内置 | Qwen Audio Realtime + 视觉模型 API Key | — |
 | Qwen Code | 原生 ACP | 支持一键安装，需用户配置 | ★★★★★ |
 | OpenCode | 原生 ACP | 支持一键安装和百炼配置 | ★★★★★ |
 | OpenClaw | 内置 ACP 桥接 | 支持一键安装和百炼配置 | ★★★★★ |
@@ -141,6 +144,16 @@
 推荐集成，四星表示正在开发或尚未完成同等范围验证。
 详细配置和能力边界见[后台 Agent 文档](docs/backends/overview.zh.md)与
 [配置说明](docs/configuration.zh.md)。
+
+### 用语音操作 Mac
+
+在 macOS 桌面端使用内置 Gateway，将语音前台设为 **Qwen Audio Realtime**，在「设置 → 后台 Agent」选择 **Skydive**，配置视觉模型，并为应用开启麦克风、屏幕录制和辅助功能权限。
+
+试着说「打开浏览器，搜索南京大学」，也可以中途改口「换成东南大学」。看到搜索结果后，说「帮我框出官网链接」。标注不会修改网页。
+
+执行时按 `⌘⇧Esc` 可紧急停止并退出 Skydive。
+
+> Skydive 默认关闭。启用后，主屏截图和近期转写会发送到你配置的视觉服务，闲聊时也可能触发。请先移开敏感内容。
 
 ## 安装
 

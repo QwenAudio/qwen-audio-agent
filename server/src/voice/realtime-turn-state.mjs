@@ -173,6 +173,12 @@ export class RealtimeTurnState {
   }
 
   advanceBoundary() {
+    // A boundary (interrupt, mute, close) ends whatever the user was waiting
+    // for, including a typed turn whose reply has not started. That typed
+    // request then settles as cancelled, which is neither a started response
+    // nor a failure, so nothing else would release its ownership and later
+    // speech would be dropped silently.
+    this.manualInputGeneration = null
     this.turnGeneration = ++this.turnSequence
     this.committedTurnGeneration = this.turnGeneration
     this.boundaryGeneration = this.turnGeneration

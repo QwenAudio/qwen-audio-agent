@@ -458,7 +458,7 @@ export function helpText() {
     '  --backend-permission-mode MODE  native（默认）或 full（最高权限）',
     '  --backend-url URL      后台 Server 地址',
     '  --backend-agent ID     指定协调 Agent',
-    '  --lan                  监听局域网并自动发布 ws://局域网IP:端口',
+    '  --lan                  在局域网提供 HTTPS/WSS，使用 gateway pair 生成配对码',
     '  --webrtc               额外开启 WebRTC，保留 WSS；先 npm install -g qwen-audio-agent-webrtc',
     '                         用于 gateway run/install；也可设置 QWAUDIO_WEBRTC_ENABLED=1',
     '  --tailnet              通过系统 Tailscale Serve 发布到私有 Tailnet',

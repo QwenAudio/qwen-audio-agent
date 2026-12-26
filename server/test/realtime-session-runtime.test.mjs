@@ -1933,9 +1933,9 @@ async function desktopIsolationHarness(t, {
 function assertComputerUpdates(deliveries, expected) {
   assert.deepEqual(deliveries.map(d => d.text), expected.map(([kind, text]) =>
     `<computer_update>${JSON.stringify({ kind, text })}</computer_update>`))
-  for (const { origin, settings } of deliveries) {
+  for (const [index, { origin, settings }] of deliveries.entries()) {
     assert.equal(origin, 'agent')
-    assert.equal(settings.route, 'context')
+    assert.equal(settings.route, expected[index][2] ?? 'context')
     assert.equal(settings.contextTiming, 'immediate')
     assert.equal(settings.injectContext, true)
     assert.equal(settings.allowTools, false)
@@ -1969,17 +1969,21 @@ test('desktop computer mode routes ASR to the controller, suppresses images and 
   speak('first')
   const cancels = f.cancels
   await until(() => ops.includes('stop'))
-  assertComputerUpdates(f.deliveries, [['completed', 'verified']])
+  assertComputerUpdates(f.deliveries, [['completed', 'verified', 'respond']])
+  const queued = f.deliveries[0].settings.shouldRespond
+  assert.equal(queued(), true)
   assert.equal(f.updates.length, initialUpdates, 'turns and execution phases must not refresh the session prompt')
   assert.equal(f.cancels, cancels)
   const captures = ops.length
   f.emit({ type: 'input_audio_buffer.speech_started', item_id: 'status' })
+  assert.equal(queued(), false)
   f.emit({ type: 'input_audio_buffer.speech_stopped', item_id: 'status' })
   f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'status', transcript: '现在做到哪了？' })
   await tick()
   assert.equal(ops.length, captures)
   assert.equal(f.updates.length, initialUpdates)
   assert.equal(f.deliveries.length, 1, 'asking for status must not reinject the last result')
+  assert.equal(queued(), false)
   h.send({ type: Input.INPUT_MUTE })
   h.send({ type: Input.INPUT_UNMUTE })
   speak('followup')
@@ -2054,7 +2058,7 @@ test('skydive / an early final waits for VAD validation, while ASR without VAD s
   assert.equal(actions.filter(op => op === 'click').length, 1)
 })
 
-test('skydive / repeated plans across checks send one summary and a final result as silent context', async t => {
+test('skydive / repeated plans send one silent summary and only the verified result requests speech', async t => {
   const summary = '已找到设计稿。'
   const result = '设计稿已打开。'
   const reports = [
@@ -2068,9 +2072,62 @@ test('skydive / repeated plans across checks send one summary and a final result
   h.send({ type: Input.TEXT_MESSAGE, text: '打开设计稿' })
   await until(() => actions.includes('stop'))
   assert.equal(reports.length, 0)
-  assertComputerUpdates(f.deliveries, [['progress', summary], ['completed', result]])
+  assertComputerUpdates(f.deliveries, [['progress', summary], ['completed', result, 'respond']])
+  const { instructions, shouldRespond } = f.deliveries[1].settings
+  assert.match(instructions, /一句/)
+  assert.ok(!instructions.includes(result))
+  assert.equal(shouldRespond(), true)
   assert.equal(f.updates.length, initialUpdates)
   assert.deepEqual(f.nativeUpdates, [])
+  mode(false)
+  assert.equal(shouldRespond(), false)
+})
+
+test('skydive / a final fast idle keeps the verified result silent even after an action', async t => {
+  const { h, f, actions } = await desktopIsolationHarness(t, {
+    enabled: true,
+    fast: ({ steps }) => steps.length ? { op: 'idle' } : { op: 'click', x: 6, y: 8 },
+  })
+  h.send({ type: Input.TEXT_MESSAGE, text: '打开文件' })
+  await until(() => actions.includes('stop'))
+  assert.ok(actions.includes('click'))
+  assertComputerUpdates(f.deliveries, [['completed', 'verified']])
+})
+
+for (const waitingForASR of [false, true]) {
+  test('skydive / a result stays silent during ' + (waitingForASR ? 'pending ASR' : 'new speech'), async t => {
+    const verification = Promise.withResolvers()
+    const reviewing = Promise.withResolvers()
+    const { f, mode, actions } = await desktopIsolationHarness(t, {
+      report() {
+        reviewing.resolve()
+        return verification.promise
+      },
+    })
+    mode(true)
+    f.emit({ type: 'input_audio_buffer.speech_started', item_id: 'first' })
+    f.emit({ type: 'input_audio_buffer.speech_stopped', item_id: 'first' })
+    f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'first', transcript: '打开文件' })
+    await reviewing.promise
+    f.emit({ type: 'input_audio_buffer.speech_started', item_id: 'next' })
+    if (waitingForASR) f.emit({ type: 'input_audio_buffer.speech_stopped', item_id: 'next' })
+    verification.resolve({ op: 'report', outcome: 'completed', text: '文件已打开。' })
+    await until(() => actions.includes('stop'))
+    assertComputerUpdates(f.deliveries, [['completed', '文件已打开。']])
+  })
+}
+
+test('skydive / a new typed instruction expires a queued completion even with an identical result', async t => {
+  const { h, f, mode } = await desktopIsolationHarness(t)
+  mode(true)
+  h.send({ type: Input.TEXT_MESSAGE, text: '打开文件' })
+  await until(() => f.deliveries.length === 1)
+  const previous = f.deliveries[0].settings.shouldRespond
+  assert.equal(previous(), true)
+  h.send({ type: Input.TEXT_MESSAGE, text: '再打开第二个文件' })
+  await until(() => f.deliveries.length === 2)
+  assert.equal(previous(), false)
+  assert.equal(f.deliveries[1].settings.shouldRespond(), true)
 })
 
 test('skydive / a failed verification writes only a safe description into context', async t => {
@@ -2342,4 +2399,98 @@ test('skydive isolation / muted audio without a VAD start is not treated as a ty
   h.send({ type: Input.TEXT_MESSAGE, text: 'click' })
   await until(() => actions.includes('stop'))
   assert.equal(actions.filter(op => op === 'click').length, 1)
+})
+
+// Typed input whose request stays pending until the test settles it, like a
+// provider request that has not started its response yet.
+function deferredTypedInput(f) {
+  const requests = []
+  f.sendUserInput = (parts, context) => new Promise((resolve, reject) => {
+    requests.push({ parts, context, resolve, reject })
+  })
+  return requests
+}
+
+const speechAccepted = (h, f, itemId) => {
+  const before = h.events.filter(event => event.type === 'turn.started').length
+  f.emit({ type: 'input_audio_buffer.speech_started', item_id: itemId })
+  const accepted = h.events.filter(event => event.type === 'turn.started').length > before
+  f.emit({ type: 'input_audio_buffer.speech_stopped', item_id: itemId })
+  return accepted
+}
+
+test('stopping a typed turn before its reply starts lets the next spoken turn through', async t => {
+  const h = harness(t)
+  const f = await h.connect()
+  const requests = deferredTypedInput(f)
+  h.send({ type: Input.TEXT_MESSAGE, text: '帮我查一下明天天气' })
+  await until(() => requests.length === 1)
+  assert.equal(speechAccepted(h, f, 'voice-while-typed'), false, 'typed turn still owns the input')
+
+  h.send({ type: Input.INTERRUPT })
+  // The cancelled request settles later; speech right after stop must already work.
+  assert.equal(speechAccepted(h, f, 'voice-right-after-stop'), true)
+  requests[0].resolve({ cancelled: true })
+  await tick()
+  assert.equal(speechAccepted(h, f, 'voice-after-settlement'), true)
+})
+
+test('stopping a typed turn while its reply is speaking still lets the next spoken turn through', async t => {
+  const h = harness(t)
+  const f = await h.connect()
+  h.send({ type: Input.TEXT_MESSAGE, text: '帮我查一下明天天气' })
+  await until(() => f.inputs.length === 1)
+  f.emit({ type: 'response.created', response: { id: 'typed-1' }, __voiceContext: f.inputs[0].context })
+  f.emit({ type: 'response.audio.delta', response_id: 'typed-1', delta: 'AAA=' })
+  h.send({ type: Input.INTERRUPT })
+  f.emit({ type: 'response.done', response: { id: 'typed-1', status: 'cancelled' } })
+  await tick()
+  assert.equal(speechAccepted(h, f, 'voice-after-stop'), true)
+})
+
+for (const outcome of ['cancelled', 'timedOut', 'failed']) {
+  test(`a stopped typed turn settling late (${outcome}) does not release the next typed turn`, async t => {
+    const h = harness(t)
+    const f = await h.connect()
+    const requests = deferredTypedInput(f)
+    h.send({ type: Input.TEXT_MESSAGE, text: '帮我查一下明天天气' })
+    await until(() => requests.length === 1)
+    h.send({ type: Input.INTERRUPT })
+    h.send({ type: Input.TEXT_MESSAGE, text: '换成查后天的' })
+    await until(() => requests.length === 2)
+
+    if (outcome === 'failed') requests[0].reject(new Error('late failure of typed #1'))
+    else requests[0].resolve({ [outcome]: true })
+    await tick()
+    assert.equal(speechAccepted(h, f, 'voice-after-settlement'), false, 'typed #2 still owns the input')
+
+    f.emit({ type: 'response.created', response: { id: 'typed-2' }, __voiceContext: requests[1].context })
+    assert.equal(speechAccepted(h, f, 'voice-after-typed-2-reply'), true)
+  })
+}
+
+test('muting and unmuting after a typed turn that never replied lets the next spoken turn through', async t => {
+  const h = harness(t)
+  const f = await h.connect()
+  const requests = deferredTypedInput(f)
+  h.send({ type: Input.TEXT_MESSAGE, text: '帮我查一下明天天气' })
+  await until(() => requests.length === 1)
+  h.send({ type: Input.MUTE })
+  h.send({ type: Input.UNMUTE })
+  await until(() => h.runtime.status().state === 'connected')
+  const current = h.frontends.at(-1)
+  assert.equal(speechAccepted(h, current, 'voice-after-unmute'), true)
+})
+
+test('switching to external input interrupts a pending typed turn and releases it', async t => {
+  const h = harness(t)
+  const f = await h.connect()
+  const requests = deferredTypedInput(f)
+  h.send({ type: Input.TEXT_MESSAGE, text: '帮我查一下明天天气' })
+  await until(() => requests.length === 1)
+  h.runtime.setExternalInput(true)
+  h.runtime.setExternalInput(false)
+  requests[0].resolve({ cancelled: true })
+  await tick()
+  assert.equal(speechAccepted(h, f, 'voice-after-external-input'), true)
 })

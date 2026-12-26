@@ -45,10 +45,10 @@ Gateway 访问认证与 GCP 明确分层。访问凭据在 `session.hello` 之�
 - 一个配置密钥映射一个用户；可选的 `QWEN_AUDIO_AGENT_ACCESS_KEYS` JSON 数组可把不同密钥映射到不同用户，而无需修改 GCP。
 
 本机操作者可对运行中的 Gateway 执行 `qwenaudio gateway pair`。局域网模式生成有时效的一次性配对码，
-手机 App 在配对与后续连接时验证扫码获得的证书指纹。Tailnet 和自有 HTTPS 入口生成一个包含准确
+手机 App 通过 HTTPS 兑换设备令牌，在配对与后续连接时验证扫码获得的证书指纹。Tailnet 和自有 HTTPS 入口生成一个包含准确
 Gateway 地址与可撤销设备令牌、并可直接打开 WebUI 的短浏览器兼容连接码。
-设备令牌只以 SHA-256 摘要持久化，明文凭据只显示一次；原生远程 Client 不需要再通过
-HTTPS 换取 Token。浏览器扫码页仅把 fragment 中的 Token 换成 HttpOnly Cookie。本机管理
+设备令牌只以 SHA-256 摘要持久化，明文凭据只显示一次。使用直连码的原生 Client 无需再通过
+HTTPS 换取令牌。浏览器扫码页仅把 fragment 中的 Token 换成 HttpOnly Cookie。本机管理
 接口可列出和撤销设备。
 
 端点发布、设备连接码签发与设备管理等 Host 管理请求不属于交互式 GCP Session。

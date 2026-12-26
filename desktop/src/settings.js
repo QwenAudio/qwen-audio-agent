@@ -300,7 +300,7 @@ function capturedWakeShortcut(event) {
 function renderMicToggleShortcutStatus(registered) {
   recordMicToggleShortcut.classList.toggle('invalid', registered === false)
   recordMicToggleShortcut.title = registered === false
-    ? t('这个语音开关快捷键已被其他应用占用，点击重新设置')
+    ? t('这个麦克风快捷键已被其他应用占用，点击重新设置')
     : t('点击后按下新的快捷键')
 }
 
@@ -384,7 +384,7 @@ recordMicToggleShortcut.addEventListener('click', async () => {
     renderMicToggleShortcut()
     updateApplyState()
   } catch (error) {
-    showMessage(friendlyError(error, t('无法开始录制语音开关快捷键')), 'error')
+    showMessage(friendlyError(error, t('无法开始录制麦克风快捷键')), 'error')
   }
 })
 
@@ -1942,7 +1942,7 @@ form.addEventListener('submit', async event => {
       String(error?.message || '').includes('快捷键')
       && String(error?.message || '').includes('占用')
     ) {
-      if (String(error.message).includes('语音开关快捷键')) {
+      if (String(error.message).includes('麦克风快捷键')) {
         renderMicToggleShortcutStatus(false)
       } else {
         renderWakeShortcutStatus(false)

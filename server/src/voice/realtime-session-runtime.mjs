@@ -399,10 +399,10 @@ export function createRealtimeSessionRuntime({
           announcements.flush()
         }
       },
-      ask: ({ text, instructions }, current) => agentDeliveries.deliver({
+      requestSpeech: ({ text, instructions, contextTiming }, current) => agentDeliveries.deliver({
         mode: 'respond', origin: 'agent', text,
         correlation: { turnId: gatewayTurnId() },
-        presentation: { instructions, allowTools: false },
+        presentation: { instructions, contextTiming, allowTools: false },
       }, { shouldDeliver: () => current() && !turns.userSpeaking }),
       onError: error => emit({ type: GatewayServerEvent.ERROR, message: error.message }),
       onSettled: () => sleepController?.recordActivity(),

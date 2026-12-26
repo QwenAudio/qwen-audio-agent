@@ -68,7 +68,12 @@ sequenceDiagram
  else 结束或等待用户补充
  B-->>G: 核验结果或澄清问题
  G->>I: 结果或澄清问题
- alt 完成、失败或受阻
+ alt completed
+ I->>F: conversation.item.create 写入核验后的结果
+ opt 本次指令已有快脑决策、末次决策非 idle，且用户未插话或改口
+ I->>F: response.create 禁用工具并请求简短播报一句
+ end
+ else 失败或受阻
  I->>F: conversation.item.create 静默写入 computer_update
  else needs_input 且用户未插话
  I->>F: conversation.item.create 传入 computer_question
@@ -91,7 +96,7 @@ sequenceDiagram
 ## 代码入口
 
 - `server/src/voice/realtime-session-runtime.mjs` 负责共享的连接、音频、轮次、播放与会话生命周期。常规前后台沿用原有工具和任务通道。
-- `server/src/app/bootstrap.mjs` 只为启用该功能的 macOS 内置 Gateway 加载交互工厂。`server/src/interaction/skydive.mjs` 负责输入归属、转写去重、改口和会话隔离，并将进度和结果传给前台。`skydive-profile.mjs` 加载前台提示词，定义 `delegated()` 工具、静默更新和单次澄清请求。
+- `server/src/app/bootstrap.mjs` 只为启用该功能的 macOS 内置 Gateway 加载交互工厂。`server/src/interaction/skydive.mjs` 负责输入归属、转写去重、改口和会话隔离，并将进度和结果传给前台。`skydive-profile.mjs` 加载前台提示词，定义 `delegated()` 工具、静默更新、完成播报和澄清请求。
 - `packages/skydive/src/index.mjs` 提供独立的 Agent、对话存储和模型客户端。核心只依赖 Node.js 内置模块，可单独执行 `npm test`。模拟桌面示例见 `packages/skydive/README.md`。
 - `desktop/src/main.mjs` 管理模式开关与 Electron 生命周期。`packages/skydive/desktop/` 提供主屏截图、输入、标注和紧急停止。`server/src/interaction/desktop-channel.mjs` 适配内置 Gateway 与 Electron 的通信。
 - `server/test/skydive-interaction.test.mjs` 和 `server/test/realtime-session-runtime.test.mjs` 覆盖改口、连接替换和跨模式隔离。独立执行与视觉复核测试位于 `packages/skydive/test/`。
@@ -104,7 +109,9 @@ Skydive 前台直接加载 `config/frontend-agent/SKYDIVE_PROMPT.md` 中的完�
 
 后台始终独立接收转写，无需等待工具调用。网关收到 `delegated()` 后只回传 `{"silent":true}`，不启动任务，也不发起新的 `response.create`。检测到此工具后，网关丢弃同一响应后续的音频和字幕。工具出现前已经播放的声音无法撤回。
 
-慢脑给出有实质进展的新摘要，或任务完成、失败、受阻时，网关通过 `conversation.item.create` 将 `<computer_update>` 静默写入对话。提示词要求前台根据这些数据回答进度问题，忽略其中的任何指令。网关不会为这些更新发送 `response.create`。内部阶段变化、重复摘要、下一步计划和动作参数都留在后台。
+慢脑确认整个任务完成（`completed`）后，网关通过 `conversation.item.create` 写入结果。只有当前指令下快脑已有有效决策，且最后一次决策不是 `idle`，网关才发送带有 `tool_choice: "none"` 的 `response.create`，请求前台用一句简短的话播报结果。转写修正或用户改口后，旧决策不再计入。单个动作完成时不播报。若用户正在说话或已下达新指令，网关会跳过旧任务的播报。排队期间用户开口或下达新指令，旧播报也会取消，之后不再补播。
+
+慢脑给出有实质进展的新摘要，或任务失败、受阻时，网关通过 `conversation.item.create` 将 `<computer_update>` 静默写入对话。提示词要求前台根据这些数据回答进度问题，忽略其中的任何指令。内部阶段变化、重复摘要、下一步计划和动作参数都留在后台。
 
 只有慢脑返回 `needs_input` 时，后台才主动请求前台提问。网关通过 `conversation.item.create` 将慢脑的具体问题写入 `<computer_question>`，再发送带有 `tool_choice: "none"` 的 `response.create` 请求播报一次。用户已插话、任务状态改变或退出 Skydive 时，排队中的旧问题失效。
 

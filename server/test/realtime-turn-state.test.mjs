@@ -144,3 +144,35 @@ test('interrupt and close advance the stale-event boundary', () => {
   assert.equal(turns.isInputInvalid('item-1'), false)
   assert.equal(turns.committedTurnGeneration, 3)
 })
+
+test('a boundary releases manual ownership so later speech is accepted', () => {
+  const turns = state()
+  turns.beginManual('text-1')
+  assert.equal(turns.beginVoice('blocked').accepted, false)
+
+  turns.advanceBoundary()
+  assert.equal(turns.manualInputGeneration, null)
+  assert.equal(turns.beginVoice('after-stop').accepted, true)
+})
+
+test('a late settlement of a stopped typed turn does not release a newer typed turn', () => {
+  const turns = state()
+  const first = turns.beginManual('text-1').context
+  turns.advanceBoundary()
+  const second = turns.beginManual('text-2').context
+
+  assert.equal(turns.failManualInput(first), false)
+  assert.equal(turns.finishManualResponse(first), false)
+  assert.equal(turns.manualInputGeneration, second.turnGeneration)
+  assert.equal(turns.beginVoice('during-text-2').accepted, false)
+
+  assert.equal(turns.finishManualResponse(second), true)
+  assert.equal(turns.beginVoice('after-text-2').accepted, true)
+})
+
+test('close releases manual ownership together with the boundary', () => {
+  const turns = state()
+  turns.beginManual('text-1')
+  turns.close()
+  assert.equal(turns.manualInputGeneration, null)
+})

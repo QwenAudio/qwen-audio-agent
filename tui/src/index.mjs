@@ -44,6 +44,7 @@ import {
 import {
   inputPartsFromText,
 } from './input-parts.mjs'
+import { sendTerminalInput, voiceOnlyInput } from './terminal-input.mjs'
 import { executePermissionCommand, isExitCommand, nativeTaskCompletionText, permissionCommandHint } from './terminal-commands.mjs'
 
 const ANSI = {
@@ -158,6 +159,7 @@ export async function runTui(options = parseArguments(process.argv.slice(2))) {
   const tlsOptions = await options.gatewayTransport?.getTlsOptions() || {}
 
   let headers = cookie ? { Cookie: cookie } : {}
+  let inputHealth = health
   let inputSampleRate = health.realtimeInputSampleRate || 16000
   let muted = false
   let closed = false
@@ -185,6 +187,7 @@ export async function runTui(options = parseArguments(process.argv.slice(2))) {
   const transcriptRenderer = createPersistentTerminalRenderer({
     onLine: value => handleTerminalLine(value),
     onPaste: async value => {
+      if (voiceOnlyInput(inputHealth)) return value
       const parts = await inputPartsFromText(value, [], {
         attachmentOffset: stagedInputParts.length,
       })
@@ -380,14 +383,7 @@ export async function runTui(options = parseArguments(process.argv.slice(2))) {
     const referencedParts = stagedInputParts.filter(part => (
       text.includes(String(part?.source?.text?.value || ''))
     ))
-    const parts = await inputPartsFromText(text, referencedParts)
-    if (socket?.readyState !== WebSocket.OPEN) {
-      throw new Error('Gateway 尚未连接')
-    }
-    socket.send({
-      type: GatewayClientEvent.INPUT_MESSAGE,
-      parts,
-    })
+    const parts = await sendTerminalInput(socket, text, { health: inputHealth, staged: referencedParts })
     const transcript = displayInputText(parts)
     stagedInputParts = []
     typedTranscripts.push(transcript)
@@ -604,10 +600,10 @@ export async function runTui(options = parseArguments(process.argv.slice(2))) {
             connectedOnce = true
             print(
               `${style('qwen-audio-agent Voice TUI', 'bold')} · ${health.realtimeLabel || health.realtimeModelProfile?.label || health.realtimeModel || 'Realtime'} → ${health.backend?.label || health.backend?.kind || 'Gateway'}\n`
-              + `${realtimeModelStatusText(health)}\n`
+              + `${realtimeModelStatusText(inputHealth)}\n`
               + `会话：${options.sessionId}\n`
               + `音频：${audioMode.label}\n`
-              + `${helpText(audioMode)}\n`,
+              + `${helpText(audioMode, inputHealth)}\n`,
             )
           }
         } else if (status.state === 'unavailable') {
@@ -676,6 +672,10 @@ export async function runTui(options = parseArguments(process.argv.slice(2))) {
           return
         }
         headers = refreshed.cookie ? { Cookie: refreshed.cookie } : {}
+        if (voiceOnlyInput(inputHealth) !== voiceOnlyInput(refreshed.health)) {
+          print(realtimeModelStatusText(refreshed.health))
+        }
+        inputHealth = refreshed.health
         connectGateway()
       } catch (error) {
         setStatus('等待 Gateway · 正在自动重连 · /exit 或 Ctrl-C 可退出')
@@ -704,7 +704,7 @@ export async function runTui(options = parseArguments(process.argv.slice(2))) {
         print,
       })
     } else if (['/help', '/h'].includes(command)) {
-      print(helpText(audioMode))
+      print(helpText(audioMode, inputHealth))
     } else if (['/approve', '/reject'].includes(command)) {
       const result = await executePermissionCommand(text, socket)
       print(style(`[权限已处理] ${result.permissionId} · ${result.decision === 'task' ? '允许当前任务' : '已拒绝'}`, 'green'))

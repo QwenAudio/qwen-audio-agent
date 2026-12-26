@@ -9,7 +9,7 @@ import {
   GatewayClientProtocolEvent,
 } from '../../shared/protocol/gateway-client-protocol.mjs'
 import { gatewayReferenceClientCapabilities } from '../../shared/gateway/client-profiles.mjs'
-import { inputPartsFromText } from './input-parts.mjs'
+import { sendTerminalInput, voiceOnlyInput } from './terminal-input.mjs'
 import { executePermissionCommand, isExitCommand, nativeTaskCompletionText, permissionCommandHint } from './terminal-commands.mjs'
 
 const ESC = ''
@@ -48,9 +48,9 @@ export function websocketUrl(baseUrl, sessionId) {
   return url.toString()
 }
 
-export function helpText() {
+export function helpText(health) {
   return [
-    '输入文字回车即发送。命令:',
+    voiceOnlyInput(health) ? '当前模型仅支持语音输入，文本终端仍可使用下列命令。' : '输入文字回车即发送。命令:',
     '  /tasks        查看当前会话任务',
     '  /cancel [id]  取消任务',
     '  /approve [id] 允许待确认的当前任务；多项请求时必须填写 ID',
@@ -133,6 +133,7 @@ export async function runCli(options = parseArguments(process.argv.slice(2))) {
       if (status.state === 'ready') {
         connectionReady = true
         print(`${DIM}已连接(文本模式,会话 ${options.sessionId});/help 查看命令${RST}`)
+        if (voiceOnlyInput(health)) print(helpText(health))
         resolveOpened()
       } else if (status.state === 'unavailable') rejectOpened(status.error)
       else if (['occupied', 'replaced', 'revoked'].includes(status.state)) {
@@ -205,7 +206,7 @@ export async function runCli(options = parseArguments(process.argv.slice(2))) {
       const [command, argument] = text.split(/\s+/)
       if (isExitCommand(command)) break
       if (command === '/help') {
-        print(helpText())
+        print(helpText(health))
         continue
       }
       try {
@@ -237,12 +238,11 @@ export async function runCli(options = parseArguments(process.argv.slice(2))) {
       }
       continue
     }
-    const parts = await inputPartsFromText(text)
-    client.send({
-      type: 'input.message',
-      parts,
-      textOnly: true,
-    })
+    try {
+      await sendTerminalInput(client, text, { health, textOnly: true })
+    } catch (error) {
+      print(`${RED}[发送失败] ${error.message}${RST}`)
+    }
   }
   client.stop()
   readline.close()

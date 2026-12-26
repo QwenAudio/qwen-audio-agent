@@ -38,7 +38,11 @@ Use `PageUp` / `PageDown` to browse history and `Ctrl-C` to exit at any time.
 
 ## Text and Attachment Input
 
-In addition to voice, the TUI accepts text, images, and regular files:
+With a voice-only model such as Doubao Seed Realtime 1.0, both terminals still
+accept commands such as `/help`, `/approve` and `/reject`. They explain the input
+limit locally and skip reading or sending chat attachments.
+
+When the model supports text input, the TUI also accepts text, images, and regular files.
 
 - Type directly in the bottom composer and press Enter to send.
 - Paste a local file path to immediately show an image as `[Image N]` or a

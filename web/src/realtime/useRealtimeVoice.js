@@ -293,6 +293,7 @@ export default function useRealtimeVoice({
   const inputReadyRef = useRef(false)
   const outputMutedRef = useRef(outputMuted)
   const mutedPlaybackResponses = useRef(new Set())
+  const cancelledPlaybackResponses = useRef(new Set())
   const manualInputPendingRef = useRef(false)
   const manualInputTurnRef = useRef('')
   const manualInputTimerRef = useRef(null)
@@ -421,6 +422,9 @@ export default function useRealtimeVoice({
       ...playback.sourceCounts.keys(),
       ...(playback.queue?.responseIds?.() || []),
     ])
+    // More chunks may already be in flight when the user interrupts locally.
+    // Keep only the last cancelled batch, even across a follow-up empty clear.
+    if (activeResponseIds.size) cancelledPlaybackResponses.current = activeResponseIds
     for (const timer of playback.startTimers.values()) {
       clearTimeout(timer)
     }
@@ -563,7 +567,9 @@ export default function useRealtimeVoice({
     const playback = playbackRef.current
     if (responseId && playback.failedResponses.has(responseId)) return
     if (context.state === 'suspended') {
-      context.resume().catch(reason => failPlayback(responseId, reason))
+      context.resume().catch(reason => {
+        if (playbackRef.current === playback && audioRef.current === context) failPlayback(responseId, reason)
+      })
     }
     let source
     let start
@@ -618,6 +624,8 @@ export default function useRealtimeVoice({
     }
     source.onended = () => {
       const current = playbackRef.current
+      // A stopped source can end after a reconnect reuses its response ID.
+      if (current !== playback) return
       current.sources = current.sources.filter(item => item !== source)
       if (responseId && current.sourceCounts.has(responseId)) {
         // Web Audio can keep rendering while Electron throttles renderer
@@ -744,14 +752,15 @@ export default function useRealtimeVoice({
       if (event.type === GatewayServerEvent.PLAYBACK_CLEAR) {
         stopPlayback(event.reason || '')
       }
-      if (event.type === GatewayServerEvent.AUDIO_DELTA) {
+      const cancelled = cancelledPlaybackResponses.current.has(event.responseId)
+      if (event.type === GatewayServerEvent.AUDIO_DELTA && !cancelled) {
         if (outputMutedRef.current || !audioRef.current) {
           consumeMutedAudio(event.responseId)
         } else {
           play(event.audio, event.sampleRate, event.responseId)
         }
       }
-      if (event.type === GatewayServerEvent.AUDIO_DONE) {
+      if (event.type === GatewayServerEvent.AUDIO_DONE && !cancelled) {
         if (mutedPlaybackResponses.current.has(event.responseId)) {
           finishMutedAudio(event.responseId)
         } else {
@@ -808,6 +817,7 @@ export default function useRealtimeVoice({
       onStatus: status => {
         if (!['ready', 'connected'].includes(status.state)) environmentState.setReady(false)
         if (status.state === 'connected') {
+          cancelledPlaybackResponses.current.clear()
           setError('')
           setVisualError(false)
           const connectedEvent = { type: GatewayServerEvent.GATEWAY_CONNECTED }

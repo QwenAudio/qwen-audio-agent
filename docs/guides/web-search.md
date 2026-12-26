@@ -69,6 +69,22 @@ always uses this endpoint and the `search_web` tool, sends only
 settings below. Without the key the preset stays unconfigured and no request
 is made.
 
+The built-in [Sofya](https://sofya.co/docs) preset connects to the Sofya MCP
+server (`https://mcp.sofya.co/mcp`) and calls its `search` tool. It requires an API
+key, created in the [Sofya dashboard](https://sofya.co/dashboard):
+
+```dotenv
+QWEN_AUDIO_WEB_SEARCH_PROVIDER=sofya
+SOFYA_API_KEY=your-key
+```
+
+With this preset, search queries go to Sofya (`https://sofya.co`), and the
+returned titles, snippets, links and publication dates enter the voice model's
+context as sources. It always uses this endpoint and the `search` tool, so the
+server's other tools stay out of the frontend. It sends only `SOFYA_API_KEY`
+and does not read the `QWEN_AUDIO_WEB_SEARCH_MCP_*` settings below. Without the
+key the preset stays unconfigured and no request is made.
+
 The same provider-neutral adapter can connect to another compatible MCP search
 service. Custom endpoints must provide their own credentials explicitly:
 
@@ -79,7 +95,7 @@ QWEN_AUDIO_WEB_SEARCH_MCP_TOKEN=your-token
 QWEN_AUDIO_WEB_SEARCH_MCP_TOOL=web_search
 ```
 
-Choose `so360` (default), `bing`, `bailian`, `keenable`, `parallel`, `specstream`, `mcp`, or `none`. Setting `none` disables search, not page fetching. Disable both search and page fetching with:
+Choose `so360` (default), `bing`, `bailian`, `keenable`, `parallel`, `specstream`, `sofya`, `mcp`, or `none`. Setting `none` disables search, not page fetching. Disable both search and page fetching with:
 
 ```dotenv
 QWEN_AUDIO_WEB_TOOLS_ENABLED=false

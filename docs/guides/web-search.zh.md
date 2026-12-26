@@ -58,6 +58,20 @@ SPECSTREAM_API_KEY=your-key
 `SPECSTREAM_API_KEY`，不读取下方的 `QWEN_AUDIO_WEB_SEARCH_MCP_*` 设置；未设置 Key
 时预设保持未配置状态，不发出任何请求。
 
+内置的 [Sofya](https://sofya.co/docs) 预设连接 Sofya MCP 服务
+（`https://mcp.sofya.co/mcp`），调用其 `search` 工具。该预设需要 API Key，可在
+[Sofya 控制台](https://sofya.co/dashboard)创建：
+
+```dotenv
+QWEN_AUDIO_WEB_SEARCH_PROVIDER=sofya
+SOFYA_API_KEY=your-key
+```
+
+启用该预设后，搜索词会发送到 Sofya（`https://sofya.co`），返回的标题、摘要、链接和
+发布日期作为来源进入语音模型上下文。预设固定使用上述地址和 `search` 工具，该服务的
+其他工具不会进入前台；只发送 `SOFYA_API_KEY`，不读取下方的
+`QWEN_AUDIO_WEB_SEARCH_MCP_*` 设置；未设置 Key 时预设保持未配置状态，不发出任何请求。
+
 同一个与供应商无关的 Adapter 也可以接入其他兼容的 MCP 搜索服务；自定义地址必须
 显式提供自己的凭据：
 
@@ -68,7 +82,7 @@ QWEN_AUDIO_WEB_SEARCH_MCP_TOKEN=your-token
 QWEN_AUDIO_WEB_SEARCH_MCP_TOOL=web_search
 ```
 
-可选 `so360`（默认）、`bing`、`bailian`、`keenable`、`parallel`、`specstream`、`mcp` 或 `none`。设置 `none` 只关闭搜索，网页读取工具仍可用；同时关闭搜索和网页读取时设置：
+可选 `so360`（默认）、`bing`、`bailian`、`keenable`、`parallel`、`specstream`、`sofya`、`mcp` 或 `none`。设置 `none` 只关闭搜索，网页读取工具仍可用；同时关闭搜索和网页读取时设置：
 
 ```dotenv
 QWEN_AUDIO_WEB_TOOLS_ENABLED=false

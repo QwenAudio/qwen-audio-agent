@@ -273,6 +273,96 @@ test('the SpecStream preset stays off until SPECSTREAM_API_KEY is set', async ()
   assert.deepEqual(calls, [])
 })
 
+test('projects Sofya search results and sends the key', async () => {
+  const calls = []
+  const transports = []
+  const provider = createWebSearchProvider({
+    webSearchProvider: 'sofya',
+    webSearchMcpUrl: 'https://mcp.sofya.co/mcp',
+    webSearchMcpToken: 'sofya_live_test',
+    webSearchMcpTool: 'search',
+  }, {
+    clientFactory: () => fakeClient({
+      tools: [{
+        name: 'search',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            query: { type: 'string' },
+            max_results: { type: 'integer' },
+            search_depth: { type: 'string' },
+            topic: { type: 'string' },
+            include_answer: { type: 'boolean' },
+          },
+          required: ['query'],
+        },
+      }, { name: 'fetch' }, { name: 'extract' }, { name: 'research' }],
+      result: {
+        content: [{
+          type: 'text',
+          text: JSON.stringify({
+            query: 'latest facts',
+            results: [{
+              title: 'Example',
+              url: 'https://example.com/page',
+              content: 'Current facts.',
+              description: null,
+              published_date: '2026-11-26',
+            }],
+          }),
+        }],
+      },
+    }, calls),
+    transportFactory: (url, options) => {
+      transports.push({ url, options })
+      return {}
+    },
+  })
+
+  assert.equal(provider.describe().key, 'sofya-mcp')
+  assert.equal(provider.isConfigured(), true)
+  const result = await provider.search('latest facts', { limit: 3 })
+
+  assert.equal(transports[0].url.href, 'https://mcp.sofya.co/mcp')
+  assert.equal(
+    transports[0].options.requestInit.headers.authorization,
+    'Bearer sofya_live_test',
+  )
+  // Only the search tool is called, with the query and the result limit.
+  assert.deepEqual(calls.filter(call => call[0] === 'callTool').map(call => call[1]), [{
+    name: 'search',
+    arguments: { query: 'latest facts', max_results: 3 },
+  }])
+  assert.deepEqual(result, {
+    results: [{
+      title: 'Example',
+      url: 'https://example.com/page',
+      snippet: 'Current facts.',
+      publishedAt: '2026-11-26',
+    }],
+  })
+})
+
+test('the Sofya preset stays off until SOFYA_API_KEY is set', async () => {
+  const calls = []
+  const provider = createWebSearchProvider({
+    webSearchProvider: 'sofya',
+    webSearchMcpUrl: 'https://mcp.sofya.co/mcp',
+    webSearchMcpToken: '',
+    webSearchMcpTool: 'search',
+  }, {
+    clientFactory: () => fakeClient({ tools: [], result: {} }, calls),
+    transportFactory: () => ({}),
+  })
+
+  assert.equal(provider.isConfigured(), false)
+  await assert.rejects(
+    provider.search('latest facts'),
+    error => error.code === 'search_not_configured',
+  )
+  assert.deepEqual(calls, [])
+})
+
 test('projects the keyless Keenable Web Search MCP JSON response', async () => {
   const calls = []
   const transports = []

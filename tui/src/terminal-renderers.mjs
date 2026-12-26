@@ -560,19 +560,29 @@ export function createPersistentTerminalRenderer({
     closeRequested = true
     onClose()
   }
+  const editDraft = (start, removed, characters = []) => {
+    // Moving a path is fine. Editing the path itself invalidates its read,
+    // even if the same text is later typed back into the same position.
+    for (const paste of pendingPastes) {
+      if (start + removed <= paste.start) paste.start += characters.length - removed
+      else if (start < paste.start + paste.length) paste.invalid = true
+    }
+    draft.splice(start, removed, ...characters)
+    submitAfterPaste = false
+  }
   const insert = value => {
     const inserted = Array.from(value)
     const start = cursor
-    draft.splice(cursor, 0, ...inserted)
+    editDraft(cursor, 0, inserted)
     cursor += inserted.length
     return { start, length: inserted.length }
   }
   const resolvePaste = (value, insertion) => {
     pendingPastes.push(insertion)
     pasteQueue = pasteQueue
-      .then(() => onPaste(value))
+      .then(() => closed || insertion.invalid ? null : onPaste(value))
       .then(result => {
-        if (closed) return
+        if (closed || insertion.invalid) return
         const replacement = typeof result === 'string'
           ? result
           : String(result?.text ?? value)
@@ -595,6 +605,7 @@ export function createPersistentTerminalRenderer({
         redraw()
       })
       .catch(error => {
+        if (closed || insertion.invalid) return
         submitAfterPaste = false
         renderer.print(`[附件错误] ${error.message}`)
       })
@@ -638,12 +649,12 @@ export function createPersistentTerminalRenderer({
     let changed = false
     if (key.name === 'backspace') {
       if (cursor > 0) {
-        draft.splice(--cursor, 1)
+        editDraft(--cursor, 1)
         changed = true
       }
     } else if (key.name === 'delete') {
       if (cursor < draft.length) {
-        draft.splice(cursor, 1)
+        editDraft(cursor, 1)
         changed = true
       }
     } else if (key.name === 'left') {
@@ -667,10 +678,7 @@ export function createPersistentTerminalRenderer({
       insert(value)
       changed = true
     } else return
-    if (changed) {
-      submitAfterPaste = false
-      onChange(draft.join(''))
-    }
+    if (changed) onChange(draft.join(''))
     redraw()
   }
   emitKeypressEvents(stdin)

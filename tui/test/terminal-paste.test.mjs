@@ -80,3 +80,22 @@ test('closing the renderer cancels submission during a pending paste', async t =
   await tick()
   assert.deepEqual(events, [])
 })
+
+test('an edit before a pending path moves the anchor for a newly confirmed draft', async t => {
+  const { stdin, events, finish } = harness(t)
+  stdin.emit('keypress', '', { name: 'home' })
+  stdin.write('查看 ')
+  stdin.write('\n')
+  finish()
+  await tick()
+  assert.deepEqual(events, [['stage'], ['submit', '查看 [Image 1]']])
+})
+
+test('editing inside an unresolved path cancels staging even if the text is restored', async t => {
+  const { stdin, events, finish } = harness(t)
+  stdin.emit('keypress', '', { name: 'backspace' })
+  stdin.write('g')
+  finish()
+  await tick()
+  assert.deepEqual(events, [])
+})

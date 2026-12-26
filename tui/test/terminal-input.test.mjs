@@ -75,3 +75,19 @@ test('an oversized attachment batch cannot produce a successful terminal echo', 
   const large = { ...file, url: 'data:text/plain;base64,' + bytes }
   await assert.rejects(sendTerminalInput(client, 'hello', { staged: [large, large] }), /12 MB/)
 })
+
+test('the largest valid attachment count still leaves one part for the prompt and anchors', async () => {
+  const staged = Array.from({ length: 15 }, (_, index) => ({
+    type: 'file', filename: `note-${index}.txt`, mime: 'text/plain', url: 'data:text/plain;base64,YQ==',
+  }))
+  const sent = []
+  const client = { ready: true, send: event => { sent.push(event); return true } }
+  const parts = await sendTerminalInput(client, 'compare', { staged })
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].parts.length, 16)
+  assert.ok(parts[0].text.endsWith('compare'))
+  for (const attachment of parts.slice(1)) {
+    const { start, end } = attachment.source.text
+    assert.equal(parts[0].text.slice(start, end), '@' + attachment.filename)
+  }
+})

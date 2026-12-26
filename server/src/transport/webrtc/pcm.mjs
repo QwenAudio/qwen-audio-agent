@@ -7,7 +7,9 @@ export class PcmResampler {
     this.to = to
     this.radius = 16
     this.samples = new Float64Array(this.radius)
-    this.position = this.radius
+    // Keep the input position in units of 1 / to samples so chunking cannot
+    // change which side of a sample boundary the filter lands on.
+    this.phase = this.radius * to
   }
 
   push(samples, channels = 1) {
@@ -20,11 +22,12 @@ export class PcmResampler {
     joined.set(mono, this.samples.length)
     const output = []
     const cutoff = Math.min(1, this.to / this.from) * 0.9
-    while (this.position + this.radius < joined.length) {
+    while (this.phase < (joined.length - this.radius) * this.to) {
+      const position = this.phase / this.to
       let value = 0
       let weight = 0
-      for (let i = Math.ceil(this.position - this.radius); i <= Math.floor(this.position + this.radius); i++) {
-        const distance = i - this.position
+      for (let i = Math.ceil(position - this.radius); i <= Math.floor(position + this.radius); i++) {
+        const distance = i - position
         const x = Math.PI * distance * cutoff
         const sinc = Math.abs(x) < 1e-9 ? 1 : Math.sin(x) / x
         const coefficient = sinc * (0.5 + 0.5 * Math.cos(Math.PI * distance / this.radius))
@@ -32,16 +35,16 @@ export class PcmResampler {
         weight += coefficient
       }
       output.push(Math.max(-32768, Math.min(32767, Math.round(value / weight))))
-      this.position += this.from / this.to
+      this.phase += this.from
     }
-    const consumed = Math.max(0, Math.floor(this.position) - this.radius)
+    const consumed = Math.max(0, Math.floor(this.phase / this.to) - this.radius)
     this.samples = joined.slice(consumed)
-    this.position -= consumed
+    this.phase -= consumed * this.to
     return Int16Array.from(output)
   }
 
   finish() {
-    return this.from === this.to ? new Int16Array() : this.push(new Int16Array(this.radius + 1))
+    return this.from === this.to ? new Int16Array() : this.push(new Int16Array(this.radius))
   }
 }
 

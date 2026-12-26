@@ -11,14 +11,15 @@ import { skydiveProfile } from '../src/interaction/skydive-profile.mjs'
 
 const audio = { key: 'dashscope', model: () => 'qwen-audio-3.1-realtime-plus' }
 
-test('Skydive loads one complete policy before adding persona, runtime and desktop state', () => {
+test('Skydive loads one fixed policy plus persona and runtime without desktop state', () => {
   const file = new URL('../../config/frontend-agent/SKYDIVE_PROMPT.md', import.meta.url)
   const policy = readFileSync(file, 'utf8').trim()
-  const { instructions } = skydiveProfile({ assistantProfile: '简短回答' }, { phase: 'checking' })
+  const { instructions } = skydiveProfile({ assistantProfile: '简短回答' })
   assert.ok(instructions.startsWith(policy + '\n\n# Assistant Profile'))
   assert.match(instructions, /简短回答/)
   assert.match(instructions, /<runtime_context>/)
-  assert.match(instructions, /"phase":"checking"/)
+  assert.match(instructions, /computer_update/)
+  assert.doesNotMatch(instructions, /computer_state|"phase":/)
 })
 
 test('Skydive supports a standalone override and falls back only to the packaged Skydive policy', t => {
@@ -65,6 +66,7 @@ function setup(t, { infer, beforeReply, env } = {}) {
   const port = new EventEmitter()
   const actions = []
   const errors = []
+  const updates = []
   port.postMessage = message => {
     if (message.type !== 'pixel-request') return
     const { op } = message.action
@@ -81,7 +83,8 @@ function setup(t, { infer, beforeReply, env } = {}) {
   const settled = Promise.withResolvers()
   const connect = () => create({
     clientType: 'desktop', provider: audio, ownerId: 'desktop', sessionId: 'one',
-    logger: { info() {}, warn() {} }, canSubmit: () => true, refresh() {}, modeChanged() {},
+    logger: { info() {}, warn() {} }, canSubmit: () => true, modeChanged() {},
+    async appendContext(text) { updates.push(text) },
     onError: error => errors.push(error), onSettled: settled.resolve,
   })
   t.after(async () => {
@@ -89,8 +92,32 @@ function setup(t, { infer, beforeReply, env } = {}) {
     assert.deepEqual(errors, [])
     assert.equal(port.listenerCount('message'), 0)
   })
-  return { connect, actions, settled: settled.promise }
+  return { connect, actions, updates, settled: settled.promise }
 }
+
+test('progress is deduplicated within one run and raw errors stay private', t => {
+  const { connect, updates } = setup(t)
+  const interaction = connect()
+  try {
+    const progress = { phase: 'running', summary: '已打开文件夹', task: 'private task', plan: 'private plan' }
+    interaction.publish({ phase: 'running', summary: '  ' })
+    interaction.publish(progress)
+    interaction.publish({ phase: 'checking' })
+    interaction.publish({ phase: 'running', lastAction: 'click', step: 2 })
+    interaction.publish({ ...progress, summary: ' 已打开文件夹 ' })
+    assert.equal(updates.length, 1)
+    interaction.publish({ phase: 'observing' })
+    interaction.publish(progress)
+    interaction.publish({ phase: 'failed', reason: 'inference_error', text: 'private error' })
+    assert.deepEqual(updates, [
+      '<computer_update>{"kind":"progress","text":"已打开文件夹"}</computer_update>',
+      '<computer_update>{"kind":"progress","text":"已打开文件夹"}</computer_update>',
+      '<computer_update>{"kind":"failed","text":"电脑操作未能完成。"}</computer_update>',
+    ])
+  } finally {
+    interaction.close('disconnect')
+  }
+})
 
 for (const [name, settings, fast, slow] of [
   ['default vision model', {}, 'deepseek-v4.1-flash-1214', 'deepseek-v4.1-flash-1214'],
@@ -162,10 +189,45 @@ for (const action of ['mute', 'reconnect']) {
   })
 }
 
+test('an invalid voice turn cannot steer an in-flight task, even with a late final', { timeout: 2000 }, async t => {
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const inputs = []
+  const { connect, settled } = setup(t, {
+    async infer({ role, history, signal }) {
+      if (role === 'slow') return { op: 'progress' }
+      inputs.push(history.at(-1).user)
+      started.resolve(signal)
+      await release.promise
+      return { op: 'idle' }
+    },
+  })
+  const interaction = connect()
+  const transcript = (turnId, type, content) => interaction.onInput({ type, turnId, role: 'user', content })
+  try {
+    interaction.onSpeechStarted({ turnId: 'valid' })
+    transcript('valid', 'transcript.delta', 'open')
+    transcript('valid', 'transcript.final', 'open Edge')
+    interaction.onSpeechStopped({ turnId: 'valid' })
+    const signal = await started.promise
+    interaction.onSpeechStarted({ turnId: 'noise' })
+    transcript('noise', 'transcript.delta', 'quit')
+    interaction.onSpeechStopped({ turnId: 'noise', reason: 'turn_invalid' })
+    transcript('noise', 'transcript.final', 'quit Edge')
+    assert.equal(signal.aborted, false)
+    release.resolve()
+    await settled
+    assert.deepEqual(inputs, ['open Edge'])
+  } finally {
+    release.resolve()
+    interaction.close('disconnect')
+  }
+})
+
 test('a corrected final steers the in-flight run, a duplicate or old final cannot restart it', { timeout: 2000 }, async t => {
   const first = Promise.withResolvers()
   const inputs = []
-  const { connect, actions, settled } = setup(t, {
+  const { connect, actions, updates, settled } = setup(t, {
     async infer({ role, periodic, history, signal }) {
       if (periodic) return { op: 'progress' }
       if (role === 'slow') return { op: 'report', outcome: 'completed', text: 'Done' }
@@ -193,7 +255,7 @@ test('a corrected final steers the in-flight run, a duplicate or old final canno
     await tick()
     assert.deepEqual(inputs, ['open', 'open Edge'])
     assert.deepEqual(actions, ['start', 'frame', 'frame', 'frame', 'stop'])
-    assert.deepEqual(interaction.state, { phase: 'reported', text: 'Done' })
+    assert.deepEqual(updates, ['<computer_update>{"kind":"completed","text":"Done"}</computer_update>'])
   } finally {
     interaction.close('disconnect')
   }
@@ -201,7 +263,7 @@ test('a corrected final steers the in-flight run, a duplicate or old final canno
 
 test('input permission failure crosses the desktop bridge once without replay or leaking host details', { timeout: 2000 }, async t => {
   const port = new EventEmitter()
-  const ops = [], logs = [], errors = []
+  const ops = [], logs = [], errors = [], updates = []
   port.postMessage = message => {
     if (message.type !== 'pixel-request') return
     const { op } = message.action
@@ -220,19 +282,21 @@ test('input permission failure crosses the desktop bridge once without replay or
   const interaction = create({
     clientType: 'desktop', provider: audio, ownerId: 'desktop', sessionId: 's',
     logger: { info: (event, fields) => logs.push({ event, ...fields }), warn() {} },
-    canSubmit: () => true, refresh() {}, modeChanged() {},
+    canSubmit: () => true, modeChanged() {}, async appendContext(text) { updates.push(text) },
     onError: error => errors.push(error), onSettled: settled.resolve,
   })
   t.after(() => interaction.close('disconnect'))
   const turnId = 'voice'
   interaction.onSpeechStarted({ turnId })
   interaction.onInput({ type: 'transcript.final', role: 'user', content: 'open', turnId })
+  interaction.onSpeechStopped({ turnId })
   await settled.promise
   assert.deepEqual(ops, ['start', 'frame', 'hotkey', 'stop'])
   assert.equal(errors.length, 1)
   assert.equal(errors[0].code, 'input_permission_denied')
   assert.equal(logs.find(l => l.event === 'computer_use.action').errorCode, 'input_permission_denied')
   assert.equal(logs.find(l => l.event === 'computer_use.exit').reason, 'input_permission_denied')
-  assert.match(interaction.state.text, /辅助功能/)
-  assert.doesNotMatch(JSON.stringify([logs, interaction.state]), /private host details/)
+  assert.equal(updates.length, 1)
+  assert.match(updates[0], /辅助功能/)
+  assert.doesNotMatch(JSON.stringify([logs, updates]), /private host details/)
 })

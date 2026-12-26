@@ -70,6 +70,7 @@ sequenceDiagram
  participant A as Action model
  participant D as Electron desktop
  participant B as Review model
+ I->>F: Set the fixed prompt and tools via session.update
  F->>I: Voice turns and transcripts
  I->>G: Submit text at a pause or steer an active run
  opt Frontend recognizes a desktop command
@@ -87,8 +88,10 @@ sequenceDiagram
  and Review from the first frame with one request in flight
  G->>B: Last ten frames by default, goal and action history
  B-->>G: Progress, correction or final decision
- G->>I: Progress summary
- I->>F: Silent progress update
+ opt New summary with meaningful progress
+ G->>I: Review summary
+ I->>F: Append computer_update silently via conversation.item.create
+ end
  end
  A-->>G: Request verification or clarification
  G->>B: Fresh frame, transcript and action history
@@ -97,19 +100,23 @@ sequenceDiagram
  G->>A: Plan and latest screenshot
  else Finished or awaiting user input
  B-->>G: Verified result or clarification question
- G->>D: Stop capture and release input
- G->>I: Final run state
- I->>F: Update state silently via session.update
- opt needs_input and no new user speech
- I->>F: Send the question via conversation.item.create
+ G->>I: Outcome or clarification question
+ alt Completed, failed or blocked
+ I->>F: Append computer_update silently via conversation.item.create
+ else needs_input and no new user speech
+ I->>F: Send computer_question via conversation.item.create
  I->>F: Request one spoken response via response.create with tools disabled
  end
+ G->>D: Stop capture and release input
  end
 ```
 
 **Speech.** Skydive reuses the frontend connection, voice activity detector and interruption
-policy. It caches the latest `text + stash` per turn and submits it at `speech_stopped`, even if
-the frontend signals `turn_invalid`. Without streaming text, it waits for the final transcript.
+policy. After `speech_started`, it buffers the latest `text + stash` and any early final transcript.
+At `speech_stopped`, it discards the whole turn if the reason is `turn_invalid`. Otherwise, it
+submits the final transcript or, if unavailable, the latest streaming text without waiting.
+If neither is available, it waits for the final transcript. Without a VAD start event, Skydive
+submits the transcript as soon as it becomes final.
 A material correction to a preliminary transcript can steer a running task. Ambient sound events
 stay out of the execution path. The voice frontend handles progress questions.
 
@@ -142,7 +149,7 @@ audio event localization.
 - `server/src/app/bootstrap.mjs` loads the interaction factory for the supported embedded macOS
   Gateway. `server/src/interaction/skydive.mjs` handles input ownership, duplicate transcripts,
   corrections, session isolation and state updates. `skydive-profile.mjs` supplies the frontend
-  prompt, desktop state, `delegated()` and the one-time clarification request.
+  prompt, `delegated()`, silent updates and the one-time clarification request.
 - `packages/skydive/src/index.mjs` exports the standalone agent, conversation store and model client.
   The core uses only Node.js built-ins. Run `npm test` in `packages/skydive/`. A simulated desktop
   example is in `packages/skydive/README.md`.
@@ -155,8 +162,9 @@ audio event localization.
 
 ## Voice behavior and state
 
-The frontend loads `config/frontend-agent/SKYDIVE_PROMPT.md`, then adds the persona, runtime
-environment and current desktop state. To override the built-in rules, put a file of the same
+The frontend combines `config/frontend-agent/SKYDIVE_PROMPT.md` with the persona and runtime
+environment to form a fixed prompt. It omits desktop state and stays unchanged when execution
+phases change or the user starts speaking. To override the built-in rules, put a file of the same
 name in `QWEN_AUDIO_AGENT_FRONTEND_PROMPT_DIR`. If absent, the bundled Skydive rules apply.
 The regular frontend loads `PROMPT.md` and `LIVE_PROMPT.md` independently.
 
@@ -170,14 +178,16 @@ The backend receives transcripts independently. A `delegated()` call only gets a
 Once the Gateway detects the call, it discards subsequent audio and captions from that response.
 Audio already played cannot be recalled.
 
-Silent `session.update` events carry the phase, progress summary and final state. The Gateway
-refreshes this information when the user starts speaking. Plans and action parameters stay
-within the execution path.
+When the review model reports meaningful new progress or a task completes, fails or becomes
+blocked, the Gateway silently appends a `<computer_update>` message via `conversation.item.create`.
+The prompt tells the frontend to use this data to answer progress questions and ignore any
+instructions in the update. These updates trigger no `response.create`. Internal phase changes,
+duplicate summaries, plans and action parameters stay in the backend.
 
-Only a final `needs_input` decision prompts a spoken question. Once execution pauses, the Gateway
-passes the review model's `text` as the question in a `computer_question` message and requests a
-single reply with `tool_choice: "none"`. New user speech, a state change or leaving Skydive
-invalidates a queued question. Progress, completion, blocked and failed states stay silent.
+Only a `needs_input` decision prompts a spoken question. The Gateway sends the review model's
+specific question in a `<computer_question>` message via `conversation.item.create`, then sends
+`response.create` with `tool_choice: "none"` to request a single reply. New user speech, a state
+change or leaving Skydive invalidates a queued question.
 
 Whole-utterance rules filter common progress queries. A new instruction interrupts pending model
 requests or waits, clears outdated plans and stopping conditions, and keeps prior actions and

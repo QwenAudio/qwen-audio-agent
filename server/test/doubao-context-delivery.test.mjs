@@ -68,6 +68,21 @@ for (const provider of [doubaoSeeduplexProvider, doubaoSeedRealtimeProvider]) {
     }
   })
 
+  test(provider.key + ' retains partial results when a tool request is repeated', async t => {
+    const { frontend, sent } = fixture(t, provider)
+    if (provider === doubaoSeedRealtimeProvider) frontend.handleProviderEvent({ type: 'response.created', question_id: 'q1' })
+    const request = {
+      type: 'response.function_call_arguments.done',
+      items: ['a', 'b'].map(call_id => ({ call_id, name: 'lookup', arguments: '{}' })),
+    }
+    frontend.handleProviderEvent(request)
+    await frontend.sendFunctionOutput('b', { key: 'b' })
+    frontend.handleProviderEvent(request)
+    // ToolCallHandler deduplicates call IDs, so b will not run again.
+    await frontend.sendFunctionOutput('a', { key: 'a' })
+    assert.deepEqual(sent.map(event => event.items.map(item => item.call_id)), [['a', 'b']])
+  })
+
   test(provider.key + ' drops partial tool batches on error and session close', () => {
     for (const reset of ['error', 'close']) {
       const protocol = provider.createProtocol()

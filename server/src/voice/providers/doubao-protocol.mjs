@@ -60,7 +60,9 @@ export function createDoubaoToolBatches() {
   const batches = new Map()
   return {
     expect(calls) {
-      if (calls.length < 2) return
+      // A repeated request must not reset a result already collected. The
+      // shared handler executes each call ID only once.
+      if (calls.length < 2 || calls.some(call => batches.has(call.call_id))) return
       const batch = new Map(calls.map(call => [call.call_id, null]))
       // A malformed call without a unique ID cannot supply a matching result.
       if (batch.has('') || batch.size !== calls.length) return

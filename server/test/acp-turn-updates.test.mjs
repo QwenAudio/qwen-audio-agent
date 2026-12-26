@@ -21,7 +21,8 @@ function harness(mode = 'restart', extra = {}) {
   return { client, updates, calls }
 }
 
-test('cancel/restart waits for the old prompt response, keeps Session and hides the superseded result', async () => {
+test('cancel/restart waits for the old prompt response, keeps Session and hides the superseded result', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const { client, updates, calls } = harness()
   const done = updates.run('original')
   const receipt = updates.enqueue('new requirement')
@@ -146,7 +147,8 @@ test('an undrained pull is sent after prompt completion, not lost at the final b
   assert.equal((await done).content, 'new result')
 })
 
-test('multiple updates during cancellation are coalesced in order', async () => {
+test('multiple updates during cancellation are coalesced in order', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const { updates, calls, client } = harness()
   const done = updates.run('original')
   const a = updates.enqueue('first')

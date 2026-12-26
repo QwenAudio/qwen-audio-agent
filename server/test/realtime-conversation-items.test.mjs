@@ -5,6 +5,8 @@ import { RealtimeFrontend, REALTIME_PROVIDERS } from '../src/voice/realtime-prov
 const flush = () => new Promise(resolve => setImmediate(resolve))
 
 function harness(t, echo = false) {
+  // A delayed event loop must not turn a receipt-order test into a timeout.
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const sent = []
   let terminated = 0
   const frontend = new RealtimeFrontend({
@@ -81,7 +83,6 @@ test('speech interruption does not cancel a conversation receipt or reconnect an
 })
 
 test('anonymous receipt timeout invalidates queued writes and closes the uncertain socket', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
   const h = harness(t)
   const first = assert.rejects(h.create('first'), /未确认对话项/)
   const second = assert.rejects(h.create('second'), /会话已重置/)

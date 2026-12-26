@@ -398,7 +398,8 @@ test('keeps a long response alive while output activity continues', async t => {
   )
 })
 
-test('cancels and diagnoses a response only after output becomes inactive', async () => {
+test('cancels and diagnoses a response only after output becomes inactive', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   const diagnostics = []
   const frontend = createQwenFrontend({
     responseStartTimeoutMs: 100,
@@ -416,6 +417,9 @@ test('cancels and diagnoses a response only after output becomes inactive', asyn
     response: { id: 'response-stalled' },
   })
 
+  t.mock.timers.tick(9)
+  assert.equal(sent.some(event => event.type === 'response.cancel'), false)
+  t.mock.timers.tick(1)
   assert.deepEqual(await outcome, {
     timedOut: true,
     phase: 'inactivity',
@@ -2168,7 +2172,8 @@ test('cancellation acknowledgement clears playback bookkeeping with the active r
   assert.equal(frontend.responseSlot.phase, 'idle')
 })
 
-test('cancelling an active response releases queued input after cancellation acknowledgement', async () => {
+test('cancelling an active response releases queued input after cancellation acknowledgement', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const frontend = createQwenFrontend({
     responseCancelGraceMs: 1,
     responseStartTimeoutMs: 50,
@@ -2192,11 +2197,13 @@ test('cancelling an active response releases queued input after cancellation ack
     phase: 'completion',
   })
 
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(sent.some(event => event.type === 'conversation.item.create'), false)
   frontend.handleLifecycle({
     type: 'error', error: { message: 'no active response' },
   })
 
-  await new Promise(resolve => setTimeout(resolve, 5))
+  // The acknowledgement itself must release the queue, before the grace timer.
   await new Promise(resolve => setImmediate(resolve))
   const item = sent.find(event => (
     event.type === 'conversation.item.create'

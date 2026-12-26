@@ -1,4 +1,6 @@
-import { COMPUTER_BACKEND, desktopBackendReport } from './backend/desktop-selection.mjs'
+import {
+  COMPUTER_BACKEND, desktopBackendReport, skydiveFrontendAvailable, SKYDIVE_FRONTEND_REQUIRED,
+} from './backend/desktop-selection.mjs'
 import {
   backendOptionStates,
   backendSelectionAvailable,
@@ -68,7 +70,9 @@ function computerPatch() {
   for (const input of computerFields) {
     const field = input.dataset.computerField
     const value = input.value.trim()
-    if (value !== String(settings[field] ?? '')) patch[field] = value
+    if (value !== String(settings[field] ?? '') || settings.invalidComputerFields?.includes(field)) {
+      patch[field] = value
+    }
   }
   return patch
 }
@@ -595,6 +599,13 @@ function selectedBackend() {
   return backendPickerTrigger.dataset.backend || 'none'
 }
 
+function selectedRuntimeBackend() {
+  if (activeBackend !== COMPUTER_BACKEND) return runtime?.backend
+  // The Gateway's ordinary backend remains configured while Skydive runs.
+  // Its connection and model verification belong to that backend only.
+  return { connected: Boolean(runtime?.gatewayConnected && runtime.voiceConfigured && skydiveFrontendAvailable(runtime)) }
+}
+
 function voiceReuseOption(state) {
   if (!state || destinationIsRemote() || state.voiceReuseAvailable === false) return null
   return backendVoiceConnection(state.id, realtimeForm.values())
@@ -629,6 +640,9 @@ function refreshBackendVoiceReuse() {
   renderBackendOptions(id)
   renderBackendConnection()
   updateApplyState()
+  if (id === COMPUTER_BACKEND && !skydiveFrontendAvailable(realtimeForm.values())) {
+    showMessage(t(SKYDIVE_FRONTEND_REQUIRED), 'error')
+  }
 }
 
 function needsBackendAuthentication(state) {
@@ -637,6 +651,7 @@ function needsBackendAuthentication(state) {
 
 function backendSetupLabel(state, runtimeReady) {
   if (state.id === 'none') return ''
+  if (state.id === COMPUTER_BACKEND && !state.ready) return t(SKYDIVE_FRONTEND_REQUIRED)
   if (!state.ready && !state.installable && state.id !== 'llm') return state.statusLabel || state.reason || ''
   const reuse = canReuseVoice(state) || (state.installable && voiceReuseOption(state))
   if (!nativeBackends.has(state.id) && reuse) {
@@ -673,6 +688,7 @@ function renderBackendConnection() {
 // + 安装按钮（仅“不可用且支持一键安装”时显示）；当前生效的值即使
 // 不可用也保留可选，避免列表丢值。
 function renderBackendOptions(currentValue) {
+  backendReport = desktopBackendReport(backendReport, computerAvailable, realtimeForm.values())
   const states = backendOptionStates(backendReport)
   const requestedValue = currentValue
   if (requestedValue && !states.some(state => state.id === requestedValue)) {
@@ -693,7 +709,7 @@ function renderBackendOptions(currentValue) {
   const selectedState = states.find(state => state.id === selected) || states[0]
   const selectedRuntimeReady = selectedState && backendRuntimeReady(selectedState, {
     selectedBackend: activeBackend,
-    runtimeBackend: activeBackend === COMPUTER_BACKEND ? { connected: runtime?.gatewayConnected } : runtime?.backend,
+    runtimeBackend: selectedRuntimeBackend(),
   })
   const pendingChoice = installingBackend && backendInstall?.showInPicker
   backendPickerName.textContent = pendingChoice
@@ -774,7 +790,7 @@ function renderBackendRow(state, selected) {
 
   const runtimeReady = backendRuntimeReady(state, {
     selectedBackend: activeBackend,
-    runtimeBackend: activeBackend === COMPUTER_BACKEND ? { connected: runtime?.gatewayConnected } : runtime?.backend,
+    runtimeBackend: selectedRuntimeBackend(),
   })
   const installPhase = backendInstall?.id === state.id ? backendInstall.phase : ''
   if (installPhase && !['installed', 'applied'].includes(installPhase)) {
@@ -889,7 +905,7 @@ async function installBackendRow(id, { manual = false } = {}) {
   sizeBackendPicker({ keepVisible: true })
   try {
     const result = await window.qwenAudioAgentDesktop.installBackend(id)
-    if (result?.report) backendReport = desktopBackendReport(result.report, computerAvailable)
+    if (result?.report) backendReport = result.report
     if (!result?.ok) {
       const code = result?.error?.code
       backendInstall.phase = ['DECLINED', 'CANCELLED'].includes(code) ? 'cancelled' : 'failed'
@@ -1103,7 +1119,7 @@ async function openManualBackend(id) {
 }
 
 function backendLabel(value) {
-  if (value === COMPUTER_BACKEND) return 'Computer Use'
+  if (value === COMPUTER_BACKEND) return 'Skydive'
   if (!value || value === 'none') return t('未配置')
   return backendDefinition(value)?.label || value
 }
@@ -1450,7 +1466,7 @@ function updateApplyState() {
     || Boolean(installingBackend)
     || recordingWakeShortcut
     || recordingMicToggleShortcut
-    || (!remote && (incompatible || (gatewayUrl.value === settings?.gatewayUrl && !backendAvailable)))
+    || (!remote && (incompatible || ((computer || gatewayUrl.value === settings?.gatewayUrl) && !backendAvailable)))
     || ((remote || backend === activeBackend) && fingerprint(formSettings()) === appliedFingerprint && (remote || !realtimeConfigurationPending))
   )
 }
@@ -1515,8 +1531,9 @@ function renderRuntime() {
     )
   }
   if (activeBackend === COMPUTER_BACKEND) {
-    currentBackend.title = ''
-    setBackendStatus('Computer Use', true)
+    const ready = selectedRuntimeBackend().connected
+    currentBackend.title = skydiveFrontendAvailable(runtime) ? '' : t(SKYDIVE_FRONTEND_REQUIRED)
+    setBackendStatus(ready ? 'Skydive' : 'Skydive · ' + t('当前不可用'), ready)
     return
   }
   if (!runtime.backend) {
@@ -1602,9 +1619,9 @@ async function refreshRuntime() {
 async function detectBackendOptions(force = false) {
   refreshBackends.disabled = true
   try {
-    backendReport = desktopBackendReport(await window.qwenAudioAgentDesktop.detectBackends(
+    backendReport = await window.qwenAudioAgentDesktop.detectBackends(
       force ? { force: true } : undefined,
-    ), computerAvailable)
+    )
     renderBackendOptions(selectedBackend() || settings?.agentProtocol)
     renderRuntime()
     updateApplyState()
@@ -1835,7 +1852,6 @@ form.addEventListener('invalid', event => {
 function syncBackendSettings(value) {
   computerAvailable = Boolean(value.computerAvailable)
   activeBackend = value.activeBackend === COMPUTER_BACKEND ? COMPUTER_BACKEND : settings.agentProtocol
-  backendReport = desktopBackendReport(backendReport, computerAvailable)
 }
 
 window.qwenAudioAgentDesktop.onComputerModeChanged?.(enabled => {
@@ -1901,9 +1917,9 @@ form.addEventListener('submit', async event => {
       setSetupStep('done')
     } else if (!runtime.gatewayConnected) {
       showMessage(t('配置已保存，Gateway 正在启动…'), 'notice')
-    } else if (runtime.backend?.modelVerification?.state === 'failed') {
+    } else if (activeBackend !== COMPUTER_BACKEND && runtime.backend?.modelVerification?.state === 'failed') {
       showMessage(t('设置已保存'), 'notice')
-    } else if (runtime.backend && !runtime.backend.connected) {
+    } else if (activeBackend !== COMPUTER_BACKEND && runtime.backend && !runtime.backend.connected) {
       showMessage(t('Gateway 已启动，后台 Agent 正在连接…'), 'notice')
     } else {
       showMessage(

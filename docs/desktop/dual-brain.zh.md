@@ -1,10 +1,10 @@
-# macOS 双脑桌面控制
+# Skydive 桌面控制（macOS）
 
-目标是让桌面模型跟随用户语音执行，语音前台保持原来的说话节奏。此功能适用于 macOS 开发版、内置 Gateway 和 DashScope Realtime。桌面控制使用本机 Pi 实验版的像素采集与输入链路。模型决策直接走兼容 Chat Completions 的视觉接口，不需要启动 Pi，也不会替换普通模式下的后台配置。
+Skydive 是现有桌面端的一种后台选项。当前支持 macOS 开发版、内置 Gateway 和 Qwen Audio Realtime 前台。语音连接、音频和轮次管理与普通模式共享。独立的 Skydive Agent 接受文本指令，通过兼容 Chat Completions 的视觉模型控制桌面。
 
 ## 启用和退出
 
-先在 QAA 配置好 DashScope 语音前台，例如 qwen-audio-3.1-realtime-flash。安装依赖并准备 Node 开发头文件和 Xcode 命令行工具。确保没有旧版桌面应用占用单实例锁或复用外部 Gateway。
+先在 QAA 配置好 Qwen Audio Realtime 语音前台，例如 qwen-audio-3.1-realtime-flash。安装依赖并准备 Node 开发头文件和 Xcode 命令行工具。确保没有旧版桌面应用占用单实例锁或复用外部 Gateway。
 
 在仓库根目录执行。预先在进程环境注入配对的 DASHSCOPE_BASE_URL（以 /compatible-mode/v1 结尾）与 DASHSCOPE_API_KEY，或者同时提供 QWEN_AUDIO_COMPUTER_BASE_URL 和 QWEN_AUDIO_COMPUTER_API_KEY。两组变量不会混用。
 
@@ -17,7 +17,8 @@ QWEN_AUDIO_COMPUTER_SLOW_MODEL=deepseek-v4.1-flash-1214 \
 npm run desktop
 ```
 
-- 未设置 QWEN_AUDIO_COMPUTER_USE 时运行原有系统。0 表示提供菜单开关且初始关闭，1 表示启动即开启。悬停在悬浮球上，点击齿轮左侧的显示器图标（绿色勾选表示开启），或从菜单栏选择「Computer Use · 双脑桌面控制」。两处同步，即时生效，无需点应用，不写入持久设置。关闭会终止控制、释放输入、清除会话内的临时控制器并恢复工具。前台会话更新按原队列等空闲。
+- 未设置 `QWEN_AUDIO_COMPUTER_USE` 时运行原有系统。设为 `0` 时显示 Skydive 选项且初始关闭，设为 `1` 时启动即开启。
+- 在设置页选择「Skydive」后台，或使用悬浮球的显示器按钮、菜单栏的「Skydive · Computer Use」切换。普通后台的协议、模型和凭据保持原样。关闭时终止控制、释放输入并恢复普通工具。切换不支持的语音前台前请先退出 Skydive。
 - 两个模型可以分开配置。未设置时快脑默认 deepseek-v4.1-flash-1214，慢脑跟随快脑。可同时设为 qwen4-max。通过 enable_thinking 分别请求关闭和开启思考。推理接口不做静默回退。
 - 需要麦克风、屏幕录制和辅助功能权限。操作中可按 ⌘⇧Esc 本地停止并退出双脑模式。紧急停止快捷键只在执行期间注册。已经发出的操作无法自动撤回。
 - **数据范围**　开启时，除识别到的纯进度追问外，用户流式转写或文本输入会先采集主屏全屏，再由快脑判断是否需要操作，包括闲聊。截图和近期转写发往配置的后台 API，前台的语音回复不作为执行指令。使用隔离桌面，移开敏感内容。前台不接收桌面截图。该开发模式通过模型提示要求高风险操作前询问，尚无独立的高风险动作审批器。请勿用于敏感生产环境。
@@ -27,11 +28,13 @@ npm run desktop
 ```mermaid
 sequenceDiagram
  participant F as Qwen Audio 语音前台
- participant G as Gateway
+ participant I as SkydiveInteraction
+ participant G as Skydive Agent
  participant A as 快脑
  participant D as Electron 桌面
  participant B as 慢脑
- F->>G: 按轮更新流式转写，停顿时提交最新文本
+ F->>I: 语音轮次和转写
+ I->>G: 停顿时提交文本，执行中用 steer 改口
  G->>D: 开始采屏，活动期每 250 ms 更新缓存
  D-->>G: 最新全屏图
  G->>A: 用户 ASR、近期历史、截图
@@ -43,7 +46,8 @@ sequenceDiagram
  and 从首帧起异步观察，最多一个在途
  G->>B: 默认最近十帧、用户目标与执行记录
  B-->>G: 进展摘要，或明确纠偏、结束
- G->>F: 静默更新进展
+ G->>I: 进展摘要
+ I->>F: 静默更新进展
  end
  A-->>G: 请求验收或澄清
  G->>B: 新帧、ASR 和动作记录
@@ -53,9 +57,10 @@ sequenceDiagram
  else 完成或需用户确认
  B-->>G: 核验结果或澄清问题
  G->>D: 停止采集并释放输入
- G->>F: session.update 静默替换状态
+ G->>I: 任务终态
+ I->>F: session.update 静默替换状态
  opt needs_input
- G->>F: 只请求播报固定复述提示
+ I->>F: 只请求播报固定复述提示
  end
  end
 ```
@@ -64,10 +69,11 @@ sequenceDiagram
 
 ## 代码入口
 
-- desktop/src/main.mjs、pixel-control.mjs 管理开关、主屏截图、执行权与紧急停止。
-- server/src/voice/realtime-session-runtime.mjs、providers/dashscope.mjs 管理前台会话、ASR、切换和工具隔离。
-- server/src/voice/computer-controller.mjs 管理快慢脑状态、取消、执行和非打断回传。computer-model.mjs 管理模型配置和请求。
-- server/test/computer-controller.test.mjs 覆盖延迟返回、越权指令、重新规划、过期修订及前台反馈隔离。realtime-session-runtime.test.mjs 覆盖模拟桌面端口与前台路由。
+- `server/src/voice/realtime-session-runtime.mjs` 负责共享的连接、音频、轮次、播放与会话生命周期。常规前后台沿用原有工具和任务通道。
+- `server/src/app/bootstrap.mjs` 只为启用该功能的 macOS 内置 Gateway 加载交互工厂。`server/src/interaction/skydive.mjs` 管理输入归属、转写去重、改口、会话隔离与状态回传。`skydive-profile.mjs` 生成语音提示和空工具列表。
+- `packages/skydive/src/index.mjs` 提供独立的 Agent、对话存储和模型客户端。核心只依赖 Node.js 内置模块，可单独执行 `npm test`。模拟桌面示例见 `packages/skydive/README.md`。
+- `desktop/src/main.mjs` 管理模式开关与 Electron 生命周期。`packages/skydive/desktop/` 提供主屏截图、输入、标注和紧急停止。`server/src/interaction/desktop-channel.mjs` 适配内置 Gateway 与 Electron 的通信。
+- `server/test/skydive-interaction.test.mjs` 和 `server/test/realtime-session-runtime.test.mjs` 覆盖改口、连接替换和跨模式隔离。独立执行与视觉复核测试位于 `packages/skydive/test/`。
 
 ## 模式和状态
 
@@ -97,7 +103,7 @@ Computer Use 前台只保留原版 PROMPT.md 的身份、个性化层级和语�
 
 ### 齿轮设置
 
-打开齿轮中的 Computer Use 标签页，单独配置快脑与慢脑的模型和截图数。两个模型共享一个兼容 Chat Completions 的 HTTPS 地址与密钥，普通后台 Agent 的模型不参与。切换服务地址必须重新输入密钥。输入的密钥保存在本机 Gateway 的私有配置文件中，留空保持不变。更改生效时重启内置 Gateway。使用悬浮球上的独立开关开启模式。
+在设置页选择 Skydive 后台，单独配置快脑与慢脑的模型和截图数。两个模型共享一个兼容 Chat Completions 的 HTTPS 地址与密钥，普通后台 Agent 的模型不参与。切换服务地址必须重新输入密钥。输入的密钥保存在本机 Gateway 的私有配置文件中，留空保持不变。更改生效时重启内置 Gateway。
 
 截图窗口按决策帧计数，不按秒过期。N 张连续帧覆盖约 N−1 个决策间隔。可通过 QWEN_AUDIO_COMPUTER_FAST_FRAMES 与 QWEN_AUDIO_COMPUTER_SLOW_FRAMES 指定启动值，文件配置优先。
 

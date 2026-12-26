@@ -1,3 +1,4 @@
+import { createSkydiveInteractionFactory } from '../src/interaction/skydive.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { config } from '../src/core/config.mjs'
@@ -1898,6 +1899,12 @@ test('input state separates client mute, host suspension and deactivation', asyn
   assert.equal(h.runtime.inputState().inputActive, false)
 })
 
+const audioProvider = { key: 'dashscope', model: () => 'qwen-audio-3.1-realtime-plus' }
+function desktopInteraction(port, createModel, enabled = true) {
+  return createSkydiveInteractionFactory({ port, enabled, createModel, env: {} })
+}
+const currentInstructions = f => f.updates.at(-1)?.context.frontend?.sessionProfile?.instructions || ''
+
 test('desktop computer mode routes ASR to the controller, suppresses images and switches off live', async t => {
   const { EventEmitter } = await import('node:events')
   const computerPort = new EventEmitter()
@@ -1909,16 +1916,15 @@ test('desktop computer mode routes ASR to the controller, suppresses images and 
       value: { width: 99, height: 99, data: 'image' } } }))
   }
   const h = harness(t, {
-    computerPort,
-    realtimeProviderRegistry: { resolve: () => ({ key: 'dashscope' }) },
-    computerModelFactory: () => async ({ role, periodic, messages }) => {
+    realtimeProviderRegistry: { resolve: () => audioProvider },
+    createInteraction: desktopInteraction(computerPort, () => async ({ role, periodic, messages }) => {
       if (periodic) return { op: 'progress' }
       if (role === 'fast') contexts.push(JSON.stringify(messages))
       return role === 'fast' ? { op: 'check' } : { op: 'report', outcome: 'completed', text: 'verified' }
-    },
+    }),
   })
   const f = await h.connect({}, { descriptor: { type: 'desktop', instanceId: 'desktop' } })
-  assert.equal(f.initialContext.frontend.dualBrain, true)
+  assert.deepEqual(f.initialContext.frontend.sessionProfile.tools, [])
   h.send({ type: Input.IMAGE_APPEND, image: '/9j/2Q==' })
   assert.equal(f.images.length, 0)
   const speak = item_id => {
@@ -1928,8 +1934,8 @@ test('desktop computer mode routes ASR to the controller, suppresses images and 
   }
   speak('first')
   const cancels = f.cancels
-  await until(() => f.updates.at(-1)?.context.computerState?.phase === 'reported')
-  assert.equal(f.updates.at(-1).context.computerState.text, 'verified')
+  await until(() => currentInstructions(f).includes('"phase":"reported"'))
+  assert.match(currentInstructions(f), /"text":"verified"/)
   assert.deepEqual(f.deliveries, [])
   assert.equal(f.cancels, cancels)
   const captures = ops.length
@@ -1938,7 +1944,7 @@ test('desktop computer mode routes ASR to the controller, suppresses images and 
   f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'status', transcript: '现在做到哪了？' })
   await tick()
   assert.equal(ops.length, captures)
-  assert.equal(f.updates.at(-1).context.computerState.text, 'verified')
+  assert.match(currentInstructions(f), /"text":"verified"/)
   assert.ok(ops.includes('stop'))
   h.send({ type: Input.INPUT_MUTE })
   h.send({ type: Input.INPUT_UNMUTE })
@@ -1946,8 +1952,7 @@ test('desktop computer mode routes ASR to the controller, suppresses images and 
   await until(() => contexts.length === 2 && ops.filter(op => op === 'stop').length === 2)
   assert.match(contexts[1], /runEnd/)
   computerPort.emit('message', { data: { type: 'computer-mode', enabled: false } })
-  assert.equal(f.updates.at(-1).context.frontend.dualBrain, undefined)
-  assert.equal(f.updates.at(-1).context.computerState, null)
+  assert.equal(f.updates.at(-1).context.frontend.sessionProfile, undefined)
   const before = ops.length
   speak('second')
   await tick()
@@ -1968,16 +1973,15 @@ test('desktop reads the last original ASR snapshot at speech stop even if the sp
       value: {width: 90, height: 90, data:'image'} } }))
   }
   const h = harness(t, {
-    computerPort,
-    realtimeProviderRegistry: { resolve: () => ({ key:'dashscope' }) },
-    computerModelFactory: () => async ({ role, periodic, history }) => {
+    realtimeProviderRegistry: { resolve: () => audioProvider },
+    createInteraction: desktopInteraction(computerPort, () => async ({ role, periodic, history }) => {
       if (periodic) return {op:'progress'}
       if (role === 'fast') {
         goals.push(history.at(-1).user)
         return {op:'check'}
       }
       return {op:'report', outcome: goals.length === 1 ? 'needs_input' : 'completed', text:'private detail'}
-    },
+    }),
   })
   const f = await h.connect({}, { descriptor:{type:'desktop', instanceId:'desktop'} })
   f.speak = async (text, origin, context, options) => {
@@ -2006,7 +2010,7 @@ test('desktop reads the last original ASR snapshot at speech stop even if the sp
   delta('c','','打开第一页')
   stop('c')
   f.emit({type:'conversation.item.input_audio_transcription.completed', item_id:'c', transcript:'打开第一页。'})
-  await until(() => f.updates.at(-1)?.context.computerState?.phase === 'reported')
+  await until(() => currentInstructions(f).includes('"phase":"reported"'))
   assert.deepEqual(goals,['请打开论文','打开第一页'])
   assert.equal(spoken.length,1)
   start('d')
@@ -2015,4 +2019,125 @@ test('desktop reads the last original ASR snapshot at speech stop even if the sp
   stop('d','turn_invalid')
   await tick()
   assert.equal(goals.length,2)
+})
+
+async function desktopIsolationHarness(t) {
+  const { EventEmitter } = await import('node:events')
+  const port = new EventEmitter()
+  const actions = []
+  port.postMessage = message => {
+    if (message.type !== 'pixel-request') return
+    actions.push(message.action.op)
+    queueMicrotask(() => port.emit('message', { data: { ...message, type: 'pixel-reply',
+      value: { width: 100, height: 100, data: 'fake-image' } } }))
+  }
+  const h = harness(t, {
+    realtimeProviderRegistry: { resolve: () => audioProvider },
+    createInteraction: desktopInteraction(port, () => async ({ role, periodic, steps }) => {
+      if (periodic) return { op: 'progress' }
+      if (role === 'slow') return { op: 'report', outcome: 'completed', text: 'verified' }
+      return steps.length ? { op: 'check' } : { op: 'click', x: 6, y: 8 }
+    }, false),
+  })
+  const mode = enabled => port.emit('message', { data: { type: 'computer-mode', enabled } })
+  const f = await h.connect({}, { descriptor: { type: 'desktop', instanceId: 'desktop' } })
+  mode(false)
+  return { h, f, mode, actions }
+}
+
+for (const switching of [false, true]) {
+  test('skydive isolation / ordinary response receives a tool receipt, switch=' + switching, async t => {
+    const { h, f, mode } = await desktopIsolationHarness(t)
+    h.send({ type: Input.TEXT_MESSAGE, text: 'read memory' })
+    await until(() => f.inputs.length === 1)
+    f.emit({ type: 'response.created', response: { id: 'ordinary' } })
+    if (switching) mode(true)
+    f.emit({ type: 'response.function_call_arguments.done', response_id: 'ordinary',
+      call_id: 'ordinary-spawn', name: 'spawn_thinking', arguments: '{"objective":"read memory"}' })
+    f.emit({ type: 'response.done', response: { id: 'ordinary', status: 'completed' } })
+    if (switching) mode(false)
+    await tick()
+    await tick()
+    assert.equal(f.outputs.filter(o => o.callId === 'ordinary-spawn').length, 1,
+      'A call from the original response must be acknowledged, even if explicitly rejected')
+  })
+}
+
+for (const [origin, event] of [
+  ['permission', { type: 'backend.permission.requested',
+    permission: { id: 'permission-switch', status: 'pending', summary: 'read a file' } }],
+  ['backend-input', { type: 'backend.input.requested', input: { id: 'file-switch', prompt: 'Which file?' } }],
+]) {
+  test('skydive isolation / restore pending ' + origin + ' when switching back', async t => {
+    const { h, f, mode } = await desktopIsolationHarness(t)
+    const task = h.request('read a file')
+    await until(() => h.runs.has(task.id))
+    mode(true)
+    h.runs.get(task.id).onEvent(event)
+    const matches = () => f.deliveries.filter(d => d.origin === origin)
+    await tick()
+    assert.equal(matches().length, 0)
+    mode(false)
+    await until(() => matches().length > 0)
+    assert.equal(matches().length, 1)
+    assert.equal(h.runs.size, 1)
+  })
+}
+
+test('skydive isolation / do not route a late ordinary transcript to the desktop', async t => {
+  const { f, mode, actions } = await desktopIsolationHarness(t)
+  const item_id = 'before-switch'
+  f.emit({ type: 'input_audio_buffer.speech_started', item_id })
+  f.emit({ type: 'input_audio_buffer.speech_stopped', item_id })
+  mode(true)
+  f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id, transcript: 'click' })
+  await tick()
+  await tick()
+  assert.deepEqual(actions, [])
+})
+
+test('skydive isolation / late final after mute cannot replay the completed click', async t => {
+  const { h, f, mode, actions } = await desktopIsolationHarness(t)
+  const item_id = 'one-click'
+  mode(true)
+  f.emit({ type: 'input_audio_buffer.speech_started', item_id })
+  f.emit({ type: 'conversation.item.input_audio_transcription.delta', item_id, text: 'click', stash: '' })
+  f.emit({ type: 'input_audio_buffer.speech_stopped', item_id })
+  await until(() => actions.includes('stop'))
+  assert.equal(actions.filter(op => op === 'click').length, 1)
+  h.send({ type: Input.INPUT_MUTE })
+  assert.equal(h.runtime.inputState().inputActive, false)
+  f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id, transcript: 'click.' })
+  await tick()
+  await tick()
+  assert.equal(actions.filter(op => op === 'click').length, 1)
+  assert.equal(actions.filter(op => op === 'start').length, 1)
+})
+
+test('skydive isolation / late function arguments cannot launch a normal backend after switch-off', async t => {
+  const { h, f, mode } = await desktopIsolationHarness(t)
+  mode(true)
+  f.emit({ type: 'response.created', response: { id: 'desktop-only' } })
+  mode(false)
+  f.emit({ type: 'response.function_call_arguments.done', response_id: 'desktop-only',
+    call_id: 'stale-spawn', name: 'spawn_thinking', arguments: '{"objective":"read memory"}' })
+  f.emit({ type: 'response.done', response: { id: 'desktop-only', status: 'completed' } })
+  await tick()
+  await tick()
+  assert.equal(h.runs.size, 0)
+  assert.equal(f.outputs.length, 0)
+})
+
+test('skydive isolation / muted audio without a VAD start is not treated as a typed command', async t => {
+  const { h, f, mode, actions } = await desktopIsolationHarness(t)
+  mode(true)
+  h.send({ type: Input.INPUT_MUTE })
+  const item_id = 'no-vad'
+  f.emit({ type: 'conversation.item.input_audio_transcription.started', item_id })
+  f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id, transcript: 'click' })
+  await tick()
+  assert.deepEqual(actions, [])
+  h.send({ type: Input.TEXT_MESSAGE, text: 'click' })
+  await until(() => actions.includes('stop'))
+  assert.equal(actions.filter(op => op === 'click').length, 1)
 })

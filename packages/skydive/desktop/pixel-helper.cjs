@@ -3,7 +3,7 @@ const {app, BrowserWindow, screen, ipcMain} = require('electron')
 const {join} = require('node:path')
 const {createConnection} = require('node:net')
 const {createInterface} = require('node:readline')
-const post = require('../../dist/pixel-input.node')
+const post = require('../dist/pixel-input.node')
 const socket = createConnection(process.argv.at(-1))
 let input, overlay, epoch = 0
 app.setActivationPolicy('accessory')

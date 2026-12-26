@@ -1,11 +1,9 @@
-import { DesktopConversationStore } from '../src/voice/computer-session.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ComputerController, validateAction } from '../src/voice/computer-controller.mjs'
-import { createComputerModel } from '../src/voice/computer-model.mjs'
+import {
+  SkydiveAgent, DesktopConversationStore, createComputerModel, validateAction,
+} from '../src/index.mjs'
 
-const final = (content, turnId = '1') => ({ type: 'transcript.final', role: 'user', turnId, content })
-const draft = { ...final('change', '2'), type: 'transcript.delta' }
 const completed = { op: 'report', outcome: 'completed', text: 'verified' }
 const click = { op: 'click', x: 3, y: 6 }
 const frame = { width: 10, height: 10, data: 'abcd' }
@@ -24,7 +22,7 @@ function withMonitor(t, infer) {
     },
     close() {},
   }
-  const c = new ComputerController({ host, infer, publish: v => deliveries.push(v), onError: e => errors.push(e) })
+  const c = new SkydiveAgent({ host, infer, publish: v => deliveries.push(v), onError: e => errors.push(e) })
   t.after(() => c.close())
   return { c, calls, deliveries, errors }
 }
@@ -38,7 +36,7 @@ test('only slow reports to the frontend after a fresh observation and can replan
     times.push(input.frame.time)
     return decisions.shift()
   })
-  await c.receive(final('open'))
+  await c.submit('open')
   assert.deepEqual(roles, ['fast', 'fast', 'slow', 'fast', 'slow'])
   assert.ok(times.every((x, i) => !i || x > times[i - 1]))
   assert.deepEqual(deliveries.map(d => d.phase), ['observing', 'running', 'checking', 'running', 'checking', 'reported'])
@@ -63,14 +61,12 @@ for (const pendingRole of ['fast', 'slow']) {
       if (input.role === 'slow') return completed
       return input.steps.length ? { op: 'check' } : { op: 'scroll', dy: 3 }
     })
-    const pending = c.receive(final('original'))
+    const pending = c.submit('original')
     const old = await started.promise
-    c.receive(draft)
-    c.receive({ ...draft, type: 'transcript.discard' })
     assert.equal(old.signal.aborted, false)
-    c.receive(final('new', '3'))
-    c.receive(final('latest', '3'))
-    c.receive(final('latest', '3'))
+    c.submit('new', { turnId: '3' })
+    assert.equal(c.steer('latest', { turnId: '3' }), true)
+    assert.equal(c.steer('latest', { turnId: '3' }), false)
     assert.equal(old.signal.aborted, true)
     await pending
     release.resolve(pendingRole === 'fast' ? click : { ...completed, text: 'stale' })
@@ -98,10 +94,10 @@ test('a user correction cuts short a long wait and clears the old plan', { timeo
     waiting.resolve()
     return { op: 'wait', ms: 5000 }
   })
-  const pending = c.receive(final('old'))
+  const pending = c.submit('old')
   await waiting.promise
   await new Promise(resolve => setImmediate(resolve))
-  c.receive(final('new', '2'))
+  c.submit('new', { turnId: '2' })
   await pending
   assert.deepEqual(errors, [])
 })
@@ -121,27 +117,31 @@ test('an already dispatched action finishes once before changing course', async 
     }
     return call(action)
   }
-  const pending = c.receive(final('original'))
+  const pending = c.submit('original')
   await sent.promise
-  c.receive(final('change', '2'))
+  c.submit('change', { turnId: '2' })
   finish.resolve()
   await pending
   assert.equal(calls.filter(op => op === 'click').length, 1)
   assert.deepEqual(errors, [])
 })
 
-test('assistant and draft transcripts cannot start desktop capture', async t => {
-  const { c, calls } = setup(t, () => click)
-  c.receive({ ...final('computer'), role: 'assistant' })
-  c.receive(draft)
-  c.receive({ ...draft, type: 'transcript.discard' })
+test('only a nonempty instruction can start work, and idle steer is ignored', async t => {
+  const { c, calls } = setup(t, () => ({ op: 'idle' }))
+  assert.equal(c.submit({ content: 'not text' }), undefined)
+  assert.equal(c.submit('   '), undefined)
+  assert.equal(c.steer('correction'), false)
   assert.deepEqual(calls, [])
+  await c.submit('first instruction')
+  assert.equal(c.running, false)
+  assert.equal(c.steer('too late'), false)
+  assert.deepEqual(c.history.map(item => item.user), ['first instruction'])
 })
 
 test('a fast report or a slow action fails closed', async t => {
   for (const path of [[{ op: 'report', text: 'fake' }], [{ op: 'ask' }, click]]) {
     const { c, calls, errors, deliveries } = setup(t, async () => path.shift())
-    await c.receive(final('select'))
+    await c.submit('select')
     assert.equal(errors.length, 1)
     assert.ok(!deliveries.some(d => d.phase === 'reported'))
     assert.ok(!calls.includes('click'))
@@ -168,50 +168,35 @@ test('model requests route by role and use independent thinking settings', async
   assert.deepEqual(requests.map(r => [r.model, r.enable_thinking]), [['fast-m', false], ['slow-m', true]])
 })
 
-test('frontend replies cannot delegate work to either brain', async t => {
-  const seen = []
-  const { c, deliveries } = setup(t, async ({ role, history }) => {
-    seen.push([role, history.at(-1).frontendReplies])
-    return role === 'fast' ? { op: 'check' } : completed
-  })
-  c.receive({ ...final('looking now'), role: 'assistant', responseId: 'r' })
-  await c.receive(final('select'))
-  c.receive({ ...final('done'), role: 'assistant', responseId: 's' })
-  assert.deepEqual(seen, [['fast', undefined], ['slow', undefined]])
-  assert.equal(deliveries.filter(d => d.phase === 'reported').length, 1)
-})
-
 test('late revisions of completed turns cannot renew control', async t => {
   const { c, calls } = setup(t, async () => ({ op: 'idle' }))
-  await c.receive(final('first', '1'))
-  await c.receive(final('second', '2'))
-  await c.receive(final('first revision', '1'))
-  await c.receive(final('second', '2'))
+  await c.submit('first', { turnId: '1' })
+  await c.submit('second', { turnId: '2' })
+  await c.submit('first revision', { turnId: '1' })
+  await c.submit('second', { turnId: '2' })
   assert.equal(calls.filter(x => x === 'start').length, 2)
 })
 
-test('a spoken progress question keeps the task running without an interruption', async t => {
-  const started = Promise.withResolvers(), release = Promise.withResolvers()
-  const { c, calls, deliveries, errors } = setup(t, async ({ history, role }) => {
-    assert.equal(history.at(-1).user, 'open')
-    if (role === 'slow') return completed
-    if (started.used) return { op: 'check' }
-    started.used = true
-    started.resolve()
-    await release.promise
-    return click
+test('cancel abandons pending work and allows a fresh command', { timeout: 1500 }, async t => {
+  const started = Promise.withResolvers()
+  const { c, calls, errors } = setup(t, async ({ history }) => {
+    if (history.at(-1).user === 'cancel this') {
+      started.resolve()
+      return new Promise(() => {})
+    }
+    return { op: 'idle' }
   })
-  const pending = c.receive(final('open'))
+  c.submit('cancel this')
   await started.promise
-  c.receive(draft)
-  release.resolve()
-  await new Promise(resolve => setImmediate(resolve))
-  c.receive(final('现在做到哪一步了？', '2'))
-  await pending
+  assert.equal(c.running, true)
+  await c.cancel()
+  assert.equal(c.running, false)
+  assert.deepEqual(calls, ['start', 'frame', 'release_inputs', 'stop'])
+  await c.submit('new instruction')
+  assert.equal(calls.filter(op => op === 'start').length, 2)
+  await c.close()
+  assert.equal(c.submit('closed'), undefined)
   assert.deepEqual(errors, [])
-  assert.ok(calls.includes('click'))
-  assert.equal(calls.filter(x => x === 'start').length, 1)
-  assert.equal(deliveries.at(-1).phase, 'reported')
 })
 
 test('long runs retain full text and bounded images and log safe timings', async t => {
@@ -234,7 +219,7 @@ test('long runs retain full text and bounded images and log safe timings', async
     return actions === 1 ? { op: 'text', text: 'private input' } : { op: 'press', key: 'right' }
   })
   c.logger = { info: (event, fields) => logs.push({ event, ...fields }) }
-  await c.receive(final('private speech'))
+  await c.submit('private speech')
   assert.deepEqual(errors, [])
   const rounds = logs.filter(l => l.event === 'computer_use.inference')
   const moves = logs.filter(l => l.event === 'computer_use.action')
@@ -253,14 +238,14 @@ test('failed requests and interrupted inferences record distinct exit reasons', 
   const logs = []
   const { c } = setup(t, async () => { throw Error('computer_use HTTP 429') })
   c.logger = { info: (event, fields) => logs.push({ event, ...fields }) }
-  await c.receive(final('one'))
+  await c.submit('one')
   assert.equal(logs.at(-1).reason, 'http_429')
   const started = Promise.withResolvers()
   c.infer = ({ signal }) => new Promise((_, reject) => {
     signal.addEventListener('abort', () => reject(signal.reason))
     started.resolve()
   })
-  c.receive(final('two', '2'))
+  c.submit('two', { turnId: '2' })
   await started.promise
   await c.close('emergency_stop')
   assert.equal(logs.at(-2).status, 'aborted')
@@ -270,7 +255,7 @@ test('failed requests and interrupted inferences record distinct exit reasons', 
 test('repetition is dispatched unchanged and the slow decision ends work directly', async t => {
   const path = [click, click, click, click, click, { op: 'check' }, completed]
   const { c, calls, errors, deliveries } = setup(t, async () => path.shift())
-  await c.receive(final('increase the value five times'))
+  await c.submit('increase the value five times')
   assert.equal(calls.filter(op => op === 'click').length, 5)
   assert.deepEqual(errors, [])
   assert.equal(deliveries.at(-1).reason, 'completed')
@@ -284,7 +269,7 @@ test('idle during work delegates to the slow model and progress preserves the go
     inputs.push({ role, condition })
     return path.shift()
   })
-  await c.receive(final('process the whole list'))
+  await c.submit('process the whole list')
   assert.deepEqual(errors, [])
   assert.ok(calls.includes('scroll'))
   assert.equal(inputs[2].role, 'slow')
@@ -295,7 +280,7 @@ test('idle during work delegates to the slow model and progress preserves the go
 test('a request for user input pauses immediately without extra decisions', async t => {
   const path = [{ op: 'ask' }, { op: 'report', outcome: 'needs_input', text: 'Which item?' }]
   const { c, deliveries, errors } = setup(t, async () => path.shift())
-  await c.receive(final('select an item'))
+  await c.submit('select an item')
   assert.deepEqual(errors, [])
   assert.equal(deliveries.at(-1).phase, 'paused')
   assert.equal(deliveries.at(-1).reason, 'needs_input')
@@ -320,7 +305,7 @@ test('a pending monitor does not stall actions or replace the fast prediction on
     actions++
     return click
   })
-  await c.receive(final('process items'))
+  await c.submit('process items')
   assert.deepEqual(errors, [])
   assert.equal(samples, 2)
   assert.equal(calls.filter(op => op === 'click').length, 10)
@@ -341,9 +326,27 @@ test('monitor correction preempts a pending fast action without executing it', {
     assert.equal(steps.at(-1).op, 'plan')
     return { op: 'check' }
   })
-  await c.receive(final('process items'))
+  await c.submit('process items')
   assert.deepEqual(errors, [])
   assert.equal(calls.filter(op => op === 'click').length, 5)
+})
+
+test('a terminal monitor report from before the last action requires fresh verification', { timeout: 1500 }, async t => {
+  const firstFrame = Promise.withResolvers()
+  const { c, calls, errors, deliveries } = withMonitor(t, async ({ periodic, role, memory, frames }) => {
+    if (periodic) return firstFrame.promise
+    if (!memory.actionCount) return click
+    if (role === 'fast') {
+      firstFrame.resolve({ ...completed, text: 'stale' })
+      return new Promise(() => {})
+    }
+    assert.equal(frames.at(-1).actionCount, 1)
+    return completed
+  })
+  await c.submit('click once')
+  assert.deepEqual(errors, [])
+  assert.equal(calls.filter(op => op === 'click').length, 1)
+  assert.deepEqual(deliveries.filter(d => d.phase === 'reported').map(d => d.text), ['verified'])
 })
 
 test('a late monitor cannot stop a newer user instruction', { timeout: 1500 }, async t => {
@@ -359,10 +362,10 @@ test('a late monitor cannot stop a newer user instruction', { timeout: 1500 }, a
       return role === 'slow' ? completed : { op: 'check' }
     }
     if (++count <= 5) return click
-    queueMicrotask(() => c.receive(final('new instruction', '2')))
+    queueMicrotask(() => c.submit('new instruction', { turnId: '2' }))
     return new Promise(() => {})
   })
-  await c.receive(final('old'))
+  await c.submit('old')
   assert.equal(monitorSignal.aborted, true)
   assert.deepEqual(errors, [])
   assert.deepEqual(deliveries.filter(d => d.phase === 'reported').map(d => d.task), ['new instruction'])
@@ -391,7 +394,7 @@ test('busy observer skips backlog, retains the larger slow window and carries pr
     }
     return click
   })
-  await c.receive(final('process list'))
+  await c.submit('process list')
   assert.deepEqual(errors, [])
   assert.deepEqual(samples, [[0], [0, 1, 2, 3, 4, 5, 6, 7, 8]])
   assert.deepEqual(fast.at(-1), [5, 6, 7, 8, 9])
@@ -432,7 +435,7 @@ test('wire requests preserve each brain’s own replies and drop only the oldest
   const { c, errors } = withMonitor(t, model)
   let index = 0
   c.host.call = async ({ op }) => op === 'frame' ? { ...frame, data: 'image' + ++index, time: index } : undefined
-  await c.receive(final('first goal'))
+  await c.submit('first goal')
   assert.deepEqual(errors, [])
   for (const role of ['fast', 'slow']) {
     const body = bodies.filter(b => b.model === role).at(-1)
@@ -449,7 +452,7 @@ test('wire requests preserve each brain’s own replies and drop only the oldest
     if (role === 'fast') assert.doesNotMatch(transcript, /slow only/)
   }
   const before = bodies.length
-  await c.receive(final('second goal', '2'))
+  await c.submit('second goal', { turnId: '2' })
   for (const role of ['fast', 'slow']) {
     const body = bodies.slice(before).find(b => b.model === role)
     assert.match(JSON.stringify(body.messages), /first goal.*runEnd.*second goal/)
@@ -474,7 +477,7 @@ test('overlay operations dispatch without pointer input and include receipts in 
   const call = c.host.call
   c.host.call = async a => (await call(a)) ?? { rendered: true, count: 1, boxes: 1 }
   c.logger = { info: (event, fields) => logs.push({ event, ...fields }) }
-  await c.receive(final('draw and explain'))
+  await c.submit('draw and explain')
   assert.deepEqual(errors, [])
   assert.deepEqual(calls.filter(op => op !== 'frame'),
     ['start', 'draw_screen', 'annotate_screen', 'explain_screen', 'clear_annotations', 'stop'])
@@ -501,7 +504,7 @@ test('drawing validation returns safe feedback to the fast model before retrying
     return call(a)
   }
   c.logger = { info: (event, fields) => logs.push({ event, ...fields }) }
-  await c.receive(final('draw'))
+  await c.submit('draw')
   assert.deepEqual(errors, [])
   assert.equal(deliveries.at(-1).reason, 'completed')
   assert.equal(logs.find(l => l.status === 'error').errorCode, 'stroke_format')
@@ -512,8 +515,8 @@ test('new runs reuse the same pair of brain sessions', async t => {
   const logs = []
   const { c } = setup(t, async ({role}) => role === 'fast' ? {op:'check'} : completed)
   c.logger = { info: (event, fields) => logs.push({event,...fields}) }
-  await c.receive(final('draw'))
-  await c.receive(final('add ears','2'))
+  await c.submit('draw')
+  await c.submit('add ears', { turnId: '2' })
   const [first,next] = logs.filter(l=>l.event==='computer_use.start')
   assert.equal(first.createReason,'first_instruction')
   assert.equal(next.previousRunId,first.runId)
@@ -542,4 +545,17 @@ test('reconnect retains desktop context, new session and mode off erase it', () 
   assert.notEqual(second,third)
   assert.equal(third.reason,'mode_off')
   assert.notEqual(third,store.select('another','two'))
+})
+
+test('hosts supply independent frame limits and explicit model credentials', () => {
+  const store = new DesktopConversationStore({ fastFrames: 1, slowFrames: 2 })
+  const session = store.select('owner', 'one')
+  for (let time = 1; time <= 3; time++) {
+    session.fast.observe({ ...frame, time })
+    session.slow.observe({ ...frame, time })
+  }
+  assert.deepEqual(session.fast.snapshot({}).frames.map(f => f.time), [3])
+  assert.deepEqual(session.slow.snapshot({}).frames.map(f => f.time), [2, 3])
+  assert.throws(() => new DesktopConversationStore({ fastFrames: 0 }).select('owner', 'one'), /frames/)
+  assert.throws(() => createComputerModel(), /configuration/)
 })

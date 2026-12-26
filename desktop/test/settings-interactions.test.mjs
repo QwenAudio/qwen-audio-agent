@@ -124,6 +124,17 @@ test('settings submit respects the actual registration status returned by main',
   assert.equal(ui.context.applying, false)
 })
 
+test('a Skydive settings save does not inherit the previous backend connection error', async () => {
+  const ui = fixture({ save: async value => ({
+    settings: value,
+    runtime: { gatewayConnected: true, backend: { connected: false, modelVerification: { state: 'failed' } } },
+    wakeShortcutRegistered: true, micToggleShortcutRegistered: true,
+  }) })
+  ui.context.activeBackend = ui.context.COMPUTER_BACKEND
+  await ui.context.form.dispatch('submit')
+  assert.deepEqual(ui.messages.at(-1), ['已应用。', 'success'])
+})
+
 for (const [message, invalid] of [
   ['这个语音开关快捷键已被其他应用占用，请选择另一个', 'mic'],
   ['这个显示快捷键已被其他应用占用，请选择另一个', 'wake'],

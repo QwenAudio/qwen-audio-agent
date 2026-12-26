@@ -1,24 +1,6 @@
-import { ComputerConversation } from './computer-session.mjs'
+import { ComputerConversation } from './session.mjs'
 import { randomUUID } from 'node:crypto'
-import { GatewayServerEvent as Event } from '../../../shared/protocol/realtime-events.mjs'
 import { PixelStream } from './pixel-stream.mjs'
-
-// Avoid starting capture for a standalone status question while idle.
-function isProgressQuery(text) {
-  const query = text.trim().toLowerCase().replace(/[，。！？?!,.'’\s]/gu, '')
-    .replace(/^(?:请问|我想问一下)?(?:你)?(?:现在|目前)?(?:你)?/u, '')
-    .replace(/[啊呀呢]$/u, '')
-  return [
-    /^进度(?:如何|怎么样了?|到哪了|到哪里了)?$/u,
-    /^(?:做|弄|执行|处理|进行|操作)到(?:哪一步|哪里|哪|什么程度)了?$/u,
-    /^(?:做|弄|执行|处理|操作)(?:完|好)了?(?:吗|没|没有)$/u,
-    /^(?:完成|搞定|好)了?(?:吗|没|没有)$/u,
-    /^还在(?:做|执行|处理|操作|跑)吗$/u,
-    /^(?:做|弄|处理|执行|进行)得?怎么样了?$/u,
-    /^(?:怎么样了|在做什么|在干什么|在干嘛|有进展吗|有进度吗|还要多久|什么进度|什么情况)$/u,
-    /^(?:howisitgoing|anyupdates?|areyoudone|whatstheprogress|status|areyoustillworking)$/u,
-  ].some(pattern => pattern.test(query))
-}
 
 const overlayActions = new Set(['draw_screen', 'annotate_screen', 'explain_screen', 'clear_annotations'])
 const actions = new Set([...overlayActions, 'click', 'move', 'drag', 'scroll', 'press', 'hotkey', 'text', 'wait'])
@@ -75,15 +57,19 @@ function failureCode(error, stage) {
   return stage + '_error'
 }
 
-export class ComputerController {
+export class SkydiveAgent {
+  get running() { return Boolean(this.input) }
   get history() { return this.conversation.history }
   seenTurns = new Set()
   queue = Promise.resolve()
   closed = false
-  constructor({ host, infer, publish, onError, logger, conversation = new ComputerConversation(), active = () => true }) {
+  constructor({ host, infer, publish = state => state, onError, logger, conversation = new ComputerConversation(), active = () => true }) {
+    if (typeof host?.call !== 'function' || typeof infer !== 'function' || typeof onError !== 'function') {
+      throw new TypeError('SkydiveAgent requires host.call, infer and onError')
+    }
     Object.assign(this, { host, infer, publish, onError, logger, conversation, active })
     this.stream = new PixelStream(host, () => {}, error => {
-      this.pause('capture_error')
+      this.cancel('capture_error')
       if (!this.closed && this.active()) this.publish({ phase: 'failed' })
       onError(error)
     })
@@ -95,33 +81,44 @@ export class ComputerController {
     if (this.seenTurns.size > 128) this.seenTurns.delete(this.seenTurns.values().next().value)
   }
 
-  pause(reason = 'paused') {
-    this.current?.abort(new Error(reason))
+  cancel(reason = 'cancelled') {
+    if (!this.current || this.current.signal.aborted) return this.queue
+    this.current.abort(new Error(reason))
+    this.input = null
     if (this.stream.active) void this.host.call({ op: 'release_inputs' }).catch(this.onError)
+    return this.queue
   }
 
-  receive({ type, role, turnId, content }) {
-    if (this.closed) return
-    if (role !== 'user' || type !== Event.TRANSCRIPT_FINAL || !content?.trim()) return
-    const latest = this.history.findLast(entry => entry.user)
-    const steering = this.input
-    if (this.seenTurns.has(turnId) && (!steering || latest?.turnId !== turnId || latest.user === content)) return
+  // A turn ID is an optional idempotency key. Only the most recent, still
+  // active instruction can be revised. Old corrections cannot start new work.
+  steer(content, { turnId } = {}) {
+    const input = this.input
+    if (this.closed || !input || typeof content !== 'string' || !content.trim()) return false
+    if (this.seenTurns.has(turnId) && (input.turnId !== turnId || this.history.at(-1)?.user === content)) {
+      return false
+    }
     this.rememberTurn(turnId)
-    if (isProgressQuery(content)) {
-      this.logger?.info('computer_use.progress_query', { turnId })
-      return
-    }
     this.history.push({ turnId, user: content })
-    if (steering) {
-      // Invalidate only the current prediction or wait, never the desktop session.
-      steering.turnId = turnId
-      steering.revision++
-      steering.record({ user: content, turnId, revision: steering.revision })
-      steering.changedAt = performance.now()
-      steering.monitor?.abort()
-      steering.interrupt?.abort()
+    input.turnId = turnId
+    input.revision++
+    input.record({ user: content, turnId, revision: input.revision })
+    input.changedAt = performance.now()
+    input.monitor?.abort()
+    input.interrupt?.abort()
+    return true
+  }
+
+  // Returns a completion promise only when starting a new run. Submitting
+  // during a run steers it without opening a second desktop stream.
+  submit(content, { turnId } = {}) {
+    if (this.closed || typeof content !== 'string' || !content.trim()) return
+    if (this.input) {
+      this.steer(content, { turnId })
       return
     }
+    if (this.seenTurns.has(turnId)) return
+    this.rememberTurn(turnId)
+    this.history.push({ turnId, user: content })
     const controller = new AbortController()
     this.current = controller
     const { fast, slow } = this.conversation
@@ -234,7 +231,7 @@ export class ComputerController {
         }
         if (!['plan', 'report'].includes(result?.op) || !result.text?.trim()) throw Error('Invalid monitor response')
         // Only a concrete correction or a terminal decision preempts the fast lane.
-        intervention = result
+        intervention = { result, observedAfter: frame.actionCount }
         input.interrupt?.abort()
       }).catch(error => {
         if (current()) log('monitor_error', { reason: failureCode(error, 'monitor') })
@@ -309,9 +306,16 @@ export class ComputerController {
         guard()
         if (revision !== input.revision) continue
         if (intervention) {
-          decision = intervention
+          // A click can finish while the verifier is reviewing an older frame.
+          // Recheck that terminal decision against a post-action screenshot.
+          const { result, observedAfter } = intervention
           intervention = null
-          role = 'slow'
+          if (result.op === 'report' && observedAfter !== actionCount) {
+            decision = { op: 'check' }
+          } else {
+            role = 'slow'
+            decision = result
+          }
         }
         stage = 'validation'
         if (role === 'slow') {
@@ -413,10 +417,11 @@ export class ComputerController {
   }
 
   async close(reason = 'closed') {
+    if (this.closed) return this.queue
     this.closed = true
-    this.pause(reason)
+    this.cancel(reason)
     this.seenTurns.clear()
     await this.queue
-    this.host.close()
+    await this.host.close?.()
   }
 }

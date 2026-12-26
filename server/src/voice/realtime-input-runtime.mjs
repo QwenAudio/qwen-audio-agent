@@ -324,7 +324,9 @@ export class RealtimeInputRuntime {
         reason: 'superseded_by_manual_input',
       })
     }
-    this.send({ type: GatewayServerEvent.TURN_STARTED, turnId: inputTurnId })
+    // The local consumer must distinguish an explicit submission from a
+    // transcription that arrived without speech_started. Keep the wire event unchanged.
+    this.send({ type: GatewayServerEvent.TURN_STARTED, turnId: inputTurnId }, { source: 'manual' })
     this.send({
       type: GatewayServerEvent.VOICE_STATE,
       state: 'processing',

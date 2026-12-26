@@ -1,21 +1,37 @@
 import { randomUUID } from 'node:crypto'
-import { frameLimit } from '../../../shared/computer-settings.mjs'
 
-// One desktop conversation survives transport and controller replacement.
+export function frameLimit(value, fallback) {
+  const n = Number(value ?? fallback)
+  if (!Number.isInteger(n) || n < 1 || n > 32) throw Error('Expected 1 to 32 frames')
+  return n
+}
+
+// A conversation can outlive a particular agent or transport.
 export class ComputerConversation {
   history = []
-  fast = new ComputerSession(frameLimit(process.env.QWEN_AUDIO_COMPUTER_FAST_FRAMES, 5))
-  slow = new ComputerSession(frameLimit(process.env.QWEN_AUDIO_COMPUTER_SLOW_FRAMES, 10))
   ids = { fastSessionId: randomUUID(), slowSessionId: randomUUID() }
-  constructor(reason = 'first_instruction') { this.reason = reason }
+
+  constructor({ reason = 'first_instruction', fastFrames, slowFrames } = {}) {
+    this.reason = reason
+    this.fast = new ComputerSession(frameLimit(fastFrames, 5))
+    this.slow = new ComputerSession(frameLimit(slowFrames, 10))
+  }
 }
 
 export class DesktopConversationStore {
+  constructor({ fastFrames, slowFrames } = {}) {
+    this.fastFrames = fastFrames
+    this.slowFrames = slowFrames
+  }
+
   select(ownerId, sessionId, logger) {
     if (this.current && (this.current.ownerId !== ownerId || this.current.sessionId !== sessionId)) {
       this.reset('new_session', logger)
     }
-    if (!this.current) this.current = { ownerId, sessionId, memory: new ComputerConversation(this.reason) }
+    if (!this.current) {
+      const { fastFrames, slowFrames, reason } = this
+      this.current = { ownerId, sessionId, memory: new ComputerConversation({ fastFrames, slowFrames, reason }) }
+    }
     return this.current.memory
   }
 

@@ -1,38 +1,5 @@
-import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-export function desktopChannel(port) {
-  const id = randomUUID()
-  let seq = 0
-  const requests = new Map()
-  function receive({ data }) {
-    if (data?.type !== 'pixel-reply' || data.id !== id) return
-    const req = requests.get(data.seq)
-    if (!req) return
-    if (data.error) req.reject(Error(data.error))
-    else req.resolve(data.value)
-  }
-  port.on('message',receive)
-  return {
-    async call(action) {
-      const key = ++seq
-      let timer
-      try {
-        return await new Promise((resolve,reject)=>{
-          requests.set(key,{resolve,reject})
-          timer = setTimeout(()=>reject(Error('Desktop timeout')),5000)
-          port.postMessage({ type:'pixel-request',id,seq:key,action })
-        })
-      } finally { clearTimeout(timer); requests.delete(key) }
-    },
-    close() {
-      port.off('message',receive)
-      for (const r of requests.values()) r.reject(Error('Disconnected'))
-    },
-  }
-}
-
-// Frames are transient, never inserted in the persisted Pi conversation.
 export class PixelStream {
   active = false
   latestFrame = null
@@ -59,7 +26,7 @@ export class PixelStream {
   async action(a,signal) {
     signal?.throwIfAborted()
     if (a.op === 'clear_annotations') return this.host.call(a)
-    if (!this.active) throw Error('Call computer_mode(start) first')
+    if (!this.active) throw Error('Desktop stream is not active')
     if (a.op === 'wait') {
       if (!Number.isInteger(a.ms) || a.ms<0 || a.ms>5000) throw Error('wait expects 0–5000 ms')
       await sleep(a.ms,undefined,{signal})

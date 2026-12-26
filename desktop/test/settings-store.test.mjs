@@ -227,6 +227,25 @@ test('computer settings persist independently of backend and do not copy the lau
   assert.throws(() => store.preview({ computerBaseUrl: 'http://example.test' }))
 })
 
+test('invalid inactive Skydive options cannot block normal startup, backend changes or voice settings', async t => {
+  const { validateSkydiveSettings } = await import('../src/backend/desktop-selection.mjs')
+  const root = temporaryRoot(t)
+  const env = { QWEN_AUDIO_COMPUTER_FAST_FRAMES: '0', QWEN_AUDIO_COMPUTER_SLOW_MODEL: 'review',
+    DASHSCOPE_BASE_URL: 'https://example.test/v1', DASHSCOPE_API_KEY: 'mock' }
+  const store = createSettingsStore({ configDir: root, clientDir: join(root, 'client'), env })
+  const initial = store.load()
+  assert.deepEqual(initial.invalidComputerFields, ['computerFastFrames'])
+  assert.equal(initial.computerSlowModel, 'review')
+  assert.throws(() => validateSkydiveSettings(initial, env), /Skydive/)
+  store.save({ agentProtocol: 'codex', realtimeModel: 'qwen-audio-3.1-realtime-flash' })
+  assert.equal(store.load().agentProtocol, 'codex')
+  assert.equal(store.load().realtimeModel, 'qwen-audio-3.1-realtime-flash')
+  assert.throws(() => store.preview({ computerFastFrames: 0 }))
+  store.save({ computerFastFrames: 5 })
+  assert.equal(store.load().invalidComputerFields, undefined)
+  assert.doesNotThrow(() => validateSkydiveSettings(store.load(), env))
+})
+
 test('applying Computer Use fields keeps the original Gateway connection intact', async t => {
   const { gatewaySettingsPatch, COMPUTER_BACKEND } = await import('../src/backend/desktop-selection.mjs')
   const root = temporaryRoot(t)

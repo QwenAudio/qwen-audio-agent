@@ -1,4 +1,4 @@
-import { computerKeys, computerFields } from '../../shared/computer-settings.mjs'
+import { computerKeys, computerFields, readComputerSettings } from '../../shared/computer-settings.mjs'
 import { parseEnv } from 'node:util'
 import {
   backendDefinition,
@@ -265,8 +265,7 @@ export function parseSettings(content = '', fallback = {}) {
     fallback.QWEN_AUDIO_ORB_SKIN || '',
   )
   return {
-    ...computerFields(Object.fromEntries(Object.entries(computerKeys)
-      .map(([field, key]) => [field, configured(values, key, fallback[key])]))),
+    ...readComputerSettings(values, fallback),
     gatewayUrl: configured(
       values,
       'QWEN_AUDIO_AGENT_URL',

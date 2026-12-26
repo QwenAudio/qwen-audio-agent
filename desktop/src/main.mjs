@@ -1,4 +1,3 @@
-import { pixelHost } from './pixel-control.mjs'
 import {
   app,
   BrowserWindow,
@@ -67,7 +66,10 @@ import {
 } from './desktop-surface-layout.mjs'
 import { createOrbPlacement } from './orb-placement.mjs'
 import { bindOrbShell, configureOrbWindow } from './orb-shell.mjs'
-import { COMPUTER_BACKEND, createDesktopSelection, gatewaySettingsPatch } from './backend/desktop-selection.mjs'
+import {
+  COMPUTER_BACKEND, createDesktopSelection, gatewaySettingsPatch,
+  skydiveFrontendAvailable, validateSkydiveSettings,
+} from './backend/desktop-selection.mjs'
 import { computerKeys, publicComputerSettings } from '../../shared/computer-settings.mjs'
 import { createSettingsStore } from './settings-store.mjs'
 import { desktopClientPaths } from './client-paths.mjs'
@@ -222,13 +224,34 @@ let lastRuntimeError = ''
 let desktopUpdater = null
 let tray = null
 let pixels
-const computerAvailable = process.platform === 'darwin' && !app.isPackaged
-  && ['0', '1'].includes(process.env.QWEN_AUDIO_COMPUTER_USE)
-  && existsSync(resolve(sourceRoot, 'dist/pixel-input.node'))
+// The optional Skydive helper is only shipped for development on macOS.
+// A missing addon must not block normal desktop startup or load native input.
+let pixelHost
+if (process.platform === 'darwin' && !app.isPackaged && ['0', '1'].includes(process.env.QWEN_AUDIO_COMPUTER_USE)) {
+  try {
+    const desktop = await import('../../packages/skydive/desktop/pixel-control.mjs')
+    if (desktop.nativeInputAvailable()) pixelHost = desktop.pixelHost
+  } catch (error) {
+    logger.warn('skydive.desktop_unavailable', { code: error.code })
+  }
+}
+const computerAvailable = Boolean(pixelHost)
 let computerGeneration = 0
-const backendSelection = createDesktopSelection(
-  initialSettings.agentProtocol, computerAvailable && process.env.QWEN_AUDIO_COMPUTER_USE === '1',
-)
+const backendSelection = createDesktopSelection(initialSettings.agentProtocol)
+function computerShortcutState() {
+  if (!computerAvailable || !embeddedGateway?.child) return null
+  return skydiveFrontendAvailable(desktopSettingsStore.load()) ? backendSelection.computer : null
+}
+function refreshComputerShortcuts() {
+  if (!computerAvailable) return
+  createTray()
+  const mode = computerShortcutState()
+  for (const win of [mainWindow, settingsWindow]) {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('qwen-audio-agent:computer-mode-changed', mode)
+    }
+  }
+}
 function ensurePixelHost() {
   if (pixels) return
   pixels = pixelHost({
@@ -248,6 +271,15 @@ function ensurePixelHost() {
   })
 }
 function switchComputerMode(enabled, reason = 'mode_switch') {
+  if (enabled) {
+    try {
+      validateSkydiveSettings(desktopSettingsStore.load(), configuredGatewayEnvironment())
+    } catch (error) {
+      dialog.showErrorBox('Skydive', desktopText(error.message))
+      createTray()
+      return
+    }
+  }
   selectDesktopBackend(enabled ? COMPUTER_BACKEND : backendSelection.previous, reason)
 }
 
@@ -270,12 +302,7 @@ function selectDesktopBackend(id, reason) {
   }
   embeddedGateway?.child?.postMessage({ type: 'computer-mode', enabled, reason, generation: computerGeneration })
   logger.info('computer_use.mode', { enabled, reason })
-  createTray()
-  for (const win of [mainWindow, settingsWindow]) {
-    if (win && !win.isDestroyed()) {
-      win.webContents.send('qwen-audio-agent:computer-mode-changed', backendSelection.computer)
-    }
-  }
+  refreshComputerShortcuts()
 }
 let gatewayAccessToken = String(
   process.env.QWEN_AUDIO_GATEWAY_CLIENT_TOKEN
@@ -560,6 +587,7 @@ async function startConfiguredRuntime(settings = configuredOrigin().settings) {
     switchComputerMode(false)
     dialog.showErrorBox('Computer Use', '当前连接不是内置 Gateway，已保留普通模式。')
   }
+  refreshComputerShortcuts()
   process.env.QWEN_AUDIO_AGENT_URL = appOrigin
   process.env.QWEN_AUDIO_ORB_STYLE = settings.orbStyle
   process.env.QWEN_AUDIO_ORB_SKIN = settings.orbSkin
@@ -793,9 +821,10 @@ function createTray() {
       click: () => showSettings(),
     },
     ...(computerAvailable ? [{
-      label: 'Computer Use · 双脑桌面控制',
+      label: 'Skydive · Computer Use',
       type: 'checkbox',
       checked: backendSelection.computer,
+      enabled: computerShortcutState() !== null,
       click: item => switchComputerMode(item.checked),
     }] : []),
     ...(backendSelection.computer && pixels ? [{
@@ -1198,7 +1227,7 @@ ipcMain.on('qwen-audio-agent:open-external', async (event, value) => {
 
 ipcMain.handle('qwen-audio-agent:orb-computer-mode-read', event => {
   if (!mainWindow || event.sender !== mainWindow.webContents || !computerAvailable) return null
-  return backendSelection.computer
+  return computerShortcutState()
 })
 
 ipcMain.handle('qwen-audio-agent:orb-computer-mode', (event, enabled) => {
@@ -1206,7 +1235,7 @@ ipcMain.handle('qwen-audio-agent:orb-computer-mode', (event, enabled) => {
     throw new Error('无法切换双脑桌面控制')
   }
   if (enabled !== backendSelection.computer) switchComputerMode(enabled)
-  return backendSelection.computer
+  return computerShortcutState()
 })
 
 ipcMain.handle('qwen-audio-agent:settings-load', async event => {
@@ -1437,6 +1466,9 @@ async function applyDesktopSettings(settings) {
   const previous = desktopSettingsStore.load()
   const content = updateSettingsContent(current, settings, { scope: 'gateway', effectiveSettings: previous })
   const normalized = desktopSettingsStore.preview(settings)
+  if (useComputer) {
+    validateSkydiveSettings(normalized, { ...process.env, ...parseEnv(content) })
+  }
   if (!remote) validateBackendVoiceReuse(normalized)
   const modelCatalogs = remote ? undefined : desktopSettingsStore.modelCatalogs()
   const connection = await prepareDesktopGatewayConnection(target, {
@@ -1616,6 +1648,7 @@ async function applyDesktopSettings(settings) {
   process.env.QWEN_AUDIO_ORB_STYLE = normalized.orbStyle
   process.env.QWEN_AUDIO_ORB_SKIN = normalized.orbSkin
   if (useComputer) selectDesktopBackend(nextBackend, 'settings')
+  if (realtimeChanged || gatewayChanged) refreshComputerShortcuts()
   await ensureDesktopUi()
   const desktopRendererChanged = (
     (gatewayChanged || credentialChanged)
@@ -1752,9 +1785,18 @@ if (!app.requestSingleInstanceLock()) {
       app.dock?.hide()
     }
     if (process.env.QWEN_AUDIO_COMPUTER_USE === '1' && !computerAvailable) {
-      dialog.showErrorBox('Computer Use', '双脑桌面模式需要 macOS 开发版和已编译的 dist/pixel-input.node。')
+      dialog.showErrorBox('Computer Use', 'Skydive 需要 macOS 开发版。请在仓库根目录运行 sh scripts/build-pixel-input.sh 编译原生组件。')
     }
-    if (backendSelection.computer) ensurePixelHost()
+    if (process.env.QWEN_AUDIO_COMPUTER_USE === '1' && computerAvailable
+      && !setupRequired && isLoopbackUrl(initialSettings.gatewayUrl)) {
+      try {
+        validateSkydiveSettings(initialSettings, configuredGatewayEnvironment())
+        ensurePixelHost()
+        backendSelection.select(COMPUTER_BACKEND)
+      } catch (error) {
+        dialog.showErrorBox('Skydive', desktopText(error.message))
+      }
+    }
     createTray()
     const launchPairingCode = pendingGatewayPairingCode
       || gatewayPairingCodeFromArguments(process.argv)

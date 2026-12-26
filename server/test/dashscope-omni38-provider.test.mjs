@@ -1,3 +1,4 @@
+import { skydiveProfile } from '../src/interaction/skydive-profile.mjs'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -8,10 +9,10 @@ import { dashscopeProvider } from '../src/voice/providers/dashscope.mjs'
 import { RealtimeFrontend } from '../src/voice/realtime-provider.mjs'
 import { DASHSCOPE_OMNI_38_FLASH_REALTIME_MODEL as MODEL } from '../../shared/realtime-model-catalog.mjs'
 
-function configure(t) {
+function configure(t, model = MODEL) {
   const values = {
     audioProvider: 'dashscope',
-    realtimeModel: MODEL, realtimeVoice: '', realtimeCredential: 'test-key',
+    realtimeModel: model, realtimeVoice: '', realtimeCredential: 'test-key',
     realtimeEndpoint: 'wss://workspace.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime',
   }
   const previous = Object.fromEntries(Object.keys(values).map(key => [key, config[key]]))
@@ -28,8 +29,8 @@ async function waitFor(predicate) {
 }
 
 // Local protocol fixture: no real model, microphone, or backend is used by CI.
-async function harness(t) {
-  configure(t)
+async function harness(t, model) {
+  configure(t, model)
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
   await once(server, 'listening')
   config.realtimeEndpoint = `ws://127.0.0.1:${server.address().port}/realtime`
@@ -237,9 +238,11 @@ test('3.8 server-side VAD cancellation before speech_started does not send a red
   assert.deepEqual(h.errors, [])
 })
 
+const audioModel = 'qwen-audio-3.1-realtime-plus'
+
 test('dual brain removes frontend tools only for the active session', t => {
-  configure(t)
-  const mode = dashscopeProvider.buildSession({ configured: true, agentContext: { frontend: { dualBrain: true } } })
+  configure(t, audioModel)
+  const mode = dashscopeProvider.buildSession({ configured: true, agentContext: { frontend: { sessionProfile: skydiveProfile({}) } } })
   assert.deepEqual(mode.tools, [])
   assert.match(mode.instructions, /# Assistant Profile/)
   assert.match(mode.instructions, /# 当前会话模式变更/)
@@ -247,8 +250,8 @@ test('dual brain removes frontend tools only for the active session', t => {
   assert.doesNotMatch(mode.instructions, /等待后台核验|spawn_thinking|# Routing|# Background work|必须调用后台工具|task_description/)
   assert.match(mode.instructions, /# Voice interaction/)
   const speaker = dashscopeProvider.buildSession({ configured: true, agentContext: {
-    frontend: { dualBrain: true, computerUse: true }, assistantProfile: 'custom persona',
-    computerState: { phase: 'running', summary: '观察到列表更新', task: 'hidden task', plan: 'hidden plan' },
+    frontend: { sessionProfile: skydiveProfile({ assistantProfile: 'custom persona' },
+      { phase: 'running', summary: '观察到列表更新', task: 'hidden task', plan: 'hidden plan' }) },
   } })
   assert.match(speaker.instructions, /custom persona/)
   assert.match(speaker.instructions, /观察到列表更新/)
@@ -257,10 +260,10 @@ test('dual brain removes frontend tools only for the active session', t => {
 })
 
 test('mode notifications and status use session updates only, leaving no desktop instructions on exit', async t => {
-  const { frontend, received } = await harness(t)
+  const { frontend, received } = await harness(t, audioModel)
   const update = async (enabled, state) => {
     const before = received.length
-    frontend.updateAgentContext({ frontend: enabled ? { dualBrain: true } : {}, computerState: state })
+    frontend.updateAgentContext({ frontend: enabled ? { sessionProfile: skydiveProfile({}, state) } : {} })
     await waitFor(() => received.length > before)
     return received.at(-1).session
   }
@@ -279,12 +282,11 @@ test('mode notifications and status use session updates only, leaving no desktop
 })
 
 test('speaker sends the current summary at speech onset without waiting for idle or requesting speech', async t => {
-  const { frontend, received } = await harness(t)
-  frontend.updateAgentContext({ frontend: { dualBrain: true } }, { refreshSession: false })
+  const { frontend, received } = await harness(t, audioModel)
   frontend.whenIdle = () => new Promise(() => {})
   const before = received.length
-  frontend.updateAgentContext({ computerState: { phase: 'running', summary: '已完成前三项' } },
-    { refreshSession: 'speechStart' })
+  frontend.updateAgentContext({ frontend: { sessionProfile: skydiveProfile({},
+    { phase: 'running', summary: '已完成前三项' }) } }, { refreshSession: 'immediate' })
   await waitFor(() => received.length > before)
   assert.equal(received.at(-1).type, 'session.update')
   assert.match(received.at(-1).session.instructions, /已完成前三项/)

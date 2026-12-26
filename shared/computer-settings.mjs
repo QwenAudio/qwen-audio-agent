@@ -1,3 +1,13 @@
+import { resolveRealtimeModelProfile } from './realtime-model-catalog.mjs'
+
+// The picker, desktop host and Gateway must agree on this capability. A
+// DashScope account can also run Omni or Live, with different event contracts.
+export function supportsSkydiveFrontend(adapterKey, model) {
+  if (adapterKey !== 'dashscope' || typeof model !== 'string' || !model.trim()) return false
+  const profile = resolveRealtimeModelProfile(model, adapterKey)
+  return profile.adapter === adapterKey && profile.api === 'audio'
+}
+
 export const computerKeys = {
   computerFastModel: 'QWEN_AUDIO_COMPUTER_FAST_MODEL',
   computerSlowModel: 'QWEN_AUDIO_COMPUTER_SLOW_MODEL',
@@ -13,24 +23,49 @@ export function frameLimit(value, fallback) {
   return n
 }
 
+function computerField(field, value) {
+  const text = String(value).trim()
+  if (/[\r\n\0]/.test(text)) throw Error('Computer Use 配置不能包含换行。')
+  if (field.endsWith('Frames')) return frameLimit(text)
+  if (field.endsWith('Model') && !text) throw Error('请填写快脑和慢脑的模型名称。')
+  if (field === 'computerBaseUrl' && text) {
+    let url
+    try { url = new URL(text) } catch { /* validated below */ }
+    if (url?.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+      throw Error('请填写不含凭据和参数的 HTTPS 服务地址。')
+    }
+    return text.replace(/\/+$/, '')
+  }
+  return text
+}
+
 export function computerFields(settings) {
+  return Object.fromEntries(Object.keys(computerKeys)
+    .filter(field => settings[field] !== undefined)
+    .map(field => [field, computerField(field, settings[field])]))
+}
+
+// A dormant Skydive setting must not block ordinary Desktop startup or saves.
+// Remember which fields need correction without exposing their original values.
+export function readComputerSettings(values, fallback) {
   const result = {}
-  for (const field of Object.keys(computerKeys)) {
-    if (settings[field] === undefined) continue
-    const text = String(settings[field]).trim()
-    if (/[\r\n\0]/.test(text)) throw Error('Computer Use 配置不能包含换行。')
-    if (field.endsWith('Frames')) result[field] = frameLimit(text)
-    else if (field.endsWith('Model') && !text) throw Error('请填写快脑和慢脑的模型名称。')
-    else if (field === 'computerBaseUrl' && text) {
-      let url
-      try { url = new URL(text) } catch { /* validated below */ }
-      if (url?.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
-        throw Error('请填写不含凭据和参数的 HTTPS 服务地址。')
-      }
-      result[field] = text.replace(/\/+$/, '')
-    } else result[field] = text
+  for (const [field, key] of Object.entries(computerKeys)) {
+    const value = values[key] ?? fallback[key]
+    if (value === undefined) continue
+    try { result[field] = computerField(field, value) } catch {
+      result.invalidComputerFields ??= []
+      result.invalidComputerFields.push(field)
+    }
   }
   return result
+}
+
+export function computerModelConnection(env) {
+  const custom = Boolean(env.QWEN_AUDIO_COMPUTER_BASE_URL || env.QWEN_AUDIO_COMPUTER_API_KEY)
+  const base = custom ? env.QWEN_AUDIO_COMPUTER_BASE_URL : env.DASHSCOPE_BASE_URL
+  const key = custom ? env.QWEN_AUDIO_COMPUTER_API_KEY : env.DASHSCOPE_API_KEY
+  if (!base?.trim() || !key?.trim()) throw Error('请同时设置服务地址和 API Key。')
+  return { base: computerField('computerBaseUrl', base), key: computerField('computerApiKey', key) }
 }
 
 export function publicComputerSettings(settings) {

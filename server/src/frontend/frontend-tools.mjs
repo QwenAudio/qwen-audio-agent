@@ -198,13 +198,6 @@ export const inputRequestResponseInstructions = [
 ].join(' ')
 
 export function buildFrontendInstructions(agentContext = {}) {
-  if (agentContext.frontend?.dualBrain) {
-    // Preserve voice/persona without importing the ordinary routing contract
-    // or any optional feature's tool examples into the speaker session.
-    const voice = loadFrontendPrompt().split(/(?=^# )/m)
-      .filter(section => /^# (Role|Instruction hierarchy|Voice interaction)\s*$/m.test(section))
-    return composeFrontendInstructions(agentContext, voice, [])
-  }
   return composeFrontendInstructions(agentContext, [
     loadFrontendPrompt(),
     ...(hasComputerUse(agentContext) ? [computerUseInstructions] : []),
@@ -220,7 +213,7 @@ export function buildLiveFrontendInstructions(agentContext = {}) {
   return composeFrontendInstructions(agentContext, [loadLiveFrontendPrompt()])
 }
 
-function composeFrontendInstructions(agentContext, instructions, features = optionalFrontendFeatures) {
+export function composeFrontendInstructions(agentContext, instructions, features = optionalFrontendFeatures) {
   return [
     ...instructions,
     '# Assistant Profile',

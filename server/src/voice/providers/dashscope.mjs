@@ -1,4 +1,3 @@
-import { computerModeInstructions } from '../computer-model.mjs'
 import { providerRuntimeConfiguration } from './runtime-configuration.mjs'
 import { config } from '../../core/config.mjs'
 import {
@@ -132,12 +131,10 @@ export const dashscopeProvider = {
   buildSession: ({ configured, agentContext, sessionOptions }) => {
     const profile = activeModelProfile()
     const voice = String(sessionOptions?.voice || '').trim() || dashscopeProvider.voice()
-    const session = { instructions: buildFrontendInstructions(agentContext) }
-    if (agentContext?.frontend?.dualBrain) {
-      session.instructions += '\n\n' + computerModeInstructions(agentContext.computerState)
-    }
+    const profileOverride = agentContext?.frontend?.sessionProfile
+    const session = { instructions: profileOverride?.instructions ?? buildFrontendInstructions(agentContext) }
     if (profile.modelCapabilities.functionCalling) {
-      session.tools = agentContext?.frontend?.dualBrain ? [] : frontendTools(agentContext)
+      session.tools = profileOverride?.tools ?? frontendTools(agentContext)
     }
     if (!configured) {
       session.modalities = responseModalities(profile)

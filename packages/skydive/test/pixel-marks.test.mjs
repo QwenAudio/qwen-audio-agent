@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { updateMarks, markCounts } from '../../desktop/src/pixel-marks.mjs'
-import { PixelStream } from '../src/voice/pixel-stream.mjs'
+import { updateMarks, markCounts } from '../desktop/pixel-marks.mjs'
+import { PixelStream } from '../src/pixel-stream.mjs'
 
 const view = {width:800,height:500,w:1600,h:1000}
 const box = {x:50,y:100,x2:120,y2:160,id:'b'}
@@ -31,7 +31,7 @@ test('out-of-range and incomplete batches leave the previous layer intact',()=>{
   assert.throws(()=>updateMarks([],{op:'annotate_screen',boxes:[{...box,x2:0}]},view))
 })
 
-test('only clearing is allowed without capture and render receipts reach Pi',async()=>{
+test('only clearing is allowed without capture and render receipts reach the agent',async()=>{
   const received=[]
   const stream = new PixelStream({call:async a=>{received.push(a.op);return {count:1}}},()=>{},assert.fail)
   await stream.action({op:'clear_annotations'})

@@ -1,5 +1,12 @@
 import { inputBridge } from './pixel-bridge.mjs'
+import { existsSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
+
+// Only the helper loads the addon. Capability checks must not initialize Electron
+// or request input access when the host is running in ordinary voice mode.
+export function nativeInputAvailable() {
+  return process.platform === 'darwin' && existsSync(new URL('../dist/pixel-input.node', import.meta.url))
+}
 
 const codes = {
   a:0,s:1,d:2,f:3,h:4,g:5,z:6,x:7,c:8,v:9,b:11,q:12,w:13,e:14,r:15,y:16,t:17,

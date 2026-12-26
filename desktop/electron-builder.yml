@@ -32,6 +32,8 @@ files:
   - desktop/src/**/*
   - desktop/build/icon.png
   - desktop/build/trayTemplate*.png
+  - packages/skydive/src/**/*
+  - packages/skydive/package.json
   - server/src/**/*
   - shared/**/*
   - web/dist/**/*

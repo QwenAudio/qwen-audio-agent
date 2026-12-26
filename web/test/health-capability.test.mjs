@@ -75,7 +75,19 @@ test('Seed Realtime keeps its versioned name and only advertises audio input', (
   assert.equal(compactRealtimeModelLabel(status.label), 'Doubao Seed Realtime 1.0')
   assert.deepEqual(status.modelInputModes, ['audio'])
   assert.deepEqual(status.transportInputModes, ['audio'])
+  assert.equal(status.textInputEnabled, false)
   assert.equal(status.imageInputEnabled, false)
+})
+
+test('a fixed model without a catalog can rule out typing but cannot enable the camera', () => {
+  const fixed = profile('fixed', 'Fixed upstream model', { videoInput: true, imageBufferInput: true })
+  fixed.transportCapabilities.textInput = false
+  const health = { realtimeModel: fixed.id, realtimeModelProfile: fixed, realtimeModelCatalog: [] }
+  const status = realtimeModelStatus(health)
+  assert.equal(status.textInputEnabled, false)
+  assert.deepEqual(status.transportInputModes, [])
+  assert.equal(realtimeModelStatus({ ...health, realtimeModel: 'different' }).textInputEnabled, true)
+  assert.equal(realtimeModelStatus({}).textInputEnabled, true)
 })
 
 test('shows the legacy model without claiming image support', () => {
@@ -88,6 +100,7 @@ test('shows the legacy model without claiming image support', () => {
   assert.equal(status.label, legacy.label)
   assert.deepEqual(status.modelInputModes, ['text', 'audio'])
   assert.deepEqual(status.transportInputModes, ['text', 'audio'])
+  assert.equal(status.textInputEnabled, true)
   assert.equal(status.imageInputEnabled, false)
 })
 

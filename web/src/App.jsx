@@ -231,8 +231,7 @@ export default function App() {
   const [frontend, setFrontend] = useState({ label: 'Realtime Agent' })
   const [modelStatus, setModelStatus] = useState(() => realtimeModelStatus())
   const availableInputModes = modelStatus.modelInputModes.filter(mode => modelStatus.transportInputModes.includes(mode))
-  const composerEnabled = supportsComposerInput(activeClientType)
-    && (modelStatus.metadataStatus !== 'current' || availableInputModes.includes('text'))
+  const composerEnabled = supportsComposerInput(activeClientType) && modelStatus.textInputEnabled
   const videoCallSupported = !compactVoiceControl && availableInputModes.includes('video')
   useEffect(() => {
     if (!videoCallSupported) setVideoCallOpen(false)

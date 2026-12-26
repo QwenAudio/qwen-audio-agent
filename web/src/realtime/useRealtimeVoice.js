@@ -192,6 +192,11 @@ export function realtimeModelStatus(health = {}) {
       transportCapabilities,
       TRANSPORT_INPUT_CAPABILITIES,
     ),
+    // Older Gateways can report an upstream-managed profile without a
+    // catalog. Honor an explicit text restriction for that model only.
+    textInputEnabled: current
+      ? modelCapabilities.textInput === true && transportCapabilities.textInput === true
+      : !(profile?.id === id && profile.transportCapabilities?.textInput === false),
     imageInputEnabled: transportCapabilities?.imageInput === true,
   }
 }

@@ -101,6 +101,20 @@ contextBridge.exposeInMainWorld('qwenAudioAgentDesktop', {
     )
   },
   loadSettings: () => ipcRenderer.invoke('qwen-audio-agent:settings-load'),
+  loadComputerMode: () => ipcRenderer.invoke('qwen-audio-agent:orb-computer-mode-read'),
+  setComputerMode: enabled => ipcRenderer.invoke('qwen-audio-agent:orb-computer-mode', enabled),
+  onComputerActivity: callback => {
+    const channel = 'qwen-audio-agent:computer-activity'
+    const listener = (_event, working) => callback(working === true)
+    ipcRenderer.on(channel, listener)
+    return () => ipcRenderer.removeListener(channel, listener)
+  },
+  onComputerModeChanged: callback => {
+    const channel = 'qwen-audio-agent:computer-mode-changed'
+    const listener = (_event, enabled) => callback(enabled)
+    ipcRenderer.on(channel, listener)
+    return () => ipcRenderer.removeListener(channel, listener)
+  },
   onSettingsOrbAppearance: callback => {
     if (typeof callback !== 'function') return () => {}
     const channel = 'qwen-audio-agent:settings-orb-appearance'

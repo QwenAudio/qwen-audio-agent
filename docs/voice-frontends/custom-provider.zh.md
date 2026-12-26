@@ -73,7 +73,7 @@ Provider 和 Protocol 会在注册与建连时校验；缺少方法或返回无�
 
 例如，公开 Provider `openai` 支持 `gpt-realtime-2.1` 和 `gpt-live-1`，模型记录分别绑定 `openai-realtime`、`openai-live`。内置注册表依据绑定选择实现，用户仍只选择供应商和模型，不能配置 Adapter 字段。上面的自定义注册表注入契约保持不变。
 
-同样，`google` 的模型绑定 `google-live`，`volcengine` 的模型绑定 `doubao-seeduplex`。`speech-to-speech` 和 `minicpm-o` 则标识由上游管理模型的服务，不在 Gateway 开放模型选择，也不会因此要求云厂商凭据。
+同样，`google` 的模型绑定 `google-live`。在 `volcengine` 下，Seeduplex 3.0 绑定 `doubao-seeduplex`，Seed Realtime 1.0 绑定 `doubao-seed-realtime`。`speech-to-speech` 和 `minicpm-o` 则标识由上游管理模型的服务，不在 Gateway 开放模型选择，也不会因此要求云厂商凭据。
 
 界面显示“服务地址、API Key、模型、音色”四行，分别对应 `endpoint`、`credential`、`model`、`voice` 配置槽位。Provider 只暴露可配置槽位；由上游管理的模型、音色保持禁用。Bearer 令牌使用 API Key 字段。切换供应商时应清空或替换旧连接值，不能将旧凭据发送给另一家服务。同一供应商下换模型保留 Key；跨协议 Adapter 时清空地址和音色覆盖。旧变量别名只在配置读取边界处理，不进入 Adapter。连接远端 Gateway 时，仍由远端管理前台配置。
 

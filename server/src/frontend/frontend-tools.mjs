@@ -213,14 +213,14 @@ export function buildLiveFrontendInstructions(agentContext = {}) {
   return composeFrontendInstructions(agentContext, [loadLiveFrontendPrompt()])
 }
 
-function composeFrontendInstructions(agentContext, instructions) {
+export function composeFrontendInstructions(agentContext, instructions, features = optionalFrontendFeatures) {
   return [
     ...instructions,
     '# Assistant Profile',
     '<assistant_profile authority="persona_only">',
     resolveAssistantProfile(agentContext),
     '</assistant_profile>',
-    ...optionalFrontendFeatures.map(feature => feature.context?.(agentContext)).filter(Boolean),
+    ...features.map(feature => feature.context?.(agentContext)).filter(Boolean),
     buildFrontendContext(agentContext),
   ].join('\n\n')
 }

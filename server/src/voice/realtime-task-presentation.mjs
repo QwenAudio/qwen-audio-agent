@@ -97,6 +97,7 @@ export function createRealtimeTaskPresentation({
         },
         presentation: {
           instructions: inlineGuidance ? '' : instructions,
+          speechText: permission ? `需要你的授权：${request.summary}。是否允许？` : request.prompt,
           contextTiming: 'immediate',
         },
       }), options).then(outcome => {

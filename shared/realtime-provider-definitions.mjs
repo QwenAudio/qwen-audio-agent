@@ -72,7 +72,7 @@ export const REALTIME_PROVIDERS = Object.freeze([
   defineProvider({
     key: 'volcengine', label: 'Volcengine', displayLabel: '火山引擎', aliases: ['doubao-seeduplex', 'doubao', 'seeduplex'],
     required: 'credential', fields: MODEL_CONNECTION_FIELDS,
-    description: '豆包实时语音模型 3.0（Seeduplex）· 端到端全双工',
+    description: 'Doubao Seeduplex 3.0 / Seed Realtime 1.0',
     endpoint: DEFAULT_DOUBAO_SEEDUPLEX_REALTIME_URL,
     helpUrl: 'https://console.volcengine.com/speech/app',
   }),

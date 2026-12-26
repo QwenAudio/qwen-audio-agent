@@ -26,6 +26,7 @@ export function createFrontendRuntime({
   realtimeFrontendFactory,
   frontendRetrieval = null, frontendKnowledge = null,
   spawnThinkingDescription = '',
+  createInteraction,
 } = {}) {
   const observers = new SessionObservers(sessionObservers)
   const sessions = new Set()
@@ -38,6 +39,7 @@ export function createFrontendRuntime({
     error: error.message,
   }))
   const dependencies = {
+    createInteraction,
     config, taskManager, inputAssets, conversationSync, realtimeProviderRegistry,
     defaultRealtimeProvider, taskAnnouncementFactory, frontendToolSources,
     frontendToolSourcesReady, observers, memoryService, sessionDigests, notesStore,

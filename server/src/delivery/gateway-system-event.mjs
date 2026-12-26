@@ -74,6 +74,7 @@ function reminderDueProjection(data = {}) {
       ...reminderBlocks,
       '</gateway_system_event>',
     ].join('\n'),
+    speechText: reminders.map(item => item.content).join('\n'),
     instructions: [
       '这是已经到期的提醒，不是用户的新请求。',
       '自然、简短地提醒用户；不要调用工具，不要声称执行了后台任务，也不要朗读协议标签或元数据。',
@@ -83,6 +84,7 @@ function reminderDueProjection(data = {}) {
 
 const DEFINITIONS = Object.freeze({
   [GatewaySystemEvent.REALTIME_CONTENT_REJECTED]: Object.freeze({
+    speechText: '上一轮内容无法回复，请换个话题。',
     text: [
       '<gateway_system_event>',
       '上一轮内容无法回复，请换个话题。',
@@ -125,6 +127,7 @@ export function createGatewaySystemEventDelivery(name, {
     },
     presentation: {
       instructions: projection.instructions,
+      speechText: projection.speechText,
       allowTools: false,
       contextTiming: 'immediate',
     },

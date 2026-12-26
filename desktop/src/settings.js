@@ -1,4 +1,7 @@
 import {
+  COMPUTER_BACKEND, desktopBackendReport, skydiveFrontendAvailable, SKYDIVE_FRONTEND_REQUIRED,
+} from './backend/desktop-selection.mjs'
+import {
   backendOptionStates,
   backendSelectionAvailable,
   backendRuntimePhase,
@@ -57,6 +60,25 @@ const setupInstalledBackend = document.querySelector('#setup-installed-backend')
 const backendSearch = document.querySelector('#backend-search')
 const refreshBackends = document.querySelector('#refresh-backends')
 const settingsFooter = form.querySelector('footer')
+const computerFields = [...document.querySelectorAll('[data-computer-field]')]
+const computerSettings = document.querySelector('#computer-settings')
+let computerAvailable = false
+let activeBackend = 'none'
+function computerPatch() {
+  if (!settings || selectedBackend() !== COMPUTER_BACKEND || destinationIsRemote()) return {}
+  const patch = {}
+  for (const input of computerFields) {
+    const field = input.dataset.computerField
+    const value = input.value.trim()
+    if (value !== String(settings[field] ?? '') || settings.invalidComputerFields?.includes(field)) {
+      patch[field] = value
+    }
+  }
+  // Save a newly entered key with the endpoint shown, even if it was prefilled.
+  if (patch.computerApiKey) patch.computerBaseUrl ??= settings.computerBaseUrl
+  return patch
+}
+
 const backendModel = document.querySelector('#backend-model')
 const backendVoiceReuseNote = document.querySelector('#backend-voice-reuse')
 const backendUseVoice = document.querySelector('#backend-use-voice')
@@ -172,7 +194,7 @@ const realtimeForm = createRealtimeSettingsForm({
 })
 
 function selectSettingsTab(value, { focus = false } = {}) {
-  const selected = settingsTabs.some(tab => tab.dataset.settingsTab === value)
+  const selected = settingsTabs.some(tab => !tab.hidden && tab.dataset.settingsTab === value)
     ? value
     : 'voice'
   for (const tab of settingsTabs) {
@@ -195,10 +217,11 @@ for (const tab of settingsTabs) {
   tab.addEventListener('keydown', event => {
     if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return
     event.preventDefault()
-    const current = settingsTabs.indexOf(tab)
+    const visible = settingsTabs.filter(item => !item.hidden)
+    const current = visible.indexOf(tab)
     const offset = event.key === 'ArrowRight' ? 1 : -1
-    const next = (current + offset + settingsTabs.length) % settingsTabs.length
-    selectSettingsTab(settingsTabs[next].dataset.settingsTab, { focus: true })
+    const next = (current + offset + visible.length) % visible.length
+    selectSettingsTab(visible[next].dataset.settingsTab, { focus: true })
   })
 }
 selectSettingsTab(localStorage.getItem('qwen-audio-agent.settings-tab'))
@@ -277,7 +300,7 @@ function capturedWakeShortcut(event) {
 function renderMicToggleShortcutStatus(registered) {
   recordMicToggleShortcut.classList.toggle('invalid', registered === false)
   recordMicToggleShortcut.title = registered === false
-    ? t('这个语音开关快捷键已被其他应用占用，点击重新设置')
+    ? t('这个麦克风快捷键已被其他应用占用，点击重新设置')
     : t('点击后按下新的快捷键')
 }
 
@@ -361,7 +384,7 @@ recordMicToggleShortcut.addEventListener('click', async () => {
     renderMicToggleShortcut()
     updateApplyState()
   } catch (error) {
-    showMessage(friendlyError(error, t('无法开始录制语音开关快捷键')), 'error')
+    showMessage(friendlyError(error, t('无法开始录制麦克风快捷键')), 'error')
   }
 })
 
@@ -578,6 +601,13 @@ function selectedBackend() {
   return backendPickerTrigger.dataset.backend || 'none'
 }
 
+function selectedRuntimeBackend() {
+  if (activeBackend !== COMPUTER_BACKEND) return runtime?.backend
+  // The Gateway's ordinary backend remains configured while Skydive runs.
+  // Its connection and model verification belong to that backend only.
+  return { connected: Boolean(runtime?.gatewayConnected && runtime.voiceConfigured && skydiveFrontendAvailable(runtime)) }
+}
+
 function voiceReuseOption(state) {
   if (!state || destinationIsRemote() || state.voiceReuseAvailable === false) return null
   return backendVoiceConnection(state.id, realtimeForm.values())
@@ -612,6 +642,9 @@ function refreshBackendVoiceReuse() {
   renderBackendOptions(id)
   renderBackendConnection()
   updateApplyState()
+  if (id === COMPUTER_BACKEND && !skydiveFrontendAvailable(realtimeForm.values())) {
+    showMessage(t(SKYDIVE_FRONTEND_REQUIRED), 'error')
+  }
 }
 
 function needsBackendAuthentication(state) {
@@ -620,6 +653,10 @@ function needsBackendAuthentication(state) {
 
 function backendSetupLabel(state, runtimeReady) {
   if (state.id === 'none') return ''
+  if (state.id === COMPUTER_BACKEND) {
+    if (!state.ready) return t(SKYDIVE_FRONTEND_REQUIRED)
+    return runtimeReady ? t('桌面控制 · 已就绪') : t('桌面控制')
+  }
   if (!state.ready && !state.installable && state.id !== 'llm') return state.statusLabel || state.reason || ''
   const reuse = canReuseVoice(state) || (state.installable && voiceReuseOption(state))
   if (!nativeBackends.has(state.id) && reuse) {
@@ -640,7 +677,7 @@ function renderBackendConnection() {
   const externalService = state?.externalService
   const supported = externalService?.supported === true
   backendConnectionRow.hidden = !supported
-  if (state && !supported) backendOwnership.value = 'owned'
+  if (state && !supported && id !== COMPUTER_BACKEND) backendOwnership.value = 'owned'
   const external = supported && backendOwnership.value === 'external'
   const manualLlm = id === 'llm' && !activeVoiceReuse(id)
   backendUrlRow.hidden = !external && !manualLlm
@@ -656,6 +693,7 @@ function renderBackendConnection() {
 // + 安装按钮（仅“不可用且支持一键安装”时显示）；当前生效的值即使
 // 不可用也保留可选，避免列表丢值。
 function renderBackendOptions(currentValue) {
+  backendReport = desktopBackendReport(backendReport, computerAvailable, realtimeForm.values())
   const states = backendOptionStates(backendReport)
   const requestedValue = currentValue
   if (requestedValue && !states.some(state => state.id === requestedValue)) {
@@ -675,8 +713,8 @@ function renderBackendOptions(currentValue) {
   const selected = requestedValue || 'none'
   const selectedState = states.find(state => state.id === selected) || states[0]
   const selectedRuntimeReady = selectedState && backendRuntimeReady(selectedState, {
-    selectedBackend: settings?.agentProtocol,
-    runtimeBackend: runtime?.backend,
+    selectedBackend: activeBackend,
+    runtimeBackend: selectedRuntimeBackend(),
   })
   const pendingChoice = installingBackend && backendInstall?.showInPicker
   backendPickerName.textContent = pendingChoice
@@ -695,13 +733,15 @@ function renderBackendOptions(currentValue) {
   const query = backendSearch.value.trim().toLocaleLowerCase()
   const visibleStates = states.filter(state => {
     if (!query) return true
-    return [state.label, state.id, state.statusLabel, state.reason, backendSetupLabel(state, false)]
+    const aliases = state.id === COMPUTER_BACKEND ? ['Computer Use', '桌面控制', '电脑控制', '电脑操作'] : []
+    return [state.label, state.id, state.statusLabel, state.reason, backendSetupLabel(state, false), ...aliases]
       .some(value => String(value || '').toLocaleLowerCase().includes(query))
   })
-  const firstBackend = visibleStates.find(state => state.id === 'deepseek')
-  const standalone = visibleStates.filter(state => state.id === 'none')
-  if (firstBackend) standalone.unshift(firstBackend)
-  const otherBackends = visibleStates.filter(state => state.id !== 'none' && state !== firstBackend)
+  // Built-in Skydive stays near the top even when the selected voice
+  // provider is incompatible. The disabled row explains how to enable it.
+  const standalone = ['deepseek', COMPUTER_BACKEND, 'none']
+    .map(id => visibleStates.find(state => state.id === id)).filter(Boolean)
+  const otherBackends = visibleStates.filter(state => !standalone.includes(state))
   const installed = otherBackends.filter(state => state.ready || canReuseVoice(state))
   const available = otherBackends.filter(state => state.installable)
   const unavailable = otherBackends.filter(state => !state.installable && !state.ready && !canReuseVoice(state))
@@ -732,7 +772,7 @@ function renderBackendRow(state, selected) {
   row.className = 'backend-row'
   row.classList.toggle('selected', state.id === selected)
   row.classList.toggle('installing', installingBackend === state.id)
-  if (state.title) row.title = state.title
+  if (state.title) row.title = t(state.title)
 
   const choice = document.createElement('label')
   choice.className = 'backend-choice'
@@ -756,8 +796,8 @@ function renderBackendRow(state, selected) {
   row.append(choice)
 
   const runtimeReady = backendRuntimeReady(state, {
-    selectedBackend: settings?.agentProtocol,
-    runtimeBackend: runtime?.backend,
+    selectedBackend: activeBackend,
+    runtimeBackend: selectedRuntimeBackend(),
   })
   const installPhase = backendInstall?.id === state.id ? backendInstall.phase : ''
   if (installPhase && !['installed', 'applied'].includes(installPhase)) {
@@ -937,6 +977,12 @@ function selectBackend(id, { manual = false, useVoice = false } = {}) {
   showMessage('')
   backendSearch.value = ''
   setBackendPickerOpen(false)
+  if (id === COMPUTER_BACKEND) {
+    renderBackendOptions(id)
+    backendPickerTrigger.focus()
+    updateApplyState()
+    return
+  }
   if (manual) nativeBackends.add(id)
   if (useVoice) nativeBackends.delete(id)
   const state = backendOptionStates(backendReport).find(option => option.id === id)
@@ -1080,13 +1126,14 @@ async function openManualBackend(id) {
 }
 
 function backendLabel(value) {
+  if (value === COMPUTER_BACKEND) return 'Skydive'
   if (!value || value === 'none') return t('未配置')
   return backendDefinition(value)?.label || value
 }
 
 function formSettings() {
   const agentProtocol = selectedBackend()
-  const reuse = activeVoiceReuse(agentProtocol)
+  const reuse = activeVoiceReuse(agentProtocol === COMPUTER_BACKEND ? settings.agentProtocol : agentProtocol)
   return {
     gatewayUrl: gatewayUrl.value,
     orbSkin: orbSkinSelect.value,
@@ -1095,6 +1142,7 @@ function formSettings() {
     micToggleShortcut: micToggleShortcut.value,
     wakeWordEnabled: wakeWordEnabled.checked,
     ...realtimeForm.values(),
+    ...computerPatch(),
     agentProtocol,
     backendModel: backendModel.value,
     backendVoiceReuse: reuse?.marker || '',
@@ -1115,7 +1163,7 @@ function fingerprint(value) {
     micToggleShortcut: value.micToggleShortcut,
     wakeWordEnabled: value.wakeWordEnabled,
     ...realtimeSettingsValues(value),
-    agentProtocol: value.agentProtocol,
+    computer: computerFields.map(input => value[input.dataset.computerField]),
     backendModel: value.backendModel,
     backendVoiceReuse: value.backendVoiceReuse || '',
     backendNativePreferences: value.backendNativePreferences || '',
@@ -1386,6 +1434,10 @@ function updateApplyState() {
     note.hidden = !remote
   }
   const backend = selectedBackend()
+  const computer = backend === COMPUTER_BACKEND
+  computerSettings.hidden = remote || !computer
+  for (const input of computerFields) input.disabled = computerSettings.hidden
+  backendUrl.disabled = remote || computer
   const states = backendOptionStates(backendReport)
   const state = states.find(option => option.id === backend)
   const activeReuse = activeVoiceReuse(backend)
@@ -1401,7 +1453,7 @@ function updateApplyState() {
   const canReturnToVoice = usesNative && Boolean(canReuseVoice(state))
   backendUseVoice.hidden = remote || !canReturnToVoice
   backendUseVoice.disabled = applying || Boolean(installingBackend)
-  backendVoiceReuseNote.hidden = remote || !(usesNative || incompatible || needsAuthentication
+  backendVoiceReuseNote.hidden = remote || computer || !(usesNative || incompatible || needsAuthentication
     || state?.manualConfiguration || states.some(voiceReuseOption))
   let note = '兼容的后台可复用当前语音 API Key。'
   if (activeReuse) note = '使用 {provider} 的语音 API Key。'
@@ -1413,7 +1465,7 @@ function updateApplyState() {
   backendVoiceReuseNote.textContent = t(note, { provider: t(activeReuse?.label || '') })
   renderBackendRecovery(state, { incompatible, needsAuthentication })
   openSetupGuide.disabled = !settings || applying || Boolean(installingBackend)
-  backendModel.closest('.setting-row').hidden = backend === 'none'
+  backendModel.closest('.setting-row').hidden = computer || backend === 'none'
   if (setupStep) renderSetupControls(remote, backendAvailable)
   else setupBack.hidden = setupExit.hidden = setupContinue.hidden = true
   submit.disabled = (
@@ -1421,8 +1473,8 @@ function updateApplyState() {
     || Boolean(installingBackend)
     || recordingWakeShortcut
     || recordingMicToggleShortcut
-    || (!remote && (incompatible || (gatewayUrl.value === settings?.gatewayUrl && !backendAvailable)))
-    || (fingerprint(formSettings()) === appliedFingerprint && (remote || !realtimeConfigurationPending))
+    || (!remote && (incompatible || ((computer || gatewayUrl.value === settings?.gatewayUrl) && !backendAvailable)))
+    || ((remote || backend === activeBackend) && fingerprint(formSettings()) === appliedFingerprint && (remote || !realtimeConfigurationPending))
   )
 }
 
@@ -1484,6 +1536,12 @@ function renderRuntime() {
         .join(' · '),
       state,
     )
+  }
+  if (activeBackend === COMPUTER_BACKEND) {
+    const ready = selectedRuntimeBackend().connected
+    currentBackend.title = skydiveFrontendAvailable(runtime) ? '' : t(SKYDIVE_FRONTEND_REQUIRED)
+    setBackendStatus(ready ? 'Skydive' : 'Skydive · ' + t('当前不可用'), ready)
+    return
   }
   if (!runtime.backend) {
     setBackendStatus(t('未配置'), false)
@@ -1660,13 +1718,19 @@ function render() {
   recordingMicToggleShortcut = false
   renderMicToggleShortcut()
   realtimeForm.load(settings, realtimeModelCatalogs)
+  for (const input of computerFields) {
+    const field = input.dataset.computerField
+    input.value = settings[field] ?? ''
+    if (field === 'computerApiKey') input.placeholder = settings.computerKeyConfigured
+      ? t('已配置，留空保持不变') : t('未设置')
+  }
   backendVoiceReuse = settings.backendVoiceReuse || ''
   nativeBackends = new Set((settings.backendNativePreferences || '').split(',').filter(Boolean))
   backendModel.value = settings.backendModel || ''
   backendOwnership.value = settings.backendOwnership || 'owned'
   backendUrl.value = settings.backendUrl || ''
   backendCredential.value = settings.backendCredential || ''
-  renderBackendOptions(settings.agentProtocol || 'none')
+  renderBackendOptions(activeBackend)
   nodePathInput.value = settings.nodePath || ''
   renderRuntime()
   appliedFingerprint = fingerprint(formSettings())
@@ -1674,6 +1738,7 @@ function render() {
 }
 
 for (const control of [
+  ...computerFields,
   gatewayUrl,
   orbSkinSelect,
   autoHideSeconds,
@@ -1787,8 +1852,24 @@ applyNodePath.addEventListener('click', async () => {
 // Constraint validation runs before submit; reveal a hidden invalid model so
 // the browser can focus its selector and show the model validation error.
 form.addEventListener('invalid', event => {
+  if (event.target.dataset.computerField) selectSettingsTab('backend')
   if (event.target.matches('[data-realtime-slot="model"]')) selectSettingsTab('voice')
 }, true)
+
+function syncBackendSettings(value) {
+  computerAvailable = Boolean(value.computerAvailable)
+  activeBackend = value.activeBackend === COMPUTER_BACKEND ? COMPUTER_BACKEND : settings.agentProtocol
+}
+
+window.qwenAudioAgentDesktop.onComputerModeChanged?.(enabled => {
+  if (!settings || applying) return
+  const follow = selectedBackend() === activeBackend
+  activeBackend = enabled ? COMPUTER_BACKEND : settings.agentProtocol
+  // Keep pending form edits intact when the shortcut changes the live backend.
+  renderBackendOptions(follow ? activeBackend : selectedBackend())
+  renderRuntime()
+  updateApplyState()
+})
 
 form.addEventListener('submit', async event => {
   event.preventDefault()
@@ -1827,6 +1908,7 @@ form.addEventListener('submit', async event => {
     const result = await window.qwenAudioAgentDesktop.saveSettings(formSettings())
     if (applyingInstalledBackend) backendInstall.phase = 'applied'
     settings = result.settings
+    syncBackendSettings(result)
     renderOrbAppearance(result.orbAppearance || { skin: settings.orbSkin })
     realtimeModelCatalogs = result.realtimeModelCatalogs
     realtimeConfigurationPending = result.realtimeConfigurationPending === true
@@ -1842,9 +1924,9 @@ form.addEventListener('submit', async event => {
       setSetupStep('done')
     } else if (!runtime.gatewayConnected) {
       showMessage(t('配置已保存，Gateway 正在启动…'), 'notice')
-    } else if (runtime.backend?.modelVerification?.state === 'failed') {
+    } else if (activeBackend !== COMPUTER_BACKEND && runtime.backend?.modelVerification?.state === 'failed') {
       showMessage(t('设置已保存'), 'notice')
-    } else if (runtime.backend && !runtime.backend.connected) {
+    } else if (activeBackend !== COMPUTER_BACKEND && runtime.backend && !runtime.backend.connected) {
       showMessage(t('Gateway 已启动，后台 Agent 正在连接…'), 'notice')
     } else {
       showMessage(
@@ -1860,7 +1942,7 @@ form.addEventListener('submit', async event => {
       String(error?.message || '').includes('快捷键')
       && String(error?.message || '').includes('占用')
     ) {
-      if (String(error.message).includes('语音开关快捷键')) {
+      if (String(error.message).includes('麦克风快捷键')) {
         renderMicToggleShortcutStatus(false)
       } else {
         renderWakeShortcutStatus(false)
@@ -1885,6 +1967,7 @@ window.qwenAudioAgentDesktop.loadSettings().then(value => {
     configuredBackend: settings.agentProtocol,
     firstRun: value.firstRun && value.setupRequired && !guidedSetup,
   })
+  syncBackendSettings(value)
   skins = value.skins || []
   runtime = value.runtime
   renderWakeShortcutStatus(value.wakeShortcutRegistered)

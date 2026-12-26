@@ -121,6 +121,7 @@ try {
       'macOS must recognize both desktop interface languages')
     assert.equal(infoPlist.CFBundleName, 'Qwen Audio Agent')
     assert.equal(infoPlist.CFBundleDisplayName, 'Qwen Audio Agent')
+    assert.equal(infoPlist.CFBundleIdentifier, 'ai.qwenaudio.agent')
     for (const locale of infoPlist.CFBundleLocalizations) {
       const strings = JSON.parse(await run('/usr/bin/plutil', [
         '-convert', 'json', '-o', '-', join(resources, `${locale}.lproj/InfoPlist.strings`),
@@ -138,6 +139,32 @@ try {
       '-p', 'typeof require(process.argv[1]).requestScreenRecording', screenPermissionAddon,
     ], { env: { ...environment, ELECTRON_RUN_AS_NODE: '1' } })
     assert.equal(screenPermissionFunction, 'function', 'The shipped host can request ScreenCaptureKit access')
+    for (const file of [
+      'packages/skydive/desktop/host-input.mjs', 'packages/skydive/desktop/pixel-control.mjs',
+      'packages/skydive/desktop/pixel-pointer.html', 'packages/skydive/desktop/pixel-pointer-preload.cjs',
+      'packages/skydive/src/index.mjs', 'server/src/interaction/skydive.mjs',
+    ]) {
+      assert.ok(files.has(`/${file}`), `macOS package is missing ${file}`)
+    }
+    const inputAddon = join(resources, 'runtime/native/pixel-input.node')
+    await run('/usr/bin/codesign', ['--verify', '--strict', inputAddon])
+    await run('/usr/bin/lipo', [inputAddon, '-verify_arch', 'arm64', 'x86_64'])
+    // Check the host can load the signed module without requesting permission
+    // or sending any real keyboard or mouse input.
+    const inputFunction = await run(executable, ['--input-type=module', '-e', `
+      import { pathToFileURL } from 'node:url'
+      const resourcesPath = process.argv[1]
+      const module = pathToFileURL(resourcesPath + '/app.asar/desktop/src/backend/skydive-host.mjs')
+      const { loadSkydiveHost } = await import(module)
+      const create = await loadSkydiveHost({ platform: 'darwin', packaged: true, resourcesPath })
+      let checked = false
+      const host = create({ onReady: granted => { checked = typeof granted === 'boolean' } })
+      host.close()
+      if (checked) process.stdout.write(typeof host.handle)
+    `, resources], {
+      env: { ...environment, ELECTRON_RUN_AS_NODE: '1' },
+    })
+    assert.equal(inputFunction, 'function', 'The packaged Skydive host must use the app process for permission checks')
     await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', appDirectory])
     const signature = await run('/usr/bin/codesign', ['--display', '--verbose=2', appDirectory])
     const signingIdentifier = signature.match(/^Identifier=(.+)$/m)?.[1]

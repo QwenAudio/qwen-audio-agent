@@ -1,4 +1,5 @@
 import { realtimeModelCatalog, resolveRealtimeModelProfile } from '../../shared/realtime-model-catalog.mjs'
+import { compactRealtimeModelLabel } from '../../shared/realtime-models/profile.mjs'
 import { REALTIME_PROVIDERS, DEFAULT_REALTIME_PROVIDER } from '../../shared/realtime-provider-definitions.mjs'
 
 export function gatewayStatusLabel(value) {
@@ -29,7 +30,7 @@ export function realtimeModelStatusLabel(model, provider = 'dashscope', runtimeP
     ? runtimeProfile : resolveRealtimeModelProfile(value, definition?.key || provider)
   return profile.family === 'unknown' || definition?.key === 'openai'
     ? profile.label
-    : profile.label.replace(/\s+Realtime\b/i, '')
+    : compactRealtimeModelLabel(profile.label)
 }
 
 export function realtimeRuntimeLabel(provider, model, runtimeProfile) {

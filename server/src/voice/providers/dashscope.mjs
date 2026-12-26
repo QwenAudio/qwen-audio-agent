@@ -131,11 +131,10 @@ export const dashscopeProvider = {
   buildSession: ({ configured, agentContext, sessionOptions }) => {
     const profile = activeModelProfile()
     const voice = String(sessionOptions?.voice || '').trim() || dashscopeProvider.voice()
-    const session = {
-      instructions: buildFrontendInstructions(agentContext),
-    }
+    const profileOverride = agentContext?.frontend?.sessionProfile
+    const session = { instructions: profileOverride?.instructions ?? buildFrontendInstructions(agentContext) }
     if (profile.modelCapabilities.functionCalling) {
-      session.tools = frontendTools(agentContext)
+      session.tools = profileOverride?.tools ?? frontendTools(agentContext)
     }
     if (!configured) {
       session.modalities = responseModalities(profile)

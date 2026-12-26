@@ -19,6 +19,7 @@ const allowedDependencies = {
     'delivery',
     'frontend',
     'frontend-provider',
+    'interaction',
     'optional-module-assembly',
     'orchestration',
     'session',
@@ -26,6 +27,7 @@ const allowedDependencies = {
     'transport',
     'voice',
   ]),
+  interaction: new Set(['interaction', 'conversation', 'frontend', 'shared', 'skydive-entry']),
   access: new Set(['access', 'core', 'shared']),
   process: new Set(['process', 'shared']),
   core: new Set(['core', 'shared']),
@@ -77,6 +79,7 @@ function sourceFiles(directory) {
 }
 
 function layerFor(path) {
+  if (path === resolve(projectRoot, 'packages/skydive/src/index.mjs')) return 'skydive-entry'
   const sharedPath = relative(sharedRoot, path)
   if (sharedPath !== '..' && !sharedPath.startsWith(`..${sep}`)) return 'shared'
   const local = relative(sourceRoot, path).split(sep).join('/')
@@ -145,6 +148,19 @@ test('server source dependencies follow the documented layer direction', () => {
   assert.deepEqual(violations, [])
 })
 
+test('Skydive core can be extracted without the Gateway, Electron or the voice runtime', () => {
+  const core = resolve(projectRoot, 'packages/skydive/src')
+  const imports = /(?:from\s+|import\s+|import\s*\(\s*)['"]([^'"]+)['"]/g
+  for (const file of sourceFiles(core)) {
+    for (const [, id] of readFileSync(file, 'utf8').matchAll(imports)) {
+      if (id.startsWith('node:')) continue
+      const target = resolve(dirname(file), id)
+      assert.ok(id.startsWith('.') && target.startsWith(core + sep) && existsSync(target),
+        relative(core, file) + ' imports ' + id)
+    }
+  }
+})
+
 test('generic ACP and process cores do not bind to named backends', () => {
   const genericCoreFiles = [
     resolve(sourceRoot, 'backend/adapters/acp/process-client.mjs'),
@@ -171,6 +187,10 @@ test('protocol-neutral backend core does not import Agent protocol SDKs', () => 
 
 test('domain grouping keeps provider implementations behind their contracts', () => {
   const cases = [
+    ['voice/realtime-session-runtime.mjs', 'interaction/skydive.mjs'],
+    ['voice/providers/dashscope.mjs', 'interaction/skydive-profile.mjs'],
+    ['interaction/skydive.mjs', 'voice/realtime-session-runtime.mjs'],
+    ['interaction/skydive.mjs', '../../packages/skydive/src/agent.mjs'],
     ['backend/backend-port.mjs', 'backend/adapters/acp/process-client.mjs'],
     ['task/task-manager.mjs', 'backend/adapters/agent-client.mjs'],
     ['memory/runtime.mjs', 'memory/providers/voicemem/provider.mjs'],

@@ -1,4 +1,6 @@
+import { createSkydiveInteractionFactory } from '../src/interaction/skydive.mjs'
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { config } from '../src/core/config.mjs'
 import { DASHSCOPE_AUDIO_30_REALTIME_MODEL } from '../../shared/realtime-provider-catalog.mjs'
@@ -720,6 +722,56 @@ test('frontend runtime chats without backend, socket, handshake or provider netw
   assert.ok(h.events.some(event => event.type === 'transcript.final' && event.content === 'hello back'))
   assert.deepEqual(h.done, [{ id: 'reply', status: 'completed' }])
   assert.equal(h.manager.list({}).length, 0)
+})
+
+test('Seed Realtime: transcripts leave speech playing; only a matching cancellation clears it', async t => {
+  const h = harness(t, { backend: false })
+  const session = await h.connect()
+  const frontend = new RealtimeFrontend({
+    provider: REALTIME_PROVIDERS['doubao-seed-realtime'],
+    onEvent: event => session.emit(event),
+  })
+  t.after(() => frontend.close())
+  session.modelCapabilities = frontend.modelCapabilities
+  const receive = event => frontend.handleProviderEvent(event)
+  const audio = response_id => receive({
+    type: 'response.output_audio.delta', response_id, delta: Buffer.alloc(960).toString('base64'),
+  })
+  const clears = () => h.events.filter(e => e.type === 'playback.clear').length
+  receive({ type: 'response.created', question_id: 'q1' })
+  audio('r1')
+  const first = h.events.findLast(e => e.type === 'audio.delta').responseId
+  h.send({ type: Input.PLAYBACK_STARTED, responseId: first })
+  const before = clears()
+  h.send({ type: Input.TEXT_MESSAGE, text: 'unsupported' })
+  assert.match(h.events.at(-1).message, /仅支持语音/)
+  receive({ type: 'conversation.item.input_audio_transcription.started', item_id: 'u2' })
+  receive({ type: 'conversation.item.input_audio_transcription.delta', item_id: 'u2', delta: '接着' })
+  receive({ type: 'input_audio_buffer.committed', item_id: 'u2' })
+  receive({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'u2', transcript: '接着讲' })
+  assert.ok(h.events.some(e => e.type === 'transcript.final' && e.content === '接着讲'))
+  audio('r1')
+  assert.equal(h.events.filter(e => e.type === 'audio.delta' && e.responseId === first).length, 2)
+  assert.equal(session.cancels, 0)
+  assert.equal(clears(), before)
+  receive({ type: 'response.canceled', question_id: 'q1' })
+  audio('r1')
+  receive({ type: 'response.done' })
+  assert.equal(clears(), before + 1)
+  assert.deepEqual(h.done, [{ id: first, status: 'cancelled' }])
+  receive({ type: 'response.created', question_id: 'q2' })
+  audio('r1')
+  receive({ type: 'response.done', response_id: 'r1' })
+  audio('r2')
+  receive({ type: 'response.canceled', question_id: 'q1' })
+  audio('r1')
+  audio('r2')
+  receive({ type: 'response.done' })
+  assert.equal(clears(), before + 1)
+  assert.equal(h.events.filter(e => e.type === 'audio.delta').length, 4)
+  assert.equal(h.done.length, 2)
+  assert.equal(h.done[1].status, 'completed')
+  assert.notEqual(first, h.done[1].id)
 })
 
 for (const [alreadyPlaying, samePacket] of [[false, false], [true, true]]) {
@@ -1848,6 +1900,507 @@ test('input state separates client mute, host suspension and deactivation', asyn
   assert.equal(h.runtime.inputState().inputActive, false)
 })
 
+const audioProvider = { key: 'dashscope', model: () => 'qwen-audio-3.1-realtime-plus' }
+
+async function desktopIsolationHarness(t, {
+  enabled = false,
+  fast = ({ steps }) => steps.length ? { op: 'check' } : { op: 'click', x: 6, y: 8 },
+  report = () => ({ op: 'report', outcome: 'completed', text: 'verified' }),
+} = {}) {
+  const port = new EventEmitter()
+  const actions = []
+  port.postMessage = message => {
+    if (message.type !== 'pixel-request') return
+    actions.push(message.action.op)
+    queueMicrotask(() => port.emit('message', { data: { ...message, type: 'pixel-reply',
+      value: { width: 100, height: 100, data: 'fake-image' } } }))
+  }
+  const h = harness(t, {
+    realtimeProviderRegistry: { resolve: () => audioProvider },
+    createInteraction: createSkydiveInteractionFactory({
+      port, enabled, env: {},
+      createModel: () => async request => {
+        if (request.periodic) return { op: 'progress' }
+        return request.role === 'slow' ? report() : fast(request)
+      },
+    }),
+  })
+  const mode = enabled => port.emit('message', { data: { type: 'computer-mode', enabled } })
+  const f = await h.connect({}, { descriptor: { type: 'desktop', instanceId: 'desktop' } })
+  return { h, f, mode, actions }
+}
+
+function assertComputerUpdates(deliveries, expected) {
+  assert.deepEqual(deliveries.map(d => d.text), expected.map(([kind, text]) =>
+    `<computer_update>${JSON.stringify({ kind, text })}</computer_update>`))
+  for (const [index, { origin, settings }] of deliveries.entries()) {
+    assert.equal(origin, 'agent')
+    assert.equal(settings.route, expected[index][2] ?? 'context')
+    assert.equal(settings.contextTiming, 'immediate')
+    assert.equal(settings.injectContext, true)
+    assert.equal(settings.allowTools, false)
+  }
+}
+
+test('desktop computer mode routes ASR to the controller, suppresses images and switches off live', async t => {
+  const contexts = []
+  const { h, f, mode, actions: ops } = await desktopIsolationHarness(t, {
+    enabled: true,
+    fast({ messages }) {
+      contexts.push(JSON.stringify(messages))
+      return { op: 'check' }
+    },
+  })
+  const profile = f.initialContext.frontend.sessionProfile
+  assert.deepEqual(profile.tools.map(tool => tool.function.name), ['delegated'])
+  assert.equal(profile.tools[0].type, 'function')
+  assert.deepEqual(profile.tools[0].function.parameters, {
+    type: 'object', properties: {}, additionalProperties: false,
+  })
+  assert.match(profile.instructions, /delegated/)
+  const initialUpdates = f.updates.length
+  h.send({ type: Input.IMAGE_APPEND, image: '/9j/2Q==' })
+  assert.equal(f.images.length, 0)
+  const speak = item_id => {
+    f.emit({ type: 'input_audio_buffer.speech_started', item_id })
+    f.emit({ type: 'input_audio_buffer.speech_stopped', item_id })
+    f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id, transcript: '检查桌面' })
+  }
+  speak('first')
+  const cancels = f.cancels
+  await until(() => ops.includes('stop'))
+  assertComputerUpdates(f.deliveries, [['completed', 'verified', 'respond']])
+  const queued = f.deliveries[0].settings.shouldRespond
+  assert.equal(queued(), true)
+  assert.equal(f.updates.length, initialUpdates, 'turns and execution phases must not refresh the session prompt')
+  assert.equal(f.cancels, cancels)
+  const captures = ops.length
+  f.emit({ type: 'input_audio_buffer.speech_started', item_id: 'status' })
+  assert.equal(queued(), false)
+  f.emit({ type: 'input_audio_buffer.speech_stopped', item_id: 'status' })
+  f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'status', transcript: '现在做到哪了？' })
+  await tick()
+  assert.equal(ops.length, captures)
+  assert.equal(f.updates.length, initialUpdates)
+  assert.equal(f.deliveries.length, 1, 'asking for status must not reinject the last result')
+  assert.equal(queued(), false)
+  h.send({ type: Input.INPUT_MUTE })
+  h.send({ type: Input.INPUT_UNMUTE })
+  speak('followup')
+  await until(() => contexts.length === 2 && ops.filter(op => op === 'stop').length === 2)
+  assert.match(contexts[1], /runEnd/)
+  mode(false)
+  assert.equal(f.updates.at(-1).context.frontend.sessionProfile, undefined)
+  assert.ok(!frontendTools(f.updates.at(-1).context).some(tool => tool.function.name === 'delegated'))
+  const before = ops.length
+  speak('second')
+  await tick()
+  assert.equal(ops.length, before)
+  mode(true)
+  speak('fresh')
+  await until(() => contexts.length === 3)
+  assert.doesNotMatch(contexts[2], /runEnd/)
+})
+
+test('desktop only submits the latest ASR snapshot for a valid speech stop', async t => {
+  const goals = []
+  const { f, mode, actions } = await desktopIsolationHarness(t, {
+    enabled: true,
+    fast({ history }) {
+      goals.push(history.at(-1).user)
+      return { op: 'check' }
+    },
+  })
+  const start = item_id => f.emit({ type: 'input_audio_buffer.speech_started', item_id })
+  const delta = (item_id, text, stash) => f.emit({ type: 'conversation.item.input_audio_transcription.delta', item_id, text, stash })
+  const stop = (item_id, reason) => f.emit({ type: 'input_audio_buffer.speech_stopped', item_id, reason })
+
+  start('noise')
+  delta('noise', '退出', '浏览器')
+  stop('noise', 'turn_invalid')
+  f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'noise', transcript: '退出浏览器。' })
+  await tick()
+  assert.deepEqual(actions, [])
+  assert.deepEqual(f.deliveries, [])
+
+  start('valid')
+  delta('valid', '', '情')
+  delta('valid', '请打开', '论文')
+  await tick()
+  assert.deepEqual(actions, [])
+  stop('valid')
+  await until(() => actions.includes('stop'))
+  assert.deepEqual(goals, ['请打开论文'])
+
+  start('old')
+  delta('old', '旧指令', '')
+  mode(false)
+  stop('old')
+  await tick()
+  assert.deepEqual(goals, ['请打开论文'])
+})
+
+test('skydive / an early final waits for VAD validation, while ASR without VAD still submits directly', async t => {
+  const { f, mode, actions } = await desktopIsolationHarness(t)
+  mode(true)
+  for (const item_id of ['vad-first', 'asr-first']) {
+    if (item_id === 'asr-first') f.emit({ type: 'conversation.item.input_audio_transcription.started', item_id })
+    f.emit({ type: 'input_audio_buffer.speech_started', item_id })
+    f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id, transcript: 'click' })
+    f.emit({ type: 'input_audio_buffer.speech_stopped', item_id, reason: 'turn_invalid' })
+    await tick()
+    assert.deepEqual(actions, [])
+  }
+
+  f.emit({ type: 'conversation.item.input_audio_transcription.started', item_id: 'no-vad' })
+  f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'no-vad', transcript: 'click' })
+  await until(() => actions.includes('stop'))
+  assert.equal(actions.filter(op => op === 'click').length, 1)
+})
+
+test('skydive / repeated plans send one silent summary and only the verified result requests speech', async t => {
+  const summary = '已找到设计稿。'
+  const result = '设计稿已打开。'
+  const reports = [
+    { op: 'plan', summary, text: 'private plan' },
+    { op: 'plan', summary, text: 'revised private plan' },
+    { op: 'report', outcome: 'completed', text: result, evidence: 'private evidence' },
+  ]
+  const { h, f, mode, actions } = await desktopIsolationHarness(t, { report: () => reports.shift() })
+  mode(true)
+  const initialUpdates = f.updates.length
+  h.send({ type: Input.TEXT_MESSAGE, text: '打开设计稿' })
+  await until(() => actions.includes('stop'))
+  assert.equal(reports.length, 0)
+  assertComputerUpdates(f.deliveries, [['progress', summary], ['completed', result, 'respond']])
+  const { instructions, shouldRespond } = f.deliveries[1].settings
+  assert.match(instructions, /一句/)
+  assert.ok(!instructions.includes(result))
+  assert.equal(shouldRespond(), true)
+  assert.equal(f.updates.length, initialUpdates)
+  assert.deepEqual(f.nativeUpdates, [])
+  mode(false)
+  assert.equal(shouldRespond(), false)
+})
+
+test('skydive / a final fast idle keeps the verified result silent even after an action', async t => {
+  const { h, f, actions } = await desktopIsolationHarness(t, {
+    enabled: true,
+    fast: ({ steps }) => steps.length ? { op: 'idle' } : { op: 'click', x: 6, y: 8 },
+  })
+  h.send({ type: Input.TEXT_MESSAGE, text: '打开文件' })
+  await until(() => actions.includes('stop'))
+  assert.ok(actions.includes('click'))
+  assertComputerUpdates(f.deliveries, [['completed', 'verified']])
+})
+
+for (const waitingForASR of [false, true]) {
+  test('skydive / a result stays silent during ' + (waitingForASR ? 'pending ASR' : 'new speech'), async t => {
+    const verification = Promise.withResolvers()
+    const reviewing = Promise.withResolvers()
+    const { f, mode, actions } = await desktopIsolationHarness(t, {
+      report() {
+        reviewing.resolve()
+        return verification.promise
+      },
+    })
+    mode(true)
+    f.emit({ type: 'input_audio_buffer.speech_started', item_id: 'first' })
+    f.emit({ type: 'input_audio_buffer.speech_stopped', item_id: 'first' })
+    f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'first', transcript: '打开文件' })
+    await reviewing.promise
+    f.emit({ type: 'input_audio_buffer.speech_started', item_id: 'next' })
+    if (waitingForASR) f.emit({ type: 'input_audio_buffer.speech_stopped', item_id: 'next' })
+    verification.resolve({ op: 'report', outcome: 'completed', text: '文件已打开。' })
+    await until(() => actions.includes('stop'))
+    assertComputerUpdates(f.deliveries, [['completed', '文件已打开。']])
+  })
+}
+
+test('skydive / a new typed instruction expires a queued completion even with an identical result', async t => {
+  const { h, f, mode } = await desktopIsolationHarness(t)
+  mode(true)
+  h.send({ type: Input.TEXT_MESSAGE, text: '打开文件' })
+  await until(() => f.deliveries.length === 1)
+  const previous = f.deliveries[0].settings.shouldRespond
+  assert.equal(previous(), true)
+  h.send({ type: Input.TEXT_MESSAGE, text: '再打开第二个文件' })
+  await until(() => f.deliveries.length === 2)
+  assert.equal(previous(), false)
+  assert.equal(f.deliveries[1].settings.shouldRespond(), true)
+})
+
+test('skydive / a failed verification writes only a safe description into context', async t => {
+  const { h, f, mode, actions } = await desktopIsolationHarness(t, {
+    report() { throw Error('Invalid computer_use decision') },
+  })
+  mode(true)
+  h.send({ type: Input.TEXT_MESSAGE, text: '打开文件' })
+  await until(() => actions.includes('stop'))
+  assertComputerUpdates(f.deliveries, [['failed', '没能解析下一步桌面操作，执行已停止。']])
+})
+
+test('skydive / switching off discards an outstanding verification without updating the ordinary frontend', async t => {
+  const verification = Promise.withResolvers()
+  const reviewing = Promise.withResolvers()
+  const { h, f, mode, actions } = await desktopIsolationHarness(t, {
+    report() {
+      reviewing.resolve()
+      return verification.promise
+    },
+  })
+  mode(true)
+  h.send({ type: Input.TEXT_MESSAGE, text: '打开文件' })
+  await reviewing.promise
+  mode(false)
+  verification.resolve({ op: 'report', outcome: 'completed', text: 'late result' })
+  await until(() => actions.includes('stop'))
+  assert.equal(f.updates.at(-1).context.frontend.sessionProfile, undefined)
+  assert.deepEqual(f.deliveries, [])
+})
+
+test('skydive / only needs_input asks the original question once and expires on new speech', async t => {
+  const question = '有两份设计稿，要打开中文版还是英文版？'
+  const reports = [
+    { op: 'report', outcome: 'needs_input', text: question, evidence: 'private screen detail' },
+    { op: 'report', outcome: 'blocked', text: '文件无法打开。' },
+  ]
+  const { h, f, mode, actions } = await desktopIsolationHarness(t, { report: () => reports.shift() })
+  mode(true)
+  const start = item_id => f.emit({ type: 'input_audio_buffer.speech_started', item_id })
+  const finish = (item_id, transcript) => {
+    f.emit({ type: 'input_audio_buffer.speech_stopped', item_id })
+    f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id, transcript })
+  }
+  start('request')
+  finish('request', '请打开设计稿')
+  await until(() => actions.includes('stop'))
+  assert.equal(f.deliveries.length, 1)
+  const { text, origin, context, settings } = f.deliveries[0]
+  assert.equal(origin, 'agent')
+  assert.ok(context.turnId)
+  assert.equal(text, `<computer_question>${JSON.stringify({ question })}</computer_question>`)
+  assert.doesNotMatch(f.updates.at(-1).context.frontend.sessionProfile.instructions, /我没听清|private screen detail/)
+  assert.equal(settings.route, 'respond')
+  assert.equal(settings.injectContext, true)
+  assert.equal(settings.allowTools, false)
+  assert.match(settings.instructions, /\S/)
+  assert.doesNotMatch(settings.instructions, /我没听清|private screen detail/)
+  assert.ok(!settings.instructions.includes(question))
+  assert.equal(settings.shouldRespond(), true)
+  assert.equal(actions.filter(op => op === 'start').length, 1)
+  start('answer')
+  assert.equal(settings.shouldRespond(), false)
+  finish('answer', '中文版')
+  await until(() => actions.filter(op => op === 'stop').length === 2)
+  assert.equal(settings.shouldRespond(), false)
+  assertComputerUpdates(f.deliveries.slice(1), [['blocked', '文件无法打开。']])
+  assert.equal(h.runs.size, 0)
+  assert.deepEqual(f.nativeUpdates, [])
+})
+
+test('skydive isolation / delegated acknowledges once without replaying ASR or speaking', async t => {
+  const { h, f, mode, actions } = await desktopIsolationHarness(t)
+  const continuations = []
+  f.ensureResponse = f.continueToolResults = async (...args) => { continuations.push(args) }
+  mode(true)
+  const item_id = 'voice-click'
+  f.emit({ type: 'input_audio_buffer.speech_started', item_id })
+  f.emit({ type: 'conversation.item.input_audio_transcription.delta', item_id, text: 'click', stash: '' })
+  f.emit({ type: 'input_audio_buffer.speech_stopped', item_id })
+  await until(() => actions.includes('stop'))
+  const response_id = 'desktop-command'
+  f.emit({ type: 'response.created', response: { id: response_id } })
+  const beforeCall = h.events.length
+  const call = { type: 'response.function_call_arguments.done', response_id,
+    call_id: 'silent-receipt', name: 'delegated', arguments: '{}' }
+  f.emit(call)
+  f.emit({ ...call })
+  f.emit({ type: 'response.audio.delta', response_id, delta: 'AAA=' })
+  f.emit({ type: 'response.audio_transcript.done', response_id, transcript: '好的' })
+  f.emit({ type: 'response.done', response: { id: response_id, status: 'completed' } })
+  f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id, transcript: 'click.' })
+  await tick()
+  assert.equal(f.outputs.length, 1)
+  assert.equal(f.outputs[0].callId, call.call_id)
+  assert.deepEqual(f.outputs[0].result, { silent: true })
+  assert.equal(f.outputs[0].settings.createResponse, false)
+  assert.deepEqual(continuations, [])
+  assert.equal(h.runs.size, 0)
+  assert.equal(actions.filter(op => op === 'start').length, 1)
+  assert.equal(actions.filter(op => op === 'click').length, 1)
+  const feedback = h.events.slice(beforeCall)
+  assert.ok(!feedback.some(e => e.type === 'audio.delta' || (e.type === 'transcript.final' && e.role === 'assistant')))
+  assert.equal(feedback.findLast(e => e.type === 'voice.state')?.state, 'idle')
+  f.emit({ type: 'response.created', response: { id: 'chat' } })
+  f.emit({ type: 'response.audio.delta', response_id: 'chat', delta: 'AAA=' })
+  f.emit({ type: 'response.done', response: { id: 'chat', status: 'completed' } })
+  assert.ok(h.events.some(e => e.type === 'audio.delta' && e.responseId === 'chat'))
+})
+
+test('skydive isolation / silent tool starts before arguments finish and stays local after switch-off', async t => {
+  const { h, f, mode, actions } = await desktopIsolationHarness(t)
+  mode(true)
+  const response_id = 'before-switch'
+  f.emit({ type: 'response.created', response: { id: response_id } })
+  f.emit({ type: 'response.output_item.added', response_id,
+    item: { type: 'function_call', name: 'delegated', call_id: 'early' } })
+  f.emit({ type: 'response.audio.delta', response_id, delta: 'AAA=' })
+  mode(false)
+  f.emit({ type: 'response.function_call_arguments.done', response_id,
+    call_id: 'early', name: 'delegated', arguments: '{}' })
+  f.emit({ type: 'response.done', response: { id: response_id, status: 'completed' } })
+  await tick()
+  assert.ok(!h.events.some(e => e.type === 'audio.delta'))
+  assert.deepEqual(f.outputs.map(o => o.result), [{ silent: true }])
+  assert.deepEqual(actions, [])
+  assert.equal(h.runs.size, 0)
+})
+
+for (const switching of [false, true]) {
+  test('skydive isolation / ordinary response receives a tool receipt, switch=' + switching, async t => {
+    const { h, f, mode } = await desktopIsolationHarness(t)
+    h.send({ type: Input.TEXT_MESSAGE, text: 'read memory' })
+    await until(() => f.inputs.length === 1)
+    f.emit({ type: 'response.created', response: { id: 'ordinary' } })
+    if (switching) mode(true)
+    f.emit({ type: 'response.function_call_arguments.done', response_id: 'ordinary',
+      call_id: 'ordinary-spawn', name: 'spawn_thinking', arguments: '{"objective":"read memory"}' })
+    f.emit({ type: 'response.done', response: { id: 'ordinary', status: 'completed' } })
+    if (switching) mode(false)
+    await tick()
+    await tick()
+    assert.equal(f.outputs.filter(o => o.callId === 'ordinary-spawn').length, 1,
+      'A call from the original response must be acknowledged, even if explicitly rejected')
+  })
+}
+
+for (const [origin, event] of [
+  ['permission', { type: 'backend.permission.requested',
+    permission: { id: 'permission-switch', status: 'pending', summary: 'read a file' } }],
+  ['backend-input', { type: 'backend.input.requested', input: { id: 'file-switch', prompt: 'Which file?' } }],
+]) {
+  test('skydive isolation / restore pending ' + origin + ' when switching back', async t => {
+    const { h, f, mode } = await desktopIsolationHarness(t)
+    const task = h.request('read a file')
+    await until(() => h.runs.has(task.id))
+    mode(true)
+    h.runs.get(task.id).onEvent(event)
+    const matches = () => f.deliveries.filter(d => d.origin === origin)
+    await tick()
+    assert.equal(matches().length, 0)
+    mode(false)
+    await until(() => matches().length > 0)
+    assert.equal(matches().length, 1)
+    assert.equal(h.runs.size, 1)
+  })
+}
+
+test('skydive isolation / do not route a late ordinary transcript to the desktop', async t => {
+  const { f, mode, actions } = await desktopIsolationHarness(t)
+  const item_id = 'before-switch'
+  f.emit({ type: 'input_audio_buffer.speech_started', item_id })
+  f.emit({ type: 'input_audio_buffer.speech_stopped', item_id })
+  mode(true)
+  // ASR may signal a second start for the same VAD item after the switch.
+  f.emit({ type: 'conversation.item.input_audio_transcription.started', item_id })
+  f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id, transcript: 'click' })
+  await tick()
+  await tick()
+  assert.deepEqual(actions, [])
+})
+
+test('skydive isolation / late final after mute cannot replay the completed click', async t => {
+  const { h, f, mode, actions } = await desktopIsolationHarness(t)
+  const item_id = 'one-click'
+  mode(true)
+  f.emit({ type: 'input_audio_buffer.speech_started', item_id })
+  f.emit({ type: 'conversation.item.input_audio_transcription.delta', item_id, text: 'click', stash: '' })
+  f.emit({ type: 'input_audio_buffer.speech_stopped', item_id })
+  await until(() => actions.includes('stop'))
+  assert.equal(actions.filter(op => op === 'click').length, 1)
+  h.send({ type: Input.INPUT_MUTE })
+  assert.equal(h.runtime.inputState().inputActive, false)
+  f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id, transcript: 'click.' })
+  await tick()
+  await tick()
+  assert.equal(actions.filter(op => op === 'click').length, 1)
+  assert.equal(actions.filter(op => op === 'start').length, 1)
+})
+
+for (const initiallySkydive of [true, false]) {
+  test('skydive isolation / switch before the first response event, initial=' + initiallySkydive, async t => {
+    const { h, f, mode, actions } = await desktopIsolationHarness(t)
+    const speak = (item_id, transcript) => {
+      f.emit({ type: 'input_audio_buffer.speech_started', item_id })
+      f.emit({ type: 'conversation.item.input_audio_transcription.delta', item_id, text: transcript, stash: '' })
+      f.emit({ type: 'input_audio_buffer.speech_stopped', item_id })
+      f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id, transcript })
+    }
+    const reply = (response_id, name, objective) => {
+      f.emit({ type: 'response.created', response: { id: response_id } })
+      f.emit({ type: 'response.function_call_arguments.done', response_id,
+        call_id: response_id, name, arguments: JSON.stringify({ objective }) })
+      f.emit({ type: 'response.done', response: { id: response_id, status: 'completed' } })
+    }
+    mode(initiallySkydive)
+    speak('first', 'click')
+    if (initiallySkydive) await until(() => actions.includes('click'))
+    mode(!initiallySkydive)
+    reply('late', 'spawn_thinking', 'click')
+    await tick()
+    await tick()
+    assert.equal(h.runs.size, initiallySkydive ? 0 : 1)
+    assert.deepEqual(f.outputs.map(o => o.callId), initiallySkydive ? [] : ['late'])
+
+    speak('next', 'open second')
+    reply('new', initiallySkydive ? 'spawn_thinking' : 'delegated', initiallySkydive ? 'open second' : undefined)
+    await until(() => actions.includes('click') && h.runs.size === 1 && f.outputs.some(o => o.callId === 'new'))
+    assert.equal(actions.filter(op => op === 'click').length, 1)
+    assert.deepEqual(h.manager.list().map(task => task.objective), [initiallySkydive ? 'open second' : 'click'])
+  })
+}
+
+test('skydive isolation / typed input keeps its mode when arguments are the first response event', async t => {
+  const { h, f, mode, actions } = await desktopIsolationHarness(t)
+  mode(true)
+  h.send({ type: Input.TEXT_MESSAGE, text: 'click' })
+  await until(() => actions.includes('click') && f.inputs.length === 1)
+  mode(false)
+  f.emit({ type: 'response.function_call_arguments.done', response_id: 'late-typed',
+    __voiceContext: f.inputs[0].context, call_id: 'late-delegated', name: 'delegated', arguments: '{}' })
+  assert.deepEqual(f.outputs.map(o => o.result), [{ silent: true }])
+  assert.equal(h.runs.size, 0)
+})
+
+test('skydive isolation / late function arguments cannot launch a normal backend after switch-off', async t => {
+  const { h, f, mode } = await desktopIsolationHarness(t)
+  mode(true)
+  f.emit({ type: 'response.created', response: { id: 'desktop-only' } })
+  mode(false)
+  f.emit({ type: 'response.function_call_arguments.done', response_id: 'desktop-only',
+    call_id: 'stale-spawn', name: 'spawn_thinking', arguments: '{"objective":"read memory"}' })
+  f.emit({ type: 'response.done', response: { id: 'desktop-only', status: 'completed' } })
+  await tick()
+  await tick()
+  assert.equal(h.runs.size, 0)
+  assert.equal(f.outputs.length, 0)
+})
+
+test('skydive isolation / muted audio without a VAD start is not treated as a typed command', async t => {
+  const { h, f, mode, actions } = await desktopIsolationHarness(t)
+  mode(true)
+  h.send({ type: Input.INPUT_MUTE })
+  const item_id = 'no-vad'
+  f.emit({ type: 'conversation.item.input_audio_transcription.started', item_id })
+  f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id, transcript: 'click' })
+  await tick()
+  assert.deepEqual(actions, [])
+  h.send({ type: Input.TEXT_MESSAGE, text: 'click' })
+  await until(() => actions.includes('stop'))
+  assert.equal(actions.filter(op => op === 'click').length, 1)
+})
+
 // Typed input whose request stays pending until the test settles it, like a
 // provider request that has not started its response yet.
 function deferredTypedInput(f) {
@@ -1895,29 +2448,26 @@ test('stopping a typed turn while its reply is speaking still lets the next spok
   assert.equal(speechAccepted(h, f, 'voice-after-stop'), true)
 })
 
-test('a stopped typed turn settling late does not release the typed turn sent after it', async t => {
-  const h = harness(t)
-  const f = await h.connect()
-  const requests = deferredTypedInput(f)
-  h.send({ type: Input.TEXT_MESSAGE, text: '帮我查一下明天天气' })
-  await until(() => requests.length === 1)
-  h.send({ type: Input.INTERRUPT })
-  h.send({ type: Input.TEXT_MESSAGE, text: '换成查后天的' })
-  await until(() => requests.length === 2)
+for (const outcome of ['cancelled', 'timedOut', 'failed']) {
+  test(`a stopped typed turn settling late (${outcome}) does not release the next typed turn`, async t => {
+    const h = harness(t)
+    const f = await h.connect()
+    const requests = deferredTypedInput(f)
+    h.send({ type: Input.TEXT_MESSAGE, text: '帮我查一下明天天气' })
+    await until(() => requests.length === 1)
+    h.send({ type: Input.INTERRUPT })
+    h.send({ type: Input.TEXT_MESSAGE, text: '换成查后天的' })
+    await until(() => requests.length === 2)
 
-  // Typed #1 settles as cancelled, timed out, or failed after typed #2 took over.
-  requests[0].resolve({ cancelled: true })
-  await tick()
-  assert.equal(speechAccepted(h, f, 'voice-after-cancel'), false, 'typed #2 still owns the input')
-  requests[0].resolve({ timedOut: true })
-  requests[0].reject(new Error('late failure of typed #1'))
-  await tick()
-  await tick()
-  assert.equal(speechAccepted(h, f, 'voice-after-late-failure'), false, 'typed #2 still owns the input')
+    if (outcome === 'failed') requests[0].reject(new Error('late failure of typed #1'))
+    else requests[0].resolve({ [outcome]: true })
+    await tick()
+    assert.equal(speechAccepted(h, f, 'voice-after-settlement'), false, 'typed #2 still owns the input')
 
-  f.emit({ type: 'response.created', response: { id: 'typed-2' }, __voiceContext: requests[1].context })
-  assert.equal(speechAccepted(h, f, 'voice-after-typed-2-reply'), true)
-})
+    f.emit({ type: 'response.created', response: { id: 'typed-2' }, __voiceContext: requests[1].context })
+    assert.equal(speechAccepted(h, f, 'voice-after-typed-2-reply'), true)
+  })
+}
 
 test('muting and unmuting after a typed turn that never replied lets the next spoken turn through', async t => {
   const h = harness(t)

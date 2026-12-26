@@ -22,6 +22,7 @@ import PermissionActions from './PermissionActions.jsx'
 import TaskInputRequest from './TaskInputRequest.jsx'
 import DesktopFluidOrb from './desktop/DesktopFluidOrb.jsx'
 import DesktopSpriteOrb, { useDesktopSpriteSkin } from './desktop/DesktopSpriteOrb.jsx'
+import DesktopComputerModeButton from './desktop/DesktopComputerModeButton.jsx'
 import DesktopComputerUsePreviewButton from './desktop/DesktopComputerUsePreviewButton.jsx'
 import KnowledgeLibraryPanel from './KnowledgeLibraryPanel.jsx'
 import {
@@ -32,6 +33,7 @@ import {
   isBuiltinOrbSkin,
 } from '../../shared/orb-skin-catalog.mjs'
 import { supportsComposerInput } from '../../shared/client-input-capabilities.mjs'
+import { compactRealtimeModelLabel } from '../../shared/realtime-models/profile.mjs'
 import { resultLabel } from './presentation.js'
 import { setRuntimeLanguage, syncDocumentLanguage, t } from './i18n.js'
 import {
@@ -100,7 +102,6 @@ const initialDesktopSurfaceMode = (
 const activeClientType = gatewayClientType(desktopOrbMode ? 'desktop' : 'web')
 const activeClientInstanceId = gatewayClientInstanceId()
 const compactVoiceControl = desktopOrbMode || activeClientType === 'mobile'
-const composerEnabled = supportsComposerInput(activeClientType)
 const MODEL_INPUT_MODE_ORDER = ['text', 'image', 'video', 'audio']
 const MODEL_INPUT_MODE_LABELS = {
   text: 'Text',
@@ -229,6 +230,8 @@ export default function App() {
   const [activity, setActivity] = useState(t('正在检查后台 Agent'))
   const [frontend, setFrontend] = useState({ label: 'Realtime Agent' })
   const [modelStatus, setModelStatus] = useState(() => realtimeModelStatus())
+  const composerEnabled = supportsComposerInput(activeClientType)
+    && (modelStatus.metadataStatus !== 'current' || modelStatus.modelInputModes.includes('text'))
   const videoCallSupported = !compactVoiceControl
     && modelStatus.modelInputModes.includes('video')
     && modelStatus.transportInputModes.includes('video')
@@ -284,6 +287,7 @@ export default function App() {
   const spriteAnimationCueId = useRef(0)
   const runtimeReadyAnnounced = useRef(false)
   const previousTasksActive = useRef(false)
+  const [computerWorking, setComputerWorking] = useState(false)
   const workSettledAtRef = useRef(Date.now())
   const autoHideStateRef = useRef(null)
   const autoHideRequestedDeadlineRef = useRef(0)
@@ -975,7 +979,15 @@ export default function App() {
     realtime: desktopRealtimeRuntime(voice.connectionState),
     backend: desktopBackendRuntime(backend),
   })
-  const desktopHasWorkingTasks = desktopOrbMode && desktopTasksWorking(agentTasks)
+  useEffect(() => {
+    if (!desktopOrbMode) return undefined
+    return window.qwenAudioAgentDesktop?.onComputerActivity?.(working => {
+      if (!working) workSettledAtRef.current = Date.now()
+      setComputerWorking(working)
+    })
+  }, [])
+
+  const desktopHasWorkingTasks = desktopOrbMode && (computerWorking || desktopTasksWorking(agentTasks))
   // 统一视觉状态仲裁：生命周期 → 异常 → 对话态 → 后台态。
   // 后台工作态仅在桌面悬浮球展示；等待授权由播报和任务卡片承载，
   // 不占用 Agent 动画状态。WebUI 也由任务卡片承载同类信息。
@@ -1048,7 +1060,7 @@ export default function App() {
     ? frontendLabel(voice.ownership.holder)
     : ''
 
-  const workSettled = desktopWorkSettled({
+  const workSettled = !computerWorking && desktopWorkSettled({
     tasks: agentTasks,
     voiceState: voice.visualState || voice.state,
   })
@@ -1173,9 +1185,7 @@ export default function App() {
     return () => clearInterval(timer)
   }, [autoHideSeconds, setDesktopLifecycle])
 
-  const modelLabel = (modelStatus.label || t('模型信息不可用'))
-    .replace(/\s+Realtime\b/gi, '')
-    .trim()
+  const modelLabel = compactRealtimeModelLabel(modelStatus.label || t('模型信息不可用'))
 
   const resetSession = () => {
     setVideoCallOpen(false)
@@ -1369,6 +1379,7 @@ export default function App() {
           >
             <OrbControlIcon type="conversation" />
           </button>
+          <DesktopComputerModeButton />
           <button
             onClick={event => {
               event.stopPropagation()

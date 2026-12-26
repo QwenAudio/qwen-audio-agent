@@ -385,3 +385,71 @@ test('offers an already configured generic ACP command even when another backend
   assert.equal(backendOptionStates(detection).some(item => item.id === 'acp'), true)
   assert.equal(backendSelectionAvailable(detection, 'acp'), true)
 })
+
+test('Computer Use is a selectable desktop backend only on supported Gateways', async () => {
+  const { desktopBackendReport, COMPUTER_BACKEND } = await import('../src/backend/desktop-selection.mjs')
+  const base = report([backend({ id: 'codex', ready: true })])
+  const voice = { realtimeProvider: 'dashscope', realtimeModel: 'qwen-audio-3.1-realtime-plus' }
+  const available = desktopBackendReport(base, true, voice)
+  const refreshed = desktopBackendReport(available, true, voice)
+  const rows = backendOptionStates(refreshed).filter(row => row.id === COMPUTER_BACKEND)
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].installable, false)
+  assert.equal(rows[0].voiceReuseAvailable, false)
+  assert.equal(backendSelectionAvailable(available, COMPUTER_BACKEND), true)
+  assert.deepEqual(desktopBackendReport(available, false), base)
+})
+
+test('only the Qwen Audio Realtime adapter and model can select Skydive', async () => {
+  const { desktopBackendReport, COMPUTER_BACKEND } = await import('../src/backend/desktop-selection.mjs')
+  const { supportsSkydiveFrontend } = await import('../../shared/computer-settings.mjs')
+  const base = report([backend({ id: 'codex', ready: true })])
+  for (const [realtimeProvider, realtimeModel, enabled] of [
+    ['dashscope', 'qwen-audio-3.1-realtime-plus', true],
+    ['dashscope', 'qwen-audio-3.0-realtime-flash', true],
+    ['dashscope-live', 'qwen-audio-3.1-live', false],
+    ['dashscope', 'qwen-audio-3.1-live', false],
+    ['dashscope', 'qwen3.8-omni-flash-realtime', false],
+    ['openai', 'gpt-live-1', false],
+    ['dashscope', 'qwen-audio-unknown-realtime-fake', false],
+    ['dashscope', undefined, false],
+  ]) {
+    assert.equal(supportsSkydiveFrontend(realtimeProvider, realtimeModel), enabled)
+    const options = desktopBackendReport(base, true, { realtimeProvider, realtimeModel })
+    assert.equal(backendSelectionAvailable(options, COMPUTER_BACKEND), enabled)
+    assert.equal(backendSelectionAvailable(options, 'codex'), true)
+    assert.equal(backendOptionStates(options).find(row => row.id === COMPUTER_BACKEND).selectable, enabled)
+  }
+})
+
+test('Skydive validates the visual endpoint and credential together only at activation', async () => {
+  const { validateSkydiveSettings } = await import('../src/backend/desktop-selection.mjs')
+  const { computerModelConnection } = await import('../../shared/computer-settings.mjs')
+  const voice = { realtimeProvider: 'dashscope', realtimeModel: 'qwen-audio-3.1-realtime-flash' }
+  const env = { DASHSCOPE_BASE_URL: 'https://example.test/v1/', DASHSCOPE_API_KEY: 'base-only' }
+  assert.deepEqual(computerModelConnection({ DASHSCOPE_API_KEY: 'bailian' }), {
+    base: 'https://dashscope.aliyuncs.com/compatible-mode/v1', key: 'bailian',
+  })
+  assert.doesNotThrow(() => validateSkydiveSettings(voice, env))
+  assert.deepEqual(computerModelConnection(env), { base: 'https://example.test/v1', key: 'base-only' })
+  assert.throws(() => validateSkydiveSettings({ ...voice, realtimeModel: 'qwen-audio-3.1-live' }, env), /Qwen Audio Realtime/)
+  assert.throws(() => validateSkydiveSettings(voice, {}), /API Key/)
+  assert.throws(() => validateSkydiveSettings(voice, { ...env, QWEN_AUDIO_COMPUTER_BASE_URL: 'https://other.test' }), /API Key/)
+  assert.throws(() => validateSkydiveSettings(voice, { ...env, QWEN_AUDIO_COMPUTER_API_KEY: 'different' }), /API Key/)
+  assert.throws(() => validateSkydiveSettings(voice, { ...env, DASHSCOPE_BASE_URL: 'http://insecure.test' }), /HTTPS/)
+})
+
+test('desktop shortcut restores the latest non-computer choice, including voice only', async () => {
+  const { createDesktopSelection, COMPUTER_BACKEND } = await import('../src/backend/desktop-selection.mjs')
+  const selection = createDesktopSelection('codex', true)
+  assert.equal(selection.computer, true)
+  for (const id of ['codex', 'none', 'llm']) {
+    selection.select(id)
+    selection.select(COMPUTER_BACKEND)
+    selection.select(COMPUTER_BACKEND)
+    assert.equal(selection.current, COMPUTER_BACKEND)
+    selection.select(selection.previous)
+    assert.equal(selection.current, id)
+    assert.equal(selection.computer, false)
+  }
+})

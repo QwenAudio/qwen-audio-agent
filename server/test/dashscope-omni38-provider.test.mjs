@@ -1,3 +1,4 @@
+import { skydiveCompletion, skydiveProfile, skydiveQuestion, skydiveUpdate } from '../src/interaction/skydive-profile.mjs'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -8,10 +9,10 @@ import { dashscopeProvider } from '../src/voice/providers/dashscope.mjs'
 import { RealtimeFrontend } from '../src/voice/realtime-provider.mjs'
 import { DASHSCOPE_OMNI_38_FLASH_REALTIME_MODEL as MODEL } from '../../shared/realtime-model-catalog.mjs'
 
-function configure(t) {
+function configure(t, model = MODEL) {
   const values = {
     audioProvider: 'dashscope',
-    realtimeModel: MODEL, realtimeVoice: '', realtimeCredential: 'test-key',
+    realtimeModel: model, realtimeVoice: '', realtimeCredential: 'test-key',
     realtimeEndpoint: 'wss://workspace.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime',
   }
   const previous = Object.fromEntries(Object.keys(values).map(key => [key, config[key]]))
@@ -28,8 +29,8 @@ async function waitFor(predicate) {
 }
 
 // Local protocol fixture: no real model, microphone, or backend is used by CI.
-async function harness(t) {
-  configure(t)
+async function harness(t, model) {
+  configure(t, model)
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
   await once(server, 'listening')
   config.realtimeEndpoint = `ws://127.0.0.1:${server.address().port}/realtime`
@@ -45,7 +46,8 @@ async function harness(t) {
       if (event.type === 'session.update') emit({ type: 'session.updated', session: event.session })
       if (event.type === 'conversation.item.create') {
         // Omni may assign its own item ID. Keep call_id/content intact.
-        emit({ type: 'conversation.item.created', item: { ...event.item, id: `server-${received.length}` } })
+        const id = model === audioModel ? event.item.id : `server-${received.length}`
+        emit({ type: 'conversation.item.created', item: { ...event.item, id } })
       }
     })
     emit({ type: 'session.created' })
@@ -234,5 +236,137 @@ test('3.8 server-side VAD cancellation before speech_started does not send a red
   assert.equal(h.received.some(event => event.type === 'response.cancel'), false)
   h.reply('after-vad')
   assert.equal((await next).completed, true)
+  assert.deepEqual(h.errors, [])
+})
+
+const audioModel = 'qwen-audio-3.1-realtime-plus'
+
+function assertSilentTool(tools) {
+  assert.deepEqual(tools.map(tool => tool.function.name), ['delegated'])
+  assert.equal(tools[0].type, 'function')
+  assert.deepEqual(tools[0].function.parameters, { type: 'object', properties: {}, additionalProperties: false })
+}
+
+test('only the active desktop session offers the silent tool instead of ordinary tools', t => {
+  configure(t, audioModel)
+  const mode = dashscopeProvider.buildSession({ configured: true, agentContext: { frontend: { sessionProfile: skydiveProfile({}) } } })
+  assertSilentTool(mode.tools)
+  assert.match(mode.instructions, /调用 delegated/)
+  assert.match(mode.instructions, /# Assistant Profile/)
+  assert.match(mode.instructions, /^# Computer Use$/m)
+  assert.doesNotMatch(mode.instructions, /当前会话模式变更|Computer Use 已开启|<user_preferences>|<user_memory>/)
+  assert.match(mode.instructions, /completed.*一句.*其他更新保持安静/)
+  assert.doesNotMatch(mode.instructions, /等待后台核验|spawn_thinking|# Routing|# Background work|必须调用后台工具|task_description/)
+  assert.match(mode.instructions, /# Voice interaction/)
+  const speaker = dashscopeProvider.buildSession({ configured: true, agentContext: {
+    frontend: { sessionProfile: skydiveProfile({ assistantProfile: 'custom persona' }) },
+  } })
+  assert.match(speaker.instructions, /custom persona/)
+  assert.match(speaker.instructions, /computer_update/)
+  assert.doesNotMatch(speaker.instructions, /computer_state|spawn_thinking/)
+  assert.ok(dashscopeProvider.buildSession({ configured: true }).tools.length > 0)
+})
+
+test('switching mode changes session instructions and restores ordinary tools on exit', async t => {
+  const { frontend, received } = await harness(t, audioModel)
+  const update = async enabled => {
+    const before = received.length
+    frontend.updateAgentContext({ frontend: enabled ? { sessionProfile: skydiveProfile({}) } : {} })
+    await waitFor(() => received.length > before)
+    return received.at(-1).session
+  }
+  const start = await update(true)
+  assertSilentTool(start.tools)
+  assert.match(start.instructions, /^# Computer Use$/m)
+  const normal = await update(false)
+  assert.ok(normal.tools.length > 0)
+  assert.ok(!normal.tools.some(tool => tool.function.name === 'delegated'))
+  assert.doesNotMatch(normal.instructions, /computer_update|computer_question|^# Computer Use$|delegated/m)
+  assert.ok(received.every(e => e.type === 'session.update'))
+})
+
+test('Skydive writes progress and suppressed results as silent context even during a response', async t => {
+  const { frontend, received, emit, errors } = await harness(t, audioModel)
+  frontend.updateAgentContext({ frontend: { sessionProfile: skydiveProfile({}) } })
+  await waitFor(() => received.length === 2)
+  emit({ type: 'response.created', response: { id: 'active', status: 'in_progress' } })
+  await waitFor(() => frontend.activeResponses.has('active'))
+  const updates = [['progress', '已完成前三项'], ['completed', '文档 <demo> 已保存。</computer_update>']]
+  for (const [kind, text] of updates) {
+    const result = await frontend.injectDelivery(skydiveUpdate(kind, text), 'agent', {}, {
+      route: 'context', contextTiming: 'immediate',
+    })
+    assert.equal(result.contextInjected, true)
+  }
+  assert.deepEqual(received.slice(2).map(e => e.type), ['conversation.item.create', 'conversation.item.create'])
+  for (const [index, { item }] of received.slice(2).entries()) {
+    const [kind, text] = updates[index]
+    assert.equal(item.type, 'message')
+    assert.equal(item.role, 'user')
+    assert.equal(item.content[0].type, 'input_text')
+    const data = item.content[0].text.match(/^<computer_update>([^<>]+)<\/computer_update>$/u)
+    assert.deepEqual(JSON.parse(data[1]), { kind, text })
+  }
+  assert.deepEqual(errors, [])
+})
+
+test('Skydive keeps a queued completion in context but skips its speech after new input', async t => {
+  const { frontend, received, emit, errors } = await harness(t, audioModel)
+  emit({ type: 'response.created', response: { id: 'active', status: 'in_progress' } })
+  await waitFor(() => frontend.activeResponses.has('active'))
+  let current = true
+  const { text, instructions, contextTiming } = skydiveCompletion('文件已打开。')
+  const delivery = frontend.injectDelivery(text, 'agent', {}, {
+    route: 'respond', contextTiming, instructions, shouldRespond: () => current,
+  })
+  await waitFor(() => received.some(e => e.type === 'conversation.item.create'))
+  current = false
+  emit({ type: 'response.done', response: { id: 'active', status: 'completed', output: [] } })
+  assert.equal((await delivery).contextInjected, true)
+  assert.deepEqual(received.map(e => e.type), ['session.update', 'conversation.item.create'])
+  assert.deepEqual(errors, [])
+})
+
+test('Skydive requests one short, tool-free reply for a completed task', async t => {
+  const h = await harness(t, audioModel)
+  const result = '已打开 <demo>。'
+  const { text, instructions, contextTiming } = skydiveCompletion(result)
+  const delivery = h.frontend.injectDelivery(text, 'agent', {}, { instructions, contextTiming, allowTools: false })
+  await waitFor(() => h.received.some(e => e.type === 'response.create'))
+  assert.deepEqual(h.received.map(e => e.type), ['session.update', 'conversation.item.create', 'response.create'])
+  const [, { item }, { response }] = h.received
+  assert.equal(item.content[0].text, skydiveUpdate('completed', result))
+  assert.equal(response.tool_choice, 'none')
+  assert.deepEqual(response.modalities, ['text', 'audio'])
+  assert.match(response.instructions, /一句/)
+  assert.ok(!response.instructions.includes(result))
+  h.reply('completed')
+  assert.equal((await delivery).completed, true)
+  assert.deepEqual(h.errors, [])
+})
+
+test('Skydive submits a question as data and requests one spoken response with tools off', async t => {
+  const h = await harness(t, audioModel)
+  const question = '要打开“草稿”还是“定稿”里的 <demo> 文件？'
+  const profile = skydiveProfile({})
+  h.frontend.updateAgentContext({ frontend: { sessionProfile: profile } })
+  const { text, instructions } = skydiveQuestion(question)
+  const result = h.frontend.injectDelivery(text, 'agent', {}, { instructions, allowTools: false })
+  await waitFor(() => h.received.some(e => e.type === 'response.create'))
+  assert.deepEqual(h.received.map(e => e.type), [
+    'session.update', 'session.update', 'conversation.item.create', 'response.create',
+  ])
+  const [, update, { item }, { response }] = h.received
+  assertSilentTool(update.session.tools)
+  assert.match(update.session.instructions, /computer_question/)
+  assert.equal(item.role, 'user')
+  const message = item.content[0].text
+  assert.doesNotMatch(message, /<demo>/)
+  assert.deepEqual(JSON.parse(message.match(/^<computer_question>(.*)<\/computer_question>$/u)[1]), { question })
+  assert.equal(response.tool_choice, 'none')
+  assert.deepEqual(response.modalities, ['text', 'audio'])
+  assert.equal(response.instructions, instructions)
+  h.reply('clarification')
+  assert.equal((await result).completed, true)
   assert.deepEqual(h.errors, [])
 })

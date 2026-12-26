@@ -10,6 +10,7 @@ import { resolve } from 'node:path'
 import { parseEnv } from 'node:util'
 import { resolveRuntimePaths, runtimePathEnvironment, userConfigDirectory } from './runtime-paths.mjs'
 import { backendDefinitions } from './backend/catalog.mjs'
+import { DEFAULT_COMPUTER_BASE_URL, DEFAULT_COMPUTER_MODEL } from './computer-settings.mjs'
 import { assertRealtimeFrontendModel, DEFAULT_DASHSCOPE_REALTIME_VOICE, resolveRealtimeFrontendConfiguration } from './realtime-provider-catalog.mjs'
 import { mergeRealtimeEnvironment, realtimeRuntimeEnvironment } from './realtime-provider-definitions.mjs'
 
@@ -45,6 +46,15 @@ const USER_CONFIG_TEMPLATE = [
   '# QWEN_AUDIO_AGENT_LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1',
   '# QWEN_AUDIO_AGENT_LLM_API_KEY=',
   '# QWEN_AUDIO_AGENT_LLM_SYSTEM_PROMPT=',
+  '',
+  '# macOS 桌面端可选 Skydive。启用后，主屏截图和近期转写会发往视觉服务。',
+  `# QWEN_AUDIO_COMPUTER_BASE_URL=${DEFAULT_COMPUTER_BASE_URL}`,
+  '# QWEN_AUDIO_COMPUTER_API_KEY=',
+  `# QWEN_AUDIO_COMPUTER_MODEL=${DEFAULT_COMPUTER_MODEL}`,
+  '# 可选覆盖。慢脑默认跟随视觉模型，截图数量范围为 1–32。',
+  '# QWEN_AUDIO_COMPUTER_SLOW_MODEL=qwen4-max',
+  '# QWEN_AUDIO_COMPUTER_FAST_FRAMES=5',
+  '# QWEN_AUDIO_COMPUTER_SLOW_FRAMES=10',
   '',
   '# 可选：前台 MCP 配置文件的绝对路径；MCP 引用的持久变量也写在本文件中',
   '# QWEN_AUDIO_FRONTEND_MCP_CONFIG=/absolute/path/to/frontend-mcp.json',

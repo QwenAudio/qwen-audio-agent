@@ -132,7 +132,7 @@ test('a conflicting wake shortcut leaves both previous shortcuts and settings in
 
 test('a conflicting mic shortcut rolls back an already changed wake shortcut', () => {
   const desktop = harness({ occupied: [NEXT.micToggleShortcut] })
-  assert.throws(() => desktop.apply(NEXT), /语音开关快捷键已被其他应用占用/)
+  assert.throws(() => desktop.apply(NEXT), /麦克风快捷键已被其他应用占用/)
   assert.equal(desktop.saveCalls(), 0)
   assertRestored(desktop)
 })
@@ -142,7 +142,7 @@ test('assigning both actions the same new shortcut restores the previous registr
   assert.throws(() => desktop.apply({
     wakeShortcut: NEXT.wakeShortcut,
     micToggleShortcut: NEXT.wakeShortcut,
-  }), /语音开关快捷键已被其他应用占用/)
+  }), /麦克风快捷键已被其他应用占用/)
   assert.equal(desktop.saveCalls(), 0)
   assertRestored(desktop)
 })

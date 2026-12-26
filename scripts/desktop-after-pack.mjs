@@ -4,16 +4,24 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { buildDesktopComputerUse } from './build-desktop-computer-use.mjs'
 import { macComputerUseBundle } from '../desktop/src/computer-use-permissions.mjs'
 
-async function buildMacScreenPermission(projectDir, resources) {
-  const output = join(resources, 'runtime/native/screen-permission.node')
-  await mkdir(dirname(output), { recursive: true })
-  const headers = resolve(dirname(process.execPath), '../include/node')
-  execFileSync('/usr/bin/xcrun', [
+// Compile into the host's Resources before electron-builder signs the app.
+// These N-API modules must load in either slice of the universal desktop.
+async function buildMacNativeAddons(projectDir, resources) {
+  const output = join(resources, 'runtime/native')
+  await mkdir(output, { recursive: true })
+  const headers = process.env.NODE_INCLUDE_DIR || resolve(dirname(process.execPath), '../include/node')
+  const compiler = [
     'clang++', '-bundle', '-undefined', 'dynamic_lookup',
-    '-fobjc-arc', '-fblocks', '-std=c++17', '-mmacosx-version-min=12.0',
+    '-std=c++17', '-mmacosx-version-min=12.0',
     '-arch', 'arm64', '-arch', 'x86_64', '-I', headers,
-    '-framework', 'Foundation', '-weak_framework', 'ScreenCaptureKit',
-    join(projectDir, 'desktop/build/macos-screen-permission.mm'), '-o', output,
+  ]
+  execFileSync('/usr/bin/xcrun', [
+    ...compiler, '-fobjc-arc', '-fblocks', '-framework', 'Foundation', '-weak_framework', 'ScreenCaptureKit',
+    join(projectDir, 'desktop/build/macos-screen-permission.mm'), '-o', join(output, 'screen-permission.node'),
+  ], { stdio: 'inherit' })
+  execFileSync('/usr/bin/xcrun', [
+    ...compiler, '-framework', 'ApplicationServices',
+    join(projectDir, 'packages/skydive/native/pixel-input.cc'), '-o', join(output, 'pixel-input.node'),
   ], { stdio: 'inherit' })
 }
 
@@ -54,7 +62,7 @@ export default async function afterPack({ appOutDir, electronPlatformName, packa
   await copyFile(join(packager.projectDir, 'shared/runtime-paths.mjs'), target)
   if (electronPlatformName === 'darwin') {
     await writeMacApplicationNames(resources)
-    await buildMacScreenPermission(packager.projectDir, resources)
+    await buildMacNativeAddons(packager.projectDir, resources)
     const built = await buildDesktopComputerUse(packager.projectDir, { universal: true })
     const bundleDirectory = join(resources, 'app.asar.unpacked', 'node_modules', '@qwen-code', 'open-computer-use', 'dist')
     const bundledApp = macComputerUseBundle(bundleDirectory)

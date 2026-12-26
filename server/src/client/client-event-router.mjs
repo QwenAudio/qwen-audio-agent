@@ -36,7 +36,7 @@ const TEXT_EVENT_DEFINITION = Object.freeze({
     correlation: { clientEventId: event.id },
     presentation: event.route === 'context'
       ? { contextTiming: 'immediate' }
-      : { allowTools: true, instructions: '结合当前对话处理客户端提供的信息；需要操作时使用已有工具，不要声称执行了未执行的操作。' },
+      : { allowTools: true, speechText: event.data, instructions: '结合当前对话处理客户端提供的信息；需要操作时使用已有工具，不要声称执行了未执行的操作。' },
   }),
 })
 

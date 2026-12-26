@@ -20,6 +20,7 @@ not another peer component or a protocol. Runtime responsibilities span several 
 | --- | --- |
 | `app/` | Application assembly, lifecycle and cross-domain wiring / 应用装配、生命周期与跨模块连接 |
 | `frontend/` | Chatbot instructions, tools and web retrieval / 前台指令、工具与网页检索 |
+| `interaction/` | Optional session policies and the Skydive host bridge / 可选会话交互策略与 Skydive 宿主适配 |
 | `voice/` | Frontend session runtime, audio turns and presentation / 前台会话运行时、音频轮次与播报 |
 | `orchestration/` | Shared user Task operations and session-scoped delivery coordination / 共用用户任务操作与会话级投递协调 |
 | `backend/` | BackendPort and protocol-neutral execution / 后台通用接口与执行；`adapters/` 实现 ACP、A2A |
@@ -157,3 +158,15 @@ Dependency rules are enforced by / 依赖边界由以下测试校验：
 Physical removal is tested in temporary copies with a real Gateway and a mock
 Realtime service / 在临时副本中真实删除目录，并通过网关与模拟 Realtime 完成对话验证：
 [`server/test/optional-modules-pruning.test.mjs`](https://github.com/QwenAudio/qwen-audio-agent/blob/main/server/test/optional-modules-pruning.test.mjs).
+
+## Desktop interaction / 桌面交互
+
+The embedded macOS Gateway loads `interaction/skydive.mjs` when the host offers
+Skydive. It injects a per-connection interaction factory through the application.
+Only this layer imports the [agent entry point](../../packages/skydive/src/index.mjs).
+Voice providers receive a session profile, and never load the desktop agent.
+Ordinary connections keep their own tools, task coordinator and delivery policy.
+
+内置 Gateway 按需装配 Skydive。语音会话只提供输入事件、生命周期和前台配置更新。
+交互层处理 ASR 草稿、改口、提示词与桌面通道。独立 Agent 只依赖宿主传入的文本、
+视觉模型和桌面接口。切换通过会话生效，原有后台的执行与凭据继续归原后台管理。

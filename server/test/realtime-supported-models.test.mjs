@@ -8,6 +8,7 @@ import { parseEnv } from 'node:util'
 import { WebSocketServer } from 'ws'
 import {
   BUILTIN_REALTIME_MODEL_CATALOGS,
+  DOUBAO_SEED_REALTIME_MODEL,
   DASHSCOPE_AUDIO_31_FLASH_REALTIME_MODEL,
   resolveRealtimeModelProfile,
 } from '../../shared/realtime-model-catalog.mjs'
@@ -22,6 +23,7 @@ import { stepfunProvider } from '../src/voice/providers/stepfun.mjs'
 import { openaiRealtimeProvider } from '../src/voice/providers/openai-realtime.mjs'
 import { googleLiveProvider } from '../src/voice/providers/google-live.mjs'
 import { doubaoSeeduplexProvider } from '../src/voice/providers/doubao-seeduplex.mjs'
+import { doubaoSeedRealtimeProvider } from '../src/voice/providers/doubao-seed-realtime.mjs'
 import { defaultRealtimeProviderRegistry, describeActiveRealtime } from '../src/voice/providers/registry.mjs'
 import { RealtimeConfigurationError } from '../src/voice/realtime-errors.mjs'
 import { RealtimeFrontend } from '../src/voice/realtime-provider.mjs'
@@ -32,6 +34,7 @@ const PROVIDERS = [
   { provider: openaiRealtimeProvider, voice: session => session.audio.output.voice },
   { provider: googleLiveProvider, voice: session => session.generationConfig.speechConfig?.voiceConfig.prebuiltVoiceConfig.voiceName },
   { provider: doubaoSeeduplexProvider, voice: session => session.audio.output.voice },
+  { provider: doubaoSeedRealtimeProvider, model: DOUBAO_SEED_REALTIME_MODEL, voice: session => session.audio.output.voice },
 ]
 
 function configure(t, patch) {
@@ -55,7 +58,7 @@ async function mockService(t, provider) {
   const result = { endpoint: `ws://127.0.0.1:${server.address().port}/ws`, received: [], model: null }
   server.once('connection', (socket, request) => {
     result.model = new URL(request.url, 'http://localhost').searchParams.get('model')
-    if (!['google-live', 'doubao-seeduplex'].includes(provider.key)) {
+    if (provider.key !== 'google-live' && provider.provider !== 'volcengine') {
       socket.send(JSON.stringify({ type: 'session.created' }))
     }
     socket.on('message', raw => {
@@ -72,7 +75,7 @@ async function mockService(t, provider) {
 for (const spec of PROVIDERS) {
   const { provider } = spec
   const providerKey = provider.provider || provider.key
-  const model = BUILTIN_REALTIME_MODEL_CATALOGS[providerKey].defaultModel
+  const model = spec.model ?? BUILTIN_REALTIME_MODEL_CATALOGS[providerKey].defaultModel
   test(`${provider.key} uses supported capabilities and voice defaults and rejects unknown models before connecting`, async t => {
     configure(t, {
       audioProvider: providerKey, realtimeModel: model, realtimeVoice: '',
@@ -128,7 +131,7 @@ for (const spec of PROVIDERS) {
     if (provider.key === 'google-live') {
       assert.equal(session.model, `models/${model}`)
       assert.deepEqual(session.generationConfig.responseModalities, ['AUDIO'])
-    } else if (provider.key === 'doubao-seeduplex') {
+    } else if (provider.provider === 'volcengine') {
       assert.equal(event.type, 'session.create')
       assert.equal(session.model, model)
     } else {

@@ -1,27 +1,24 @@
 // Browser-safe helpers for code-owned provider metadata. No configuration I/O.
-const AUDIO_MODEL_CAPABILITIES = Object.freeze({
-  textInput: true, audioInput: true, imageInput: false, videoInput: false,
-  textOutput: true, audioOutput: true, functionCalling: true,
-})
-const AUDIO_TRANSPORT_CAPABILITIES = Object.freeze({
-  textInput: true, audioInput: true, imageInput: false, imageBufferInput: false,
-})
-const OMNI_MODEL_CAPABILITIES = Object.freeze({
-  ...AUDIO_MODEL_CAPABILITIES, imageInput: true, videoInput: true,
-})
-const OMNI_TRANSPORT_CAPABILITIES = Object.freeze({
-  ...AUDIO_TRANSPORT_CAPABILITIES, imageBufferInput: true,
-})
+export function compactRealtimeModelLabel(label) {
+  // Keep versioned names such as "Seed Realtime 1.0" intact.
+  return label.replace(/\s+Realtime\b(?!\s+\d)/gi, '').trim()
+}
 
-export function apiProfile(family, turnDetection, { visual = false, functionCalling = true, sessionConstraints = {}, adapter, endpoint } = {}) {
-  const capabilities = visual ? OMNI_MODEL_CAPABILITIES : AUDIO_MODEL_CAPABILITIES
+export function apiProfile(family, turnDetection, {
+  visual = false, textInput = true, functionCalling = true, sessionConstraints = {}, adapter, endpoint,
+} = {}) {
   return Object.freeze({
     family,
     ...(adapter ? { adapter } : {}),
     ...(endpoint ? { endpoint } : {}),
     turnDetection: turnDetection ? Object.freeze({ type: turnDetection }) : null,
-    defaultModelCapabilities: functionCalling ? capabilities : Object.freeze({ ...capabilities, functionCalling: false }),
-    transportCapabilities: visual ? OMNI_TRANSPORT_CAPABILITIES : AUDIO_TRANSPORT_CAPABILITIES,
+    defaultModelCapabilities: Object.freeze({
+      textInput, audioInput: true, imageInput: visual, videoInput: visual,
+      textOutput: true, audioOutput: true, functionCalling,
+    }),
+    transportCapabilities: Object.freeze({
+      textInput, audioInput: true, imageInput: false, imageBufferInput: visual,
+    }),
     sessionConstraints: Object.freeze(sessionConstraints),
   })
 }

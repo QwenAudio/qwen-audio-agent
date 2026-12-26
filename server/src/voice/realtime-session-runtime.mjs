@@ -378,17 +378,20 @@ export function createRealtimeSessionRuntime({
   // runtime retains ownership of playback, transport and ordinary task delivery.
   const connectInteraction = () => {
     if (!createInteraction) return
-    const refresh = options => realtimeSession.updateAgentContext(getAgentContext(), options)
     interaction = createInteraction({
       ownerId, sessionId, clientType: descriptor.type, logger: connectionLogger,
       provider: realtimeProviderRegistry.resolve(realtimeSession.adapterKey),
       canSubmit: voice => !closed && !inputSuspended && !inputCollecting && !externalInput
         && !sleeping && !waking && outputEnabled && voiceAccess.isActive() && (!voice || inputEnabled),
-      refresh,
+      // Write only to the current conversation, without waiting behind a
+      // response that might outlive this interaction.
+      appendContext: text => agentDeliveries.deliver({
+        mode: 'context', origin: 'agent', text, presentation: { contextTiming: 'immediate' },
+      }),
       modeChanged: () => {
         if (closed) return
         clearVisualInput()
-        refresh()
+        realtimeSession.updateAgentContext(getAgentContext())
         if (!interaction?.active) {
           taskCoordinator.announcePendingPermissions()
           taskCoordinator.announcePendingInputs()
@@ -699,7 +702,7 @@ export function createRealtimeSessionRuntime({
     ensurePermissionResponseFor,
     reportFrontendError,
     onSpeechStarted: fields => {
-      if (!interactionByTurn.has(fields.turnId)) interaction?.onSpeechStarted(fields)
+      interaction?.onSpeechStarted({ ...fields, knownTurn: interactionByTurn.has(fields.turnId) })
       connectionLogger.info('realtime.provider.speech_started', fields)
       observeSessionAudio({ type: 'speech_started', ...fields })
     },

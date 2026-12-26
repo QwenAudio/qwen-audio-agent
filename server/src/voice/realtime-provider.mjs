@@ -475,12 +475,6 @@ export class RealtimeFrontend {
     this.agentContext = { ...this.agentContext, ...patch }
     if (!refreshSession) return
     if (!this.ready) return
-    // Server VAD can start generating before the ASR final arrives. Push
-    // speaker context on speech onset, even if previous audio is playing.
-    if (refreshSession === 'immediate') {
-      this.updateSession()
-      return
-    }
     const refresh = async () => {
       await this.whenIdle()
       if (this.ready) this.updateSession()

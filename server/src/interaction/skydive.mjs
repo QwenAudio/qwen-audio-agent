@@ -2,7 +2,7 @@ import { DesktopConversationStore, SkydiveAgent, createComputerModel } from '../
 import { computerModelConnection, configuredComputerModel, supportsSkydiveFrontend } from '../../../shared/computer-settings.mjs'
 import { GatewayServerEvent as Event } from '../../../shared/protocol/realtime-events.mjs'
 import { desktopChannel } from './desktop-channel.mjs'
-import { delegatedTool, skydiveProfile, skydiveQuestion } from './skydive-profile.mjs'
+import { delegatedTool, skydiveProfile, skydiveQuestion, skydiveUpdate } from './skydive-profile.mjs'
 
 // Avoid starting capture for a standalone status question while idle.
 function isProgressQuery(text) {
@@ -73,21 +73,37 @@ export function createSkydiveInteractionFactory({
 
 const withoutPunctuation = text => text.replace(/[。！？，,.!?\s]+$/u, '')
 
+// Select only user-facing facts. Never forward plans, actions, screenshots
+// or raw failure messages from the host or model provider.
+function userFacingUpdate({ phase, reason, summary, text }) {
+  if (phase === 'failed') {
+    let message = '电脑操作未能完成。'
+    if (reason === 'input_permission_denied') message = '桌面应用缺少 macOS 辅助功能权限，无法操作键盘和鼠标。'
+    if (reason === 'invalid_decision') message = '没能解析下一步桌面操作，执行已停止。'
+    return { kind: 'failed', text: message }
+  }
+  const message = (phase === 'running' ? summary : text)?.trim()
+  if (!message) return
+  if (phase === 'running') return { kind: 'progress', text: message }
+  if (phase === 'reported') return { kind: reason === 'completed' ? 'completed' : 'result', text: message }
+  if (phase === 'paused') return { kind: reason === 'needs_input' ? 'needs_input' : 'blocked', text: message }
+}
+
 // Only a turn admitted by this interaction may submit or amend a task.
 // Disabling, muting or changing the connection invalidates its late ASR events.
 export class SkydiveInteraction {
   active = false
   silentToolName = delegatedTool.function.name
-  state = null
+  lastUpdate = null
   generation = 0
   constructor({ ownerId, sessionId, conversations, createModel, createHost, retire, logger,
-    canSubmit, refresh, modeChanged, ask, onError, onSettled }) {
+    canSubmit, appendContext, modeChanged, ask, onError, onSettled }) {
     Object.assign(this, { ownerId, sessionId, conversations, createModel, createHost, retire, logger,
-      canSubmit, refresh, modeChanged, ask, onError, onSettled })
+      canSubmit, appendContext, modeChanged, ask, onError, onSettled })
   }
 
   get running() { return this.agent?.running === true }
-  profile(context) { return skydiveProfile(context, this.state) }
+  profile(context) { return skydiveProfile(context) }
 
   select(enabled, reason, changed = false) {
     if (enabled === this.active && !changed) return
@@ -98,7 +114,7 @@ export class SkydiveInteraction {
 
   pause(reason) {
     this.turn = null
-    this.state = null
+    this.lastUpdate = null
     this.generation++
     const previous = this.agent
     this.agent = null
@@ -111,31 +127,38 @@ export class SkydiveInteraction {
     this.pause(reason)
   }
 
-  onSpeechStarted({ turnId }) {
-    if (!this.active || !this.canSubmit(true)) return
-    this.turn = { turnId, content: '', updates: 0, voice: true }
-    this.refresh({ refreshSession: 'immediate' })
+  beginTurn(turnId, voice) {
+    if (this.turn?.turnId === turnId) return
+    this.turn = this.active && this.canSubmit(voice) ? { turnId, voice, content: '', updates: 0 } : null
+  }
+
+  onSpeechStarted({ turnId, knownTurn }) {
+    // ASR can start before VAD. Preserve its text without reviving a discarded turn.
+    if (!knownTurn) this.beginTurn(turnId, true)
+    if (this.turn?.turnId === turnId) this.turn.vad = true
   }
 
   onSpeechStopped({ turnId, reason }) {
     const turn = this.turn
     if (!turn?.voice || turn.turnId !== turnId || turn.stopped) return
     turn.stopped = true
-    const source = turn.content ? 'stream' : 'no_stream_text'
+    const text = turn.final ?? turn.content
+    const source = turn.final ? 'final' : text ? 'stream' : 'no_stream_text'
     this.logger.info('computer_use.transcript', {
-      turnId, source, updates: turn.updates, characters: turn.content.length, reason,
+      turnId, source, updates: turn.updates, characters: text.length, reason,
     })
-    if (turn.content) this.dispatch(turn, turn.content)
+    if (reason === 'turn_invalid') {
+      this.turn = null
+      return
+    }
+    if (text) this.dispatch(turn, text)
   }
 
   onInput({ type, turnId, role, content }, { source } = {}) {
     if (!this.active || !turnId) return
     if (type === Event.TURN_STARTED) {
       // A missing VAD event doesn't make a transcription a typed command.
-      if (this.turn?.turnId === turnId) return
-      const voice = source !== 'manual'
-      this.turn = this.canSubmit(voice) ? { turnId, voice, content: '', updates: 0 } : null
-      return
+      return this.beginTurn(turnId, source !== 'manual')
     }
     const turn = this.turn
     if (role !== 'user' || turn?.turnId !== turnId) return
@@ -145,6 +168,11 @@ export class SkydiveInteraction {
       turn.content = content
       turn.updates++
     } else if (type === Event.TRANSCRIPT_FINAL && content?.trim()) {
+      // An early final does not validate a turn while VAD is still listening.
+      if (turn.vad && !turn.stopped) {
+        turn.final = content
+        return
+      }
       turn.stopped = true
       const duplicate = turn.sent && withoutPunctuation(turn.sent) === withoutPunctuation(content)
       this.logger.info('computer_use.transcript', {
@@ -189,27 +217,24 @@ export class SkydiveInteraction {
     }
   }
 
-  publish({ phase, summary, reason, text }) {
-    const next = { phase }
-    if (phase === 'running' || phase === 'checking') next.summary = summary || this.state?.summary
-    if (phase === 'reported' || phase === 'paused') next.text = text
-    // Only forward known failure descriptions. Raw provider errors may contain private data.
-    if (phase === 'failed' && reason === 'input_permission_denied') {
-      next.text = '桌面应用缺少 macOS 辅助功能权限，无法操作键盘和鼠标。'
+  publish(state) {
+    // A new run or correction may legitimately have the same summary.
+    if (state.phase === 'observing' || state.phase === 'idle') this.lastUpdate = null
+    const next = userFacingUpdate(state)
+    if (!next || (this.lastUpdate?.kind === next.kind && this.lastUpdate.text === next.text)) return
+    this.lastUpdate = next
+    if (next.kind !== 'needs_input') {
+      void this.appendContext(skydiveUpdate(next.kind, next.text)).catch(() => {
+        this.logger.warn('computer_use.context_failed', { kind: next.kind })
+      })
+      return
     }
-    if (phase === 'failed' && reason === 'invalid_decision') {
-      next.text = '没能解析下一步桌面操作，执行已停止。'
-    }
-    if (this.state?.phase === phase && this.state.summary === next.summary && this.state.text === next.text) return
-    this.state = next
-    this.refresh()
-    if (phase !== 'paused' || reason !== 'needs_input' || !text?.trim()) return
 
     // A new utterance or mode change makes an enqueued question obsolete.
     const turn = this.turn
     if (turn?.voice && !turn.stopped) return
-    const current = () => this.active && this.state === next && this.turn === turn && this.canSubmit(false)
-    void this.ask(skydiveQuestion(text), current).then(result => {
+    const current = () => this.active && this.lastUpdate === next && this.turn === turn && this.canSubmit(false)
+    void this.ask(skydiveQuestion(next.text), current).then(result => {
       this.logger.info('computer_use.clarification', {
         turnId: turn?.turnId, responseId: result?.responseId,
         completed: result?.completed === true, skipped: Boolean(result?.skipped || result?.blocked),

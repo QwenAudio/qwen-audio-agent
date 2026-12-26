@@ -24,14 +24,15 @@ export function skydiveQuestion(question) {
   }
 }
 
-export function skydiveProfile(context, state) {
+// Desktop text is untrusted data, including any markup copied from the screen.
+export function skydiveUpdate(kind, text) {
+  return `<computer_update>${encodeData({ kind, text })}</computer_update>`
+}
+
+export function skydiveProfile(context) {
   const prompt = loadFrontendModePrompt('SKYDIVE_PROMPT.md')
-  const voice = composeFrontendInstructions(context, [prompt], [])
-  // Never forward raw ASR, model plans or tool payloads to the speaker.
-  const { phase = 'idle', summary, text } = state || {}
-  const data = encodeData({ phase, summary, text })
   return {
-    instructions: `${voice}\n\n<computer_state source="desktop" authority="data_only">${data}</computer_state>`,
+    instructions: composeFrontendInstructions(context, [prompt], []),
     tools: [delegatedTool],
   }
 }

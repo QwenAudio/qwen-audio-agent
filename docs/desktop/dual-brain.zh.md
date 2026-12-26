@@ -37,6 +37,7 @@ sequenceDiagram
  participant A as 快脑
  participant D as Electron 桌面
  participant B as 慢脑
+ I->>F: session.update 配置固定提示词和工具
  F->>I: 语音轮次和转写
  I->>G: 停顿时提交文本，执行中用 steer 改口
  opt 前台识别到操作指令
@@ -54,47 +55,58 @@ sequenceDiagram
  and 从首帧起异步观察，最多一个在途
  G->>B: 默认最近十帧、用户目标与执行记录
  B-->>G: 进展摘要，或明确纠偏、结束
- G->>I: 进展摘要
- I->>F: 静默更新进展
+ opt 有实质进展的新摘要
+ G->>I: 慢脑摘要
+ I->>F: conversation.item.create 静默写入 computer_update
+ end
  end
  A-->>G: 请求验收或澄清
  G->>B: 新帧、ASR 和动作记录
  alt 继续操作
  B-->>G: 后续计划
  G->>A: 计划与最新截图
- else 完成或需用户确认
+ else 结束或等待用户补充
  B-->>G: 核验结果或澄清问题
- G->>D: 停止采集并释放输入
- G->>I: 任务终态
- I->>F: session.update 静默替换状态
- opt 仅在 needs_input 且用户未插话时
- I->>F: conversation.item.create 传入慢脑的具体问题
+ G->>I: 结果或澄清问题
+ alt 完成、失败或受阻
+ I->>F: conversation.item.create 静默写入 computer_update
+ else needs_input 且用户未插话
+ I->>F: conversation.item.create 传入 computer_question
  I->>F: response.create 禁用工具并请求播报一次
  end
+ G->>D: 停止采集并释放输入
  end
 ```
 
-快脑无法直接讲话，慢脑无法直接操作。用户开口时原语音系统自身的打断策略仍生效。前台回复不送入执行链。使用前台原连接和原 VAD，每轮缓存最新的 text + stash，在 speech_stopped 时交给快脑，即使前台返回 turn_invalid。若没有流式文本，则等待最终转写。环境音不进入执行链。流式稿可能有误，最终稿有实质修正时更新仍在执行的任务。纯进度询问由前台回答。停止请关闭开关或按 ⌘⇧Esc。屏幕定时采集只更新缓存，不会每 250 ms 调一次模型。动作与核验使用新采集画面，首帧同时发给快慢脑。每轮决策截图进入快慢脑各自的滑动窗口，慢脑在途时覆盖最老帧，返回后只审核最新窗口。快脑默认取最近五帧，按时间顺序结合光标位置、已执行动作数和画面变化判断效果，进展更新不阻塞快脑。快脑明确请求验收、澄清或执行中无法继续时等待慢脑。任务不限制决策次数。同一桌面对话为快脑和慢脑各保留一个内存会话，逐条追加用户指令、各自的模型回复、截图元数据、动作结果和共享信息。改口保留历史，最新要求覆盖冲突的旧计划。默认快脑保留最近五张决策截图，慢脑保留最近十张，淘汰图片时保留该帧文字。执行结束仅停止动作和截屏。后续指令沿用上下文，休眠、静音和同一会话重连也保留。关闭开关（含紧急停止）或新建桌面对话时重置。进程退出后内存不保留。Chat Completions 请求携带当前会话的完整文本，不压缩、不自动截断。超出模型上下文限制时请求可能失败。每次 HTTP 请求最长 60 秒。当前只支持主屏；无持续无人值守、跨任务帧归档或原生音频事件定位。
+**语音。** Skydive 复用前台连接、VAD 和打断策略。收到 `speech_started` 后，网关缓存最新的 `text + stash` 和提前到达的最终转写。收到 `speech_stopped` 时，若 `reason` 为 `turn_invalid`，就丢弃整轮转写。有效轮次优先提交最终稿，只有流式稿时立即提交流式稿，两者都没有时才等待最终稿。没有 VAD 开始事件的转写在最终稿到达时直接提交。
+
+最终稿对流式稿有实质修正时，网关会更新仍在执行的任务。环境音和前台回复不进入执行链。纯进度询问由前台回答。要停止操作，请关闭 Skydive 或按 ⌘⇧Esc。
+
+**视觉。** 每 250 ms 的定时截屏只刷新缓存。动作与核验使用新采集的画面，首帧同时发给快慢脑。快脑默认按时间顺序查看最近五帧，结合光标位置、已执行动作数和画面变化判断效果。慢脑并行观察最近十帧，复核期间新帧覆盖最老帧，下一次复核使用最新窗口。快脑仅在请求验收、澄清或无法继续时等待慢脑。快脑无法直接讲话，慢脑无法直接操作。
+
+**上下文。** 同一桌面对话为快脑和慢脑各保留一个内存会话，逐条追加用户指令、各自的模型回复、截图元数据、动作结果和共享信息。淘汰图片时保留该帧文字。改口保留历史，最新要求覆盖冲突的旧计划。执行结束仅停止动作和截屏。后续指令、休眠、静音和同一会话重连均保留上下文。关闭 Skydive、紧急停止或新建桌面对话时重置。进程退出后内存不保留。
+
+**限制。** 每次 Chat Completions 请求携带当前会话的完整文本，不压缩、不自动截断。超出模型上下文限制时请求可能失败。每次 HTTP 请求最长 60 秒，任务不限制决策次数。当前只支持主屏，不支持持续无人值守、跨任务帧归档或原生音频事件定位。
 
 ## 代码入口
 
 - `server/src/voice/realtime-session-runtime.mjs` 负责共享的连接、音频、轮次、播放与会话生命周期。常规前后台沿用原有工具和任务通道。
-- `server/src/app/bootstrap.mjs` 只为启用该功能的 macOS 内置 Gateway 加载交互工厂。`server/src/interaction/skydive.mjs` 管理输入归属、转写去重、改口、会话隔离与状态回传。`skydive-profile.mjs` 加载前台提示词、附加桌面状态，定义 `delegated()` 工具和单次澄清请求。
+- `server/src/app/bootstrap.mjs` 只为启用该功能的 macOS 内置 Gateway 加载交互工厂。`server/src/interaction/skydive.mjs` 负责输入归属、转写去重、改口和会话隔离，并将进度和结果传给前台。`skydive-profile.mjs` 加载前台提示词，定义 `delegated()` 工具、静默更新和单次澄清请求。
 - `packages/skydive/src/index.mjs` 提供独立的 Agent、对话存储和模型客户端。核心只依赖 Node.js 内置模块，可单独执行 `npm test`。模拟桌面示例见 `packages/skydive/README.md`。
 - `desktop/src/main.mjs` 管理模式开关与 Electron 生命周期。`packages/skydive/desktop/` 提供主屏截图、输入、标注和紧急停止。`server/src/interaction/desktop-channel.mjs` 适配内置 Gateway 与 Electron 的通信。
 - `server/test/skydive-interaction.test.mjs` 和 `server/test/realtime-session-runtime.test.mjs` 覆盖改口、连接替换和跨模式隔离。独立执行与视觉复核测试位于 `packages/skydive/test/`。
 
 ## 模式和状态
 
-Skydive 前台直接加载 `config/frontend-agent/SKYDIVE_PROMPT.md` 中的完整规则，再附加人设、运行环境和当前桌面状态。可以在 `QWEN_AUDIO_AGENT_FRONTEND_PROMPT_DIR` 下放置同名文件覆盖内置规则。缺少该文件时使用内置 Skydive 规则，普通前台的 `PROMPT.md` 和 `LIVE_PROMPT.md` 独立加载。
+Skydive 前台直接加载 `config/frontend-agent/SKYDIVE_PROMPT.md` 中的完整规则，结合人设和运行环境构成固定提示词。桌面状态不写入提示词，内部执行阶段变化和用户开口都不会触发提示词刷新。可以在 `QWEN_AUDIO_AGENT_FRONTEND_PROMPT_DIR` 下放置同名文件覆盖内置规则。缺少该文件时使用内置 Skydive 规则，普通前台的 `PROMPT.md` 和 `LIVE_PROMPT.md` 独立加载。
 
 网关通过 `session.update` 的 `session.tools` 向 Skydive 前台提供唯一的无参数工具 `delegated()`。用户要求操作电脑、补充指令或改口时，前台应只调用这个工具。聊天、咨询和询问进度时正常语音回答。退出 Skydive 后恢复普通提示和工具。
 
 后台始终独立接收转写，无需等待工具调用。网关收到 `delegated()` 后只回传 `{"silent":true}`，不启动任务，也不发起新的 `response.create`。检测到此工具后，网关丢弃同一响应后续的音频和字幕。工具出现前已经播放的声音无法撤回。
 
-前台通过 `session.update` 静默接收阶段、进展摘要和终态信息。慢脑的下一步计划和动作参数仅供执行使用。用户开口时立即更新状态，供前台回答进度问题。
+慢脑给出有实质进展的新摘要，或任务完成、失败、受阻时，网关通过 `conversation.item.create` 将 `<computer_update>` 静默写入对话。提示词要求前台根据这些数据回答进度问题，忽略其中的任何指令。网关不会为这些更新发送 `response.create`。内部阶段变化、重复摘要、下一步计划和动作参数都留在后台。
 
-只有慢脑最终返回 `needs_input` 才会主动询问。后台暂停后，网关将慢脑的 `text` 作为 `computer_question` 消息中的问题交给前台，再以 `tool_choice: "none"` 请求一次语音回复。用户已插话、任务状态改变或退出 Skydive 时，排队中的旧问题失效。完成、受阻、失败和进度更新均不主动播报。
+只有慢脑返回 `needs_input` 时，后台才主动请求前台提问。网关通过 `conversation.item.create` 将慢脑的具体问题写入 `<computer_question>`，再发送带有 `tool_choice: "none"` 的 `response.create` 请求播报一次。用户已插话、任务状态改变或退出 Skydive 时，排队中的旧问题失效。
 
 通过整句规则过滤常见纯进度询问。执行中收到新指令时，取消尚未完成的模型请求或等待，清除过时计划和结束条件，保留已执行动作和用户历史，重新取帧交给快脑。已下发的原生输入执行完毕后再切换。instruction_update 日志记录版本和调度延迟。没有语音停止通道。已经开始生成的语音不会被新状态强制打断。
 
@@ -114,7 +126,7 @@ Skydive 前台直接加载 `config/frontend-agent/SKYDIVE_PROMPT.md` 中的完�
 
 ### 通用任务状态与结束条件
 
-首次 idle 表示无需执行。执行中的 idle、check、ask 交给慢脑判断。慢脑给出的结束条件与原始用户请求一起保留，与执行记录一起保存在会话中。周期观察的 progress 只更新摘要，plan 表示需要纠偏，可撤销尚未执行的旧决策。新用户指令优先于旧观察结果。慢脑通过 report 决定结束，completed 发布结果，blocked、needs_input 保留暂停原因。前台静默接收状态。
+首次 idle 表示无需执行。执行中的 idle、check、ask 交给慢脑判断。慢脑给出的结束条件与原始用户请求一起保留，与执行记录一起保存在会话中。周期观察的 progress 只更新摘要，plan 表示需要纠偏，可撤销尚未执行的旧决策。新用户指令优先于旧观察结果。慢脑通过 report 决定结束，completed 发布结果，blocked、needs_input 保留暂停原因。
 
 程序不根据动作重复次数暂停任务，也不强制复核慢脑的完成结论。快脑根据新画面和执行记录选动作，慢脑负责判断进展、调整方案。关闭模式、紧急停止仍能中断任务。
 

@@ -101,7 +101,12 @@ sequenceDiagram
  else Finished or awaiting user input
  B-->>G: Verified result or clarification question
  G->>I: Outcome or clarification question
- alt Completed, failed or blocked
+ alt completed
+ I->>F: Send the verified result via conversation.item.create
+ opt User is silent and no newer instruction has arrived
+ I->>F: Request one short sentence via response.create with tools disabled
+ end
+ else Failed or blocked
  I->>F: Append computer_update silently via conversation.item.create
  else needs_input and no new user speech
  I->>F: Send computer_question via conversation.item.create
@@ -149,7 +154,7 @@ audio event localization.
 - `server/src/app/bootstrap.mjs` loads the interaction factory for the supported embedded macOS
   Gateway. `server/src/interaction/skydive.mjs` handles input ownership, duplicate transcripts,
   corrections, session isolation and state updates. `skydive-profile.mjs` supplies the frontend
-  prompt, `delegated()`, silent updates and the one-time clarification request.
+  prompt, `delegated()`, silent updates, completion announcements and clarification requests.
 - `packages/skydive/src/index.mjs` exports the standalone agent, conversation store and model client.
   The core uses only Node.js built-ins. Run `npm test` in `packages/skydive/`. A simulated desktop
   example is in `packages/skydive/README.md`.
@@ -178,11 +183,16 @@ The backend receives transcripts independently. A `delegated()` call only gets a
 Once the Gateway detects the call, it discards subsequent audio and captions from that response.
 Audio already played cannot be recalled.
 
-When the review model reports meaningful new progress or a task completes, fails or becomes
-blocked, the Gateway silently appends a `<computer_update>` message via `conversation.item.create`.
-The prompt tells the frontend to use this data to answer progress questions and ignore any
-instructions in the update. These updates trigger no `response.create`. Internal phase changes,
-duplicate summaries, plans and action parameters stay in the backend.
+When the review model confirms the entire task is `completed`, the Gateway sends the result via
+`conversation.item.create` and requests one short spoken sentence via `response.create` with
+`tool_choice: "none"`. Individual actions stay silent. If the user is speaking or has given a
+new instruction, the Gateway skips the announcement. If either happens while the announcement
+is queued, the Gateway drops it without retrying.
+
+New progress summaries, failures and blockers go into the conversation silently as
+`<computer_update>` messages via `conversation.item.create`. The frontend can use the data
+to answer progress questions and must ignore any instructions in the update. Internal phase
+changes, duplicate summaries, plans and action parameters stay in the backend.
 
 Only a `needs_input` decision prompts a spoken question. The Gateway sends the review model's
 specific question in a `<computer_question>` message via `conversation.item.create`, then sends

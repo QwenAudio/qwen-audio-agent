@@ -1933,9 +1933,9 @@ async function desktopIsolationHarness(t, {
 function assertComputerUpdates(deliveries, expected) {
   assert.deepEqual(deliveries.map(d => d.text), expected.map(([kind, text]) =>
     `<computer_update>${JSON.stringify({ kind, text })}</computer_update>`))
-  for (const { origin, settings } of deliveries) {
+  for (const [index, { origin, settings }] of deliveries.entries()) {
     assert.equal(origin, 'agent')
-    assert.equal(settings.route, 'context')
+    assert.equal(settings.route, expected[index][2] ?? 'context')
     assert.equal(settings.contextTiming, 'immediate')
     assert.equal(settings.injectContext, true)
     assert.equal(settings.allowTools, false)
@@ -1969,17 +1969,21 @@ test('desktop computer mode routes ASR to the controller, suppresses images and 
   speak('first')
   const cancels = f.cancels
   await until(() => ops.includes('stop'))
-  assertComputerUpdates(f.deliveries, [['completed', 'verified']])
+  assertComputerUpdates(f.deliveries, [['completed', 'verified', 'respond']])
+  const queued = f.deliveries[0].settings.shouldRespond
+  assert.equal(queued(), true)
   assert.equal(f.updates.length, initialUpdates, 'turns and execution phases must not refresh the session prompt')
   assert.equal(f.cancels, cancels)
   const captures = ops.length
   f.emit({ type: 'input_audio_buffer.speech_started', item_id: 'status' })
+  assert.equal(queued(), false)
   f.emit({ type: 'input_audio_buffer.speech_stopped', item_id: 'status' })
   f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'status', transcript: '现在做到哪了？' })
   await tick()
   assert.equal(ops.length, captures)
   assert.equal(f.updates.length, initialUpdates)
   assert.equal(f.deliveries.length, 1, 'asking for status must not reinject the last result')
+  assert.equal(queued(), false)
   h.send({ type: Input.INPUT_MUTE })
   h.send({ type: Input.INPUT_UNMUTE })
   speak('followup')
@@ -2054,7 +2058,7 @@ test('skydive / an early final waits for VAD validation, while ASR without VAD s
   assert.equal(actions.filter(op => op === 'click').length, 1)
 })
 
-test('skydive / repeated plans across checks send one summary and a final result as silent context', async t => {
+test('skydive / repeated plans send one silent summary and only the verified result requests speech', async t => {
   const summary = '已找到设计稿。'
   const result = '设计稿已打开。'
   const reports = [
@@ -2068,9 +2072,51 @@ test('skydive / repeated plans across checks send one summary and a final result
   h.send({ type: Input.TEXT_MESSAGE, text: '打开设计稿' })
   await until(() => actions.includes('stop'))
   assert.equal(reports.length, 0)
-  assertComputerUpdates(f.deliveries, [['progress', summary], ['completed', result]])
+  assertComputerUpdates(f.deliveries, [['progress', summary], ['completed', result, 'respond']])
+  const { instructions, shouldRespond } = f.deliveries[1].settings
+  assert.match(instructions, /一句/)
+  assert.ok(!instructions.includes(result))
+  assert.equal(shouldRespond(), true)
   assert.equal(f.updates.length, initialUpdates)
   assert.deepEqual(f.nativeUpdates, [])
+  mode(false)
+  assert.equal(shouldRespond(), false)
+})
+
+for (const waitingForASR of [false, true]) {
+  test('skydive / a result stays silent during ' + (waitingForASR ? 'pending ASR' : 'new speech'), async t => {
+    const verification = Promise.withResolvers()
+    const reviewing = Promise.withResolvers()
+    const { f, mode, actions } = await desktopIsolationHarness(t, {
+      report() {
+        reviewing.resolve()
+        return verification.promise
+      },
+    })
+    mode(true)
+    f.emit({ type: 'input_audio_buffer.speech_started', item_id: 'first' })
+    f.emit({ type: 'input_audio_buffer.speech_stopped', item_id: 'first' })
+    f.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'first', transcript: '打开文件' })
+    await reviewing.promise
+    f.emit({ type: 'input_audio_buffer.speech_started', item_id: 'next' })
+    if (waitingForASR) f.emit({ type: 'input_audio_buffer.speech_stopped', item_id: 'next' })
+    verification.resolve({ op: 'report', outcome: 'completed', text: '文件已打开。' })
+    await until(() => actions.includes('stop'))
+    assertComputerUpdates(f.deliveries, [['completed', '文件已打开。']])
+  })
+}
+
+test('skydive / a new typed instruction expires a queued completion even with an identical result', async t => {
+  const { h, f, mode } = await desktopIsolationHarness(t)
+  mode(true)
+  h.send({ type: Input.TEXT_MESSAGE, text: '打开文件' })
+  await until(() => f.deliveries.length === 1)
+  const previous = f.deliveries[0].settings.shouldRespond
+  assert.equal(previous(), true)
+  h.send({ type: Input.TEXT_MESSAGE, text: '再打开第二个文件' })
+  await until(() => f.deliveries.length === 2)
+  assert.equal(previous(), false)
+  assert.equal(f.deliveries[1].settings.shouldRespond(), true)
 })
 
 test('skydive / a failed verification writes only a safe description into context', async t => {

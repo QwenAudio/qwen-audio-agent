@@ -2,7 +2,7 @@ import { DesktopConversationStore, SkydiveAgent, createComputerModel } from '../
 import { computerModelConnection, configuredComputerModel, supportsSkydiveFrontend } from '../../../shared/computer-settings.mjs'
 import { GatewayServerEvent as Event } from '../../../shared/protocol/realtime-events.mjs'
 import { desktopChannel } from './desktop-channel.mjs'
-import { delegatedTool, skydiveProfile, skydiveQuestion, skydiveUpdate } from './skydive-profile.mjs'
+import { delegatedTool, skydiveCompletion, skydiveProfile, skydiveQuestion, skydiveUpdate } from './skydive-profile.mjs'
 
 // Avoid starting capture for a standalone status question while idle.
 function isProgressQuery(text) {
@@ -97,9 +97,9 @@ export class SkydiveInteraction {
   lastUpdate = null
   generation = 0
   constructor({ ownerId, sessionId, conversations, createModel, createHost, retire, logger,
-    canSubmit, appendContext, modeChanged, ask, onError, onSettled }) {
+    canSubmit, appendContext, modeChanged, requestSpeech, onError, onSettled }) {
     Object.assign(this, { ownerId, sessionId, conversations, createModel, createHost, retire, logger,
-      canSubmit, appendContext, modeChanged, ask, onError, onSettled })
+      canSubmit, appendContext, modeChanged, requestSpeech, onError, onSettled })
   }
 
   get running() { return this.agent?.running === true }
@@ -223,22 +223,29 @@ export class SkydiveInteraction {
     const next = userFacingUpdate(state)
     if (!next || (this.lastUpdate?.kind === next.kind && this.lastUpdate.text === next.text)) return
     this.lastUpdate = next
-    if (next.kind !== 'needs_input') {
+    const turn = this.turn
+    const sent = turn?.sent
+    // A newer turn may still be speaking, waiting for ASR, or asking for progress.
+    // Only a submitted instruction can own the completion of the running task.
+    const completion = next.kind === 'completed' && (!turn || Boolean(sent))
+    if (!completion && next.kind !== 'needs_input') {
       void this.appendContext(skydiveUpdate(next.kind, next.text)).catch(() => {
         this.logger.warn('computer_use.context_failed', { kind: next.kind })
       })
       return
     }
 
-    // A new utterance or mode change makes an enqueued question obsolete.
-    const turn = this.turn
     if (turn?.voice && !turn.stopped) return
+    const message = completion ? skydiveCompletion(next.text) : skydiveQuestion(next.text)
+    const event = completion ? 'computer_use.completion' : 'computer_use.clarification'
+    // Recheck queued speech even for a correction within the same ASR turn.
     const current = () => this.active && this.lastUpdate === next && this.turn === turn && this.canSubmit(false)
-    void this.ask(skydiveQuestion(next.text), current).then(result => {
-      this.logger.info('computer_use.clarification', {
+      && (!completion || turn?.sent === sent)
+    void this.requestSpeech(message, current).then(result => {
+      this.logger.info(event, {
         turnId: turn?.turnId, responseId: result?.responseId,
-        completed: result?.completed === true, skipped: Boolean(result?.skipped || result?.blocked),
+        completed: result?.completed === true, skipped: Boolean(result?.skipped || result?.blocked || result?.cancelled),
       })
-    }).catch(() => this.logger.warn('computer_use.clarification_failed', { turnId: turn?.turnId }))
+    }).catch(() => this.logger.warn(event + '_failed', { turnId: turn?.turnId }))
   }
 }

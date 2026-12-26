@@ -67,6 +67,7 @@ function setup(t, { infer, beforeReply, env } = {}) {
   const actions = []
   const errors = []
   const updates = []
+  const speech = []
   port.postMessage = message => {
     if (message.type !== 'pixel-request') return
     const { op } = message.action
@@ -85,6 +86,7 @@ function setup(t, { infer, beforeReply, env } = {}) {
     clientType: 'desktop', provider: audio, ownerId: 'desktop', sessionId: 'one',
     logger: { info() {}, warn() {} }, canSubmit: () => true, modeChanged() {},
     async appendContext(text) { updates.push(text) },
+    async requestSpeech(message, current) { speech.push({ ...message, current }) },
     onError: error => errors.push(error), onSettled: settled.resolve,
   })
   t.after(async () => {
@@ -92,7 +94,7 @@ function setup(t, { infer, beforeReply, env } = {}) {
     assert.deepEqual(errors, [])
     assert.equal(port.listenerCount('message'), 0)
   })
-  return { connect, actions, updates, settled: settled.promise }
+  return { connect, actions, updates, speech, settled: settled.promise }
 }
 
 test('progress is deduplicated within one run and raw errors stay private', t => {
@@ -227,7 +229,7 @@ test('an invalid voice turn cannot steer an in-flight task, even with a late fin
 test('a corrected final steers the in-flight run, a duplicate or old final cannot restart it', { timeout: 2000 }, async t => {
   const first = Promise.withResolvers()
   const inputs = []
-  const { connect, actions, updates, settled } = setup(t, {
+  const { connect, actions, updates, speech, settled } = setup(t, {
     async infer({ role, periodic, history, signal }) {
       if (periodic) return { op: 'progress' }
       if (role === 'slow') return { op: 'report', outcome: 'completed', text: 'Done' }
@@ -250,12 +252,16 @@ test('a corrected final steers the in-flight run, a duplicate or old final canno
     final('open Edge')
     assert.equal(signal.aborted, true)
     await settled
+    assert.deepEqual(updates, [])
+    assert.deepEqual(speech.map(s => s.text), ['<computer_update>{"kind":"completed","text":"Done"}</computer_update>'])
     final('open Edge.')
+    assert.equal(speech[0].current(), true)
     final('open another app')
+    assert.equal(speech[0].current(), false)
     await tick()
     assert.deepEqual(inputs, ['open', 'open Edge'])
     assert.deepEqual(actions, ['start', 'frame', 'frame', 'frame', 'stop'])
-    assert.deepEqual(updates, ['<computer_update>{"kind":"completed","text":"Done"}</computer_update>'])
+    assert.equal(speech.length, 1)
   } finally {
     interaction.close('disconnect')
   }

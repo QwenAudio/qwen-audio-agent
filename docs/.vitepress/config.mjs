@@ -29,6 +29,7 @@ function sidebar(prefix = '') {
         page('WebUI 浏览器', 'WebUI', 'getting-started/webui'),
         page('移动端', 'Mobile', 'getting-started/mobile'),
         page('桌面版', 'Desktop', 'desktop/overview'),
+        page('Skydive 桌面控制', 'Skydive Desktop Control', 'desktop/dual-brain'),
         page('桌宠皮肤', 'Pet Skins', 'desktop/pet-skin-spec'),
       ],
     },

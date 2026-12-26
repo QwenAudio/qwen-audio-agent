@@ -2,24 +2,38 @@
 
 ## Unreleased
 
+## 2.3.0
+
 ### 新增功能
 
-- macOS 桌面端新增可选的 Skydive 后台，支持通过 Qwen Audio Realtime 语音控制电脑，执行中可以改口。默认关闭，启用后会向配置的视觉服务发送主屏截图和近期转写。桌面端只需配置一个视觉模型，切换后台时保留原有后台配置。
+- macOS 桌面端新增可选的 [Skydive 后台](https://github.com/QwenAudio/qwen-audio-agent/blob/main/docs/desktop/dual-brain.zh.md)。
+  可以用语音操作电脑、标注屏幕，在执行中改口。通过悬浮球切换后台时，原有后台配置会保留。
 - Google 语音前台新增 Gemini 4 Live、Gemini 3.1 Flash Live Preview 和 Gemini 2.5 Flash Native Audio Preview 12-2025 可选模型。
+- 火山引擎语音前台新增豆包 Seed Realtime 1.0，支持音频输入和工具调用，暂不支持文字、图片和视频输入。
 - 桌面端新增全局麦克风快捷键，默认按 `CommandOrControl+Shift+M` 开关麦克风，效果与点击麦克风按钮相同。
   可在设置中修改，快捷键被占用时会提示。配置保存在 `QWEN_AUDIO_DESKTOP_MIC_TOGGLE_SHORTCUT`。
-- 新增可选的 `specstream` Web Search 预设：以 fast 档调用 SpecStream MCP 的 `search_web` 工具，需配置 `SPECSTREAM_API_KEY`，
-  未配置时不发出请求；预设不读取自定义 MCP 的地址、Token 和工具名，默认 360 搜索不变。MCP 搜索结果另识别 `sources`
-  数组、`site` 站点名与 `num` 数量参数。
+- 可用 `QWEN_AUDIO_AGENT_ANNOUNCEMENT_INTERVAL_MS` 调整 Realtime 后台任务的进度播报最小间隔，默认 60 秒。
+  只有出现新进展才会播报。此设置不影响用户主动追问、最终结果或 Live 原生委派。
+- 新增可选的 `specstream` Web Search 预设，通过 `SPECSTREAM_API_KEY` 以 fast 档调用 SpecStream MCP 的 `search_web` 工具。
+  未配置密钥时不会发出请求，也不会读取自定义 MCP 的地址、Token 或工具名。默认搜索服务仍为 360。MCP 搜索结果新增对 `sources` 数组、`site` 站点名与 `num` 数量参数的支持。
 
 ### 修复与改进
 
-- 修复发送文字输入后在模型开始回复前按停止或静音，导致后续语音输入被持续静默丢弃的问题。
+- 修复发送文字后、模型开始回复前停止或静音，导致后续语音输入被持续忽略的问题（#649）。
+- Skydive 忽略无效语音轮次。任务完成时，只有当前指令下快脑已有有效决策且最后一次决策不是 `idle`，才会简短播报。
+  用户插话或发出新指令时跳过旧播报。需要澄清时会直接询问具体问题。
+- macOS 支持查看兼容后台的桌面操作预览，在菜单栏的「桌面操作权限…」中检查辅助功能和录屏权限。
+- 桌面端新增浅色主题。修复收起对话面板时悬浮球在屏幕边缘跳动，以及 Windows 启动后台进程时弹出控制台窗口的问题。
 - 修复 VoiceMem 示例中一个用户的后台记忆整理阻塞其他用户召回的问题，同一用户的请求仍按顺序处理。
-- 桌面语音可以把「继续操作刚打开的网页」交给支持 Computer Use 的本地后台。macOS 菜单栏提供「桌面操作权限…」，可查看并处理辅助功能和录屏权限。
-- 修复桌面小球靠近屏幕边缘时，展开并收起对话面板后位置跳动的问题；主动拖动面板后，小球仍跟随新位置。
-- 修复手机与电脑连接同一 Wi-Fi 时的局域网扫码连接：`qwenaudio gateway --lan` 自动提供
-  HTTPS/WSS，客户端根据连接码校验证书并完成配对；旧 HTTP 配置需用新版客户端重新配对。
+- 更新构建依赖 Vite 和 plist，保留 Electron 与 iOS 构建兼容性。
+
+### 升级注意与已知限制
+
+- Skydive 默认关闭，目前仅支持 macOS 内置 Gateway 和 Qwen Audio Realtime 前台。开启后，主屏截图和近期转写会发送到配置的视觉服务，
+  闲聊也可能触发。使用前请移开敏感内容。执行时按 `⌘⇧Esc` 可紧急停止并退出 Skydive，已经执行的操作不会自动撤销。
+  高风险操作的确认依赖模型遵循提示，尚无独立的操作审批机制。
+- `qwenaudio gateway --lan` 现在通过 HTTPS/WSS 提供局域网连接。使用旧 HTTP 配置的手机需更新客户端，
+  在电脑上为每台设备分别运行 `qwenaudio gateway pair`，重新扫码配对。
 
 ## 2.2.0
 

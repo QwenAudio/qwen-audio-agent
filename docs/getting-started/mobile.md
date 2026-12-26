@@ -22,38 +22,20 @@ The pairing steps target development builds; prefer App and Gateway builds from 
 
 ## Connect
 
-1. Install official Tailscale on the computer and phone, sign in to the same
-   tailnet, then start the Gateway on the computer:
+1. If your phone and computer are on the same trusted Wi-Fi network, run `qwenaudio gateway --lan` on the computer.
+   Across networks, install Tailscale on both devices, join the same tailnet, and run `qwenaudio gateway --tailnet`.
+2. Run `qwenaudio gateway pair` in a second terminal on the computer. Scan the QR code or paste the connection code
+   into the mobile app. Generate a separate code for each device. If you use your own HTTPS reverse proxy,
+   run `qwenaudio gateway pair --endpoint https://voice.example.com` with your own endpoint.
+3. Grant microphone access for the first call. Later launches reconnect automatically.
+   If another client is active, the app asks before taking over.
 
-   ```bash
-   qwenaudio gateway --tailnet
-   ```
+LAN pairing codes expire and work only once. The app exchanges the code for a device token over HTTPS and
+checks the scanned certificate fingerprint when pairing and reconnecting. Direct codes for Tailnet and custom
+HTTPS endpoints already contain a device token. If you used HTTP, update the app and scan a new code.
 
-   A server can instead use a trusted HTTPS reverse proxy. Start the Gateway with
-   `--lan` when that proxy runs on another machine.
-2. Generate a connection code in another terminal on the computer:
-
-   ```bash
-   qwenaudio gateway pair
-   ```
-
-   With a reverse proxy, run `qwenaudio gateway pair --endpoint https://voice.example.com`.
-
-   Scan the QR code or paste the connection code in Mobile. Desktop accepts the
-   same connection code.
-3. Grant microphone access for the first call. Later launches reconnect
-   automatically. If another Client is active, Mobile asks before taking over.
-
-A connection code contains an independent, revocable device credential and is shown once on the
-Gateway host. Mobile imports it and uses the same WSS channel for authentication and business
-traffic without an HTTPS pairing request. Use `qwenaudio gateway devices` to
-inspect devices and `qwenaudio gateway revoke <device-id>` to revoke one.
-Private Tailnet endpoints are reachable only inside the same tailnet. Operators
-own certificates, reverse proxies, and firewalls for an external HTTPS endpoint.
-All connection methods use the same pairing and Client protocol.
-See
-[Remote Access Security](../operations/remote-access.md)
-for implementation details, authorization requirements, and troubleshooting.
+Run `qwenaudio gateway devices` to list devices and `qwenaudio gateway revoke <device-id>` to revoke access.
+See [Remote Access and Pairing](../operations/remote-access.md) for endpoint setup and troubleshooting.
 
 ## Development builds
 
@@ -67,8 +49,7 @@ npm run mobile:android
 
 iOS requires full Xcode. Android requires JDK 21 and the Android SDK.
 `mobile:sync` builds the local web assets before syncing the Capacitor projects.
-Public Gateway endpoints must use HTTPS/WSS. Explicit LAN connection codes may
-use a tokenized `ws://<LAN IPv4>` endpoint.
+The mobile app requires HTTPS/WSS for all Gateway connections, including LAN connections.
 
 Bundled web assets use the fixed local origin `capacitor://qwaudio.local` on iOS
 (`iosScheme: "capacitor"`) and `https://qwaudio.local` on Android. WKWebView cannot

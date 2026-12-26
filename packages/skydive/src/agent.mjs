@@ -421,7 +421,7 @@ export class SkydiveAgent {
       pendingReview = null
       input.record({ runEnd: reason, actionCount })
       if (this.input === input) this.input = null
-      if (this.stream.active) await this.stream.stop()
+      if (this.stream.active || this.stream.stopping) await this.stream.stop()
       this.conversation.lastExit = { runId, reason, at: performance.now() }
       log('exit', { ...sessions, reason, actionCount, stage })
     }

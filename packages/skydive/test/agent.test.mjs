@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { setImmediate as tick } from 'node:timers/promises'
 import {
   SkydiveAgent, DesktopConversationStore, createComputerModel, validateAction,
 } from '../src/index.mjs'
@@ -199,6 +200,51 @@ test('cancel abandons pending work and allows a fresh command', { timeout: 1500 
   assert.equal(c.submit('closed'), undefined)
   assert.deepEqual(errors, [])
 })
+
+for (const action of ['close', 'restart']) {
+  test('wait for host stop after a background capture failure before ' + action, async t => {
+    t.mock.timers.enable({ apis: ['setInterval'] })
+    const predicting = Promise.withResolvers()
+    const stopping = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    const failure = Error('capture failed')
+    let failFrame = false
+    const { c, calls, errors } = setup(t, () => {
+      if (calls.filter(op => op === 'start').length > 1) return { op: 'idle' }
+      predicting.resolve()
+      return new Promise(() => {})
+    })
+    const call = c.host.call
+    c.host.call = async request => {
+      const value = await call(request)
+      if (request.op === 'frame' && failFrame) {
+        failFrame = false
+        throw failure
+      }
+      if (request.op === 'stop') {
+        stopping.resolve()
+        await release.promise
+      }
+      return value
+    }
+    c.host.close = () => calls.push('close')
+    const first = c.submit('first')
+    await predicting.promise
+    failFrame = true
+    t.mock.timers.tick(250)
+    await stopping.promise
+    const next = action === 'close' ? c.close() : c.submit('second')
+    try {
+      await tick()
+      assert.deepEqual(calls, ['start', 'frame', 'frame', 'release_inputs', 'stop'])
+    } finally {
+      release.resolve()
+      await Promise.all([first, next])
+    }
+    assert.deepEqual(errors, [failure])
+    assert.deepEqual(calls.slice(5), action === 'close' ? ['close'] : ['start', 'frame', 'stop'])
+  })
+}
 
 test('long runs retain full text and bounded images and log safe timings', async t => {
   let actions = 0

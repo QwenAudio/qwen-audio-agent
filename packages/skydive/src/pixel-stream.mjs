@@ -2,10 +2,12 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 export class PixelStream {
   active = false
+  stopping = null
   latestFrame = null
   epoch = 0
   constructor(host, wake, onError) { Object.assign(this,{host,wake,onError}) }
   async start() {
+    if (this.stopping) await this.stopping
     if (this.active) return
     const epoch = ++this.epoch
     await this.host.call({op:'start'})
@@ -16,12 +18,18 @@ export class PixelStream {
     this.timer = setInterval(()=>this.capture('timer'),250)
   }
   async stop() {
+    if (this.stopping) return this.stopping
     clearInterval(this.timer)
     this.epoch++
     this.active = false
     this.latestFrame = null
     this.pending = null
-    await this.host.call({op:'stop'}).catch(()=>{})
+    // Capture errors can initiate stop while the agent unwinds an inference.
+    // Share that request until the host replies or its RPC times out.
+    this.stopping = this.host.call({op:'stop'}).catch(()=>{}).finally(()=>{
+      this.stopping = null
+    })
+    return this.stopping
   }
   async action(a,signal) {
     signal?.throwIfAborted()

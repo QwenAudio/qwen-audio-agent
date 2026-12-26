@@ -40,6 +40,7 @@ export class RealtimeInputRuntime {
     announcements,
     send,
     getFrontend,
+    getModelProfile,
     ensureFrontend,
     submitUserInput,
     clearResponseCandidate,
@@ -61,6 +62,7 @@ export class RealtimeInputRuntime {
     this.announcements = announcements
     this.send = send
     this.getFrontend = getFrontend
+    this.getModelProfile = getModelProfile
     this.ensureFrontend = ensureFrontend
     this.submitUserInput = submitUserInput || ((parts, context) => this.getFrontend().sendUserInput(parts, context))
     this.clearResponseCandidate = clearResponseCandidate
@@ -284,12 +286,13 @@ export class RealtimeInputRuntime {
   }
 
   submit(event) {
-    const frontend = this.getFrontend()
-    if (frontend?.modelCapabilities?.textInput === false) {
+    // Muted clients can submit before an upstream frontend has been created.
+    const profile = this.getFrontend() ?? this.getModelProfile?.()
+    if (profile?.modelCapabilities?.textInput === false) {
       this.send({ type: GatewayServerEvent.ERROR, message: '当前模型仅支持语音输入，请使用麦克风。' })
       return
     }
-    if (frontend?.transportCapabilities?.textInput === false) {
+    if (profile?.transportCapabilities?.textInput === false) {
       this.send({ type: GatewayServerEvent.ERROR, message: '当前连接不支持文字或附件，请使用麦克风。' })
       return
     }

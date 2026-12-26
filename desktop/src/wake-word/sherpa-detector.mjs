@@ -1,7 +1,11 @@
 import { createRequire } from 'node:module'
-import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { ensureWakeWordModel, WAKE_WORD_MODEL_FILES } from './model-manager.mjs'
+import { compileWakeWords, DEFAULT_WAKE_WORD } from './keywords.mjs'
+import {
+  ensureWakeWordModel,
+  readWakeWordModelAssets,
+  WAKE_WORD_MODEL_FILES,
+} from './model-manager.mjs'
 
 const require = createRequire(import.meta.url)
 const engines = new Map()
@@ -16,13 +20,18 @@ function pcm16Base64ToFloat32(audio) {
   return samples
 }
 
-async function createEngine({ modelRoot }) {
+async function createEngine({
+  modelRoot,
+  wakeWord = DEFAULT_WAKE_WORD,
+  createKwsImpl = null,
+}) {
   const modelDirectory = await ensureWakeWordModel(modelRoot)
-  const { createKws } = require('sherpa-onnx')
-  const keywords = readFileSync(
-    resolve(modelDirectory, WAKE_WORD_MODEL_FILES.keywords),
-    'utf8',
-  )
+  const assets = readWakeWordModelAssets(modelRoot)
+  const { keywordsText } = compileWakeWords(wakeWord, {
+    tokens: assets?.tokens || null,
+    lexicon: assets?.lexicon || null,
+  })
+  const createKws = createKwsImpl || require('sherpa-onnx').createKws
   const keywordSpotter = createKws({
     featConfig: { samplingRate: 16000, featureDim: 80 },
     modelConfig: {
@@ -45,25 +54,40 @@ async function createEngine({ modelRoot }) {
     // Supplying the verified local file as a buffer keeps keyword loading
     // independent of the WASM virtual filesystem.
     keywords: '',
-    keywordsBuf: keywords,
-    keywordsBufSize: Buffer.byteLength(keywords),
+    keywordsBuf: keywordsText,
+    keywordsBufSize: Buffer.byteLength(keywordsText),
   })
   return keywordSpotter
 }
 
+const customEngines = new WeakMap()
+
 async function engineFor(options) {
-  const key = resolve(options.modelRoot)
-  if (!engines.has(key)) {
-    engines.set(key, createEngine(options).catch(error => {
-      engines.delete(key)
+  const wakeWord = options.wakeWord || DEFAULT_WAKE_WORD
+  const pool = options.createKwsImpl
+    ? (customEngines.get(options.createKwsImpl)
+      || (() => {
+        const map = new Map()
+        customEngines.set(options.createKwsImpl, map)
+        return map
+      })())
+    : engines
+  const key = `${resolve(options.modelRoot)}\0${wakeWord}`
+  if (!pool.has(key)) {
+    pool.set(key, createEngine({ ...options, wakeWord }).catch(error => {
+      pool.delete(key)
       throw error
     }))
   }
-  return engines.get(key)
+  return pool.get(key)
 }
 
-export async function createSherpaWakeWordDetector({ modelRoot }) {
-  const keywordSpotter = await engineFor({ modelRoot })
+export async function createSherpaWakeWordDetector({
+  modelRoot,
+  wakeWord = DEFAULT_WAKE_WORD,
+  createKwsImpl = null,
+}) {
+  const keywordSpotter = await engineFor({ modelRoot, wakeWord, createKwsImpl })
   const stream = keywordSpotter.createStream()
   return {
     accept(audio, sampleRate = 16000) {

@@ -86,6 +86,7 @@ import {
 import { runtimePathEnvironment, userConfigDirectory } from '../../shared/runtime-paths.mjs'
 import { assertRealtimeFrontendModel } from '../../shared/realtime-provider-catalog.mjs'
 import { DesktopWakeWordRuntime } from './wake-word/runtime.mjs'
+import { validateWakeWordForModel } from './wake-word/model-manager.mjs'
 import {
   effectiveOrbSkin as resolveEffectiveOrbSkin,
   importSkin,
@@ -181,6 +182,7 @@ const webRoot = resolve(sourceRoot, 'web/dist')
 const initialSettings = desktopSettingsStore.load()
 let desktopLanguage = initialSettings.language
 let desktopWakeWordEnabled = initialSettings.wakeWordEnabled
+let desktopWakeWordPhrase = initialSettings.wakeWord
 
 function systemDesktopLanguage() {
   // Chromium's locale may disagree with the macOS language preference.
@@ -386,6 +388,7 @@ const desktopPresence = new DesktopPresence({
 
 const desktopWakeWord = new DesktopWakeWordRuntime({
   modelRoot: clientPaths.wakeWordModelDirectory,
+  wakeWord: desktopWakeWordPhrase,
   onDetected: () => desktopPresence.wake('wake-word'),
   onError: error => logger.warn('wake_word.failed', { error }),
 })
@@ -1536,6 +1539,7 @@ async function applyDesktopSettings(settings) {
   )
   const wakeWordChanged = (
     previous.wakeWordEnabled !== normalized.wakeWordEnabled
+    || previous.wakeWord !== normalized.wakeWord
   )
   const languageChanged = previous.language !== normalized.language
   const computerChanged = Object.keys(computerKeys).some(key => previous[key] !== normalized[key])
@@ -1557,6 +1561,18 @@ async function applyDesktopSettings(settings) {
     || backendModelChanged
     || backendConnectionChanged
   )
+  if (
+    previous.wakeWord !== normalized.wakeWord
+    || (normalized.wakeWordEnabled && !previous.wakeWordEnabled)
+  ) {
+    normalized.wakeWord = validateWakeWordForModel(
+      clientPaths.wakeWordModelDirectory,
+      normalized.wakeWord,
+    )
+  }
+  if (settings.wakeWord !== undefined) {
+    settings = { ...settings, wakeWord: normalized.wakeWord }
+  }
   if (!remote && connection.connected && gatewayChanged
     && nextOrigin !== embeddedGateway?.origin && backendReuseChanged && normalized.backendVoiceReuse) {
     throw new Error('当前 Gateway 由其他进程管理，请先停止它再切换后台凭据。')
@@ -1607,6 +1623,8 @@ async function applyDesktopSettings(settings) {
   }
   desktopLanguage = normalized.language
   desktopWakeWordEnabled = normalized.wakeWordEnabled
+  desktopWakeWordPhrase = normalized.wakeWord
+  desktopWakeWord.setWakeWord(desktopWakeWordPhrase)
   desktopWakeWord.setEnabled(desktopWakeWordEnabled)
   createTray()
   if (settingsWindow && !settingsWindow.isDestroyed()) {

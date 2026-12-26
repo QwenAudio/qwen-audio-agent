@@ -59,7 +59,10 @@ and pending announcements continue after waking.
 
 Wake it from the menu bar or show shortcut. The macOS default is `⇧⌘ Space`; view or change the
 actual binding in Settings. If wake-word detection is enabled, the microphone is used only for local
-keyword detection during sleep. Say “你好千问” to wake it. The first enable downloads and verifies
+keyword detection during sleep. Say “你好千问” by default to wake it, or customize one or more
+comma-separated wake words (Chinese, toned pinyin, English, or raw tokens) in
+**Settings → Application → Wake word** (`QWEN_AUDIO_WAKE_WORD`). Clearing the field restores the
+default, and changes take effect immediately. The first enable downloads and verifies
 an approximately 33 MB [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) model, then reuses its cache.
 Detection runs in an isolated Desktop worker; wake-word audio is not uploaded.
 

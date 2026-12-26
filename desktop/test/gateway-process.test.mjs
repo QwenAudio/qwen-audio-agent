@@ -482,6 +482,7 @@ test('desktop gateway environment applies saved settings and packaged roots', ()
       QWEN_AUDIO_REALTIME_API_KEY: 'saved',
       AGENT_PROTOCOL: 'none',
       QWEN_AUDIO_WAKE_WORD_ENABLED: 'true',
+      QWEN_AUDIO_WAKE_WORD: '小爱同学',
       QWEN_AUDIO_WAKE_WORD_MODEL_DIR: '/client/models',
     },
     runtimeRoot: '/Applications/Qwen.app/Contents/Resources/runtime',
@@ -493,6 +494,7 @@ test('desktop gateway environment applies saved settings and packaged roots', ()
   assert.equal(environment.QWEN_AUDIO_AGENT_DESKTOP, '1')
   assert.equal(environment.QWEN_AUDIO_AGENT_DESKTOP_INSTALLED_ONLY, '1')
   assert.equal('QWEN_AUDIO_WAKE_WORD_ENABLED' in environment, false)
+  assert.equal('QWEN_AUDIO_WAKE_WORD' in environment, false)
   assert.equal('QWEN_AUDIO_WAKE_WORD_MODEL_DIR' in environment, false)
   assert.equal(
     environment.QWEN_AUDIO_AGENT_RUNTIME_ROOT,

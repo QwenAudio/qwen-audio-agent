@@ -49,7 +49,28 @@ test('desktop owns wake-word detection and forwards only hidden audio to its wor
 
   worker.emit('message', { type: 'detected' })
   assert.equal(detections, 1)
-  runtime.setEnabled(false)
+  assert.equal(worker.options.workerData.wakeWord, '你好千问')
+
+  runtime.setWakeWord('  你好千问。 ')
+  assert.equal(runtime.worker, worker)
+
+  runtime.setWakeWord('小爱同学, hey jarvis')
   assert.equal(worker.terminated, true)
+  const restarted = FakeWorker.instances.at(-1)
+  assert.notEqual(restarted, worker)
+  assert.equal(restarted.options.workerData.wakeWord, '小爱同学, hey jarvis')
+  assert.equal(runtime.accept('before-restarted-ready'), false)
+  restarted.emit('message', { type: 'ready' })
+  assert.equal(runtime.accept('pcm2', 16_000), true)
+
+  runtime.setEnabled(false)
+  assert.equal(restarted.terminated, true)
   assert.equal(runtime.accept('after-stop'), false)
+
+  const countBeforeDisabledUpdate = FakeWorker.instances.length
+  runtime.setWakeWord('小千')
+  assert.equal(FakeWorker.instances.length, countBeforeDisabledUpdate)
+  runtime.setEnabled(true)
+  assert.equal(FakeWorker.instances.at(-1).options.workerData.wakeWord, '小千')
+  runtime.setEnabled(false)
 })

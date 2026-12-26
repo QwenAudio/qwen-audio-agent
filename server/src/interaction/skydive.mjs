@@ -1,8 +1,8 @@
 import { DesktopConversationStore, SkydiveAgent, createComputerModel } from '../../../packages/skydive/src/index.mjs'
-import { computerModelConnection, supportsSkydiveFrontend } from '../../../shared/computer-settings.mjs'
+import { computerModelConnection, configuredComputerModel, supportsSkydiveFrontend } from '../../../shared/computer-settings.mjs'
 import { GatewayServerEvent as Event } from '../../../shared/protocol/realtime-events.mjs'
 import { desktopChannel } from './desktop-channel.mjs'
-import { skydiveProfile } from './skydive-profile.mjs'
+import { delegatedTool, skydiveProfile, skydiveQuestion } from './skydive-profile.mjs'
 
 // Avoid starting capture for a standalone status question while idle.
 function isProgressQuery(text) {
@@ -29,8 +29,8 @@ export function createSkydiveInteractionFactory({
   enabled = env.QWEN_AUDIO_COMPUTER_USE === '1',
   createModel = () => createComputerModel({
     ...computerModelConnection(env),
-    fastModel: env.QWEN_AUDIO_COMPUTER_FAST_MODEL || undefined,
-    slowModel: env.QWEN_AUDIO_COMPUTER_SLOW_MODEL || undefined,
+    fastModel: configuredComputerModel(env)?.trim() || undefined,
+    slowModel: env.QWEN_AUDIO_COMPUTER_SLOW_MODEL?.trim() || undefined,
   }),
 } = {}) {
   if (!port) return null
@@ -77,12 +77,13 @@ const withoutPunctuation = text => text.replace(/[。！？，,.!?\s]+$/u, '')
 // Disabling, muting or changing the connection invalidates its late ASR events.
 export class SkydiveInteraction {
   active = false
+  silentToolName = delegatedTool.function.name
   state = null
   generation = 0
   constructor({ ownerId, sessionId, conversations, createModel, createHost, retire, logger,
-    canSubmit, refresh, modeChanged, speak, onError, onSettled }) {
+    canSubmit, refresh, modeChanged, ask, onError, onSettled }) {
     Object.assign(this, { ownerId, sessionId, conversations, createModel, createHost, retire, logger,
-      canSubmit, refresh, modeChanged, speak, onError, onSettled })
+      canSubmit, refresh, modeChanged, ask, onError, onSettled })
   }
 
   get running() { return this.agent?.running === true }
@@ -189,12 +190,9 @@ export class SkydiveInteraction {
   }
 
   publish({ phase, summary, reason, text }) {
-    const clarify = phase === 'paused' && reason === 'needs_input'
     const next = { phase }
     if (phase === 'running' || phase === 'checking') next.summary = summary || this.state?.summary
-    if (phase === 'reported' || phase === 'paused') {
-      next.text = clarify ? '我没听清，能再说一遍吗？' : text
-    }
+    if (phase === 'reported' || phase === 'paused') next.text = text
     // Only forward known failure descriptions. Raw provider errors may contain private data.
     if (phase === 'failed' && reason === 'input_permission_denied') {
       next.text = '桌面应用缺少 macOS 辅助功能权限，无法操作键盘和鼠标。'
@@ -205,12 +203,17 @@ export class SkydiveInteraction {
     if (this.state?.phase === phase && this.state.summary === next.summary && this.state.text === next.text) return
     this.state = next
     this.refresh()
+    if (phase !== 'paused' || reason !== 'needs_input' || !text?.trim()) return
+
+    // A new utterance or mode change makes an enqueued question obsolete.
     const turn = this.turn
-    if (clarify && (!turn?.voice || turn.stopped)) {
-      const current = () => this.active && this.state === next && this.turn === turn && this.canSubmit(false)
-      void this.speak(next.text, current).then(result => this.logger.info('computer_use.clarification', {
-        completed: result?.completed === true, skipped: result?.skipped === true,
-      })).catch(() => this.logger.warn('computer_use.clarification_failed', {}))
-    }
+    if (turn?.voice && !turn.stopped) return
+    const current = () => this.active && this.state === next && this.turn === turn && this.canSubmit(false)
+    void this.ask(skydiveQuestion(text), current).then(result => {
+      this.logger.info('computer_use.clarification', {
+        turnId: turn?.turnId, responseId: result?.responseId,
+        completed: result?.completed === true, skipped: Boolean(result?.skipped || result?.blocked),
+      })
+    }).catch(() => this.logger.warn('computer_use.clarification_failed', { turnId: turn?.turnId }))
   }
 }

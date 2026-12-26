@@ -1,10 +1,50 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { setImmediate as tick } from 'node:timers/promises'
+import { config } from '../src/core/config.mjs'
 import { createSkydiveInteractionFactory } from '../src/interaction/skydive.mjs'
+import { skydiveProfile } from '../src/interaction/skydive-profile.mjs'
 
 const audio = { key: 'dashscope', model: () => 'qwen-audio-3.1-realtime-plus' }
+
+test('Skydive loads one complete policy before adding persona, runtime and desktop state', () => {
+  const file = new URL('../../config/frontend-agent/SKYDIVE_PROMPT.md', import.meta.url)
+  const policy = readFileSync(file, 'utf8').trim()
+  const { instructions } = skydiveProfile({ assistantProfile: '简短回答' }, { phase: 'checking' })
+  assert.ok(instructions.startsWith(policy + '\n\n# Assistant Profile'))
+  assert.match(instructions, /简短回答/)
+  assert.match(instructions, /<runtime_context>/)
+  assert.match(instructions, /"phase":"checking"/)
+})
+
+test('Skydive supports a standalone override and falls back only to the packaged Skydive policy', t => {
+  const root = mkdtempSync(join(tmpdir(), 'qwaudio-skydive-prompt-'))
+  const previous = { root: config.root, frontendPromptDir: config.frontendPromptDir }
+  t.after(() => {
+    Object.assign(config, previous)
+    rmSync(root, { recursive: true, force: true })
+  })
+  const packaged = join(root, 'config/frontend-agent')
+  const custom = join(root, 'custom')
+  mkdirSync(packaged, { recursive: true })
+  mkdirSync(custom)
+  config.root = root
+  config.frontendPromptDir = custom
+  const profile = () => skydiveProfile({ assistantProfile: 'persona' }).instructions
+  writeFileSync(join(packaged, 'SKYDIVE_PROMPT.md'), 'Packaged Skydive')
+  writeFileSync(join(custom, 'PROMPT.md'), '# Role\nOrdinary Realtime')
+  assert.match(profile(), /^Packaged Skydive\n\n# Assistant Profile/)
+  rmSync(join(custom, 'PROMPT.md'))
+  const override = join(custom, 'SKYDIVE_PROMPT.md')
+  writeFileSync(override, '  Custom Skydive  ')
+  assert.match(profile(), /^Custom Skydive\n\n# Assistant Profile/)
+  writeFileSync(override, '  ')
+  assert.throws(profile, /SKYDIVE_PROMPT\.md must not be empty/)
+})
 
 test('only desktop Qwen Audio Realtime connections attach to the desktop port', () => {
   const port = new EventEmitter()
@@ -21,7 +61,7 @@ test('only desktop Qwen Audio Realtime connections attach to the desktop port', 
   assert.equal(port.listenerCount('message'), 0)
 })
 
-function setup(t, { infer, beforeReply } = {}) {
+function setup(t, { infer, beforeReply, env } = {}) {
   const port = new EventEmitter()
   const actions = []
   const errors = []
@@ -35,8 +75,8 @@ function setup(t, { infer, beforeReply } = {}) {
     })
   }
   const create = createSkydiveInteractionFactory({
-    port, enabled: true, env: {},
-    createModel: () => infer ?? (async ({ periodic }) => ({ op: periodic ? 'progress' : 'idle' })),
+    port, enabled: true, env: env ?? {},
+    createModel: env ? undefined : () => infer ?? (async ({ periodic }) => ({ op: periodic ? 'progress' : 'idle' })),
   })
   const settled = Promise.withResolvers()
   const connect = () => create({
@@ -50,6 +90,38 @@ function setup(t, { infer, beforeReply } = {}) {
     assert.equal(port.listenerCount('message'), 0)
   })
   return { connect, actions, settled: settled.promise }
+}
+
+for (const [name, settings, fast, slow] of [
+  ['default vision model', {}, 'deepseek-v4.1-flash-1214', 'deepseek-v4.1-flash-1214'],
+  ['shared vision model', { QWEN_AUDIO_COMPUTER_MODEL: 'vision' }, 'vision', 'vision'],
+  ['review override', { QWEN_AUDIO_COMPUTER_MODEL: 'vision', QWEN_AUDIO_COMPUTER_SLOW_MODEL: 'review' }, 'vision', 'review'],
+  ['legacy action model', { QWEN_AUDIO_COMPUTER_FAST_MODEL: 'legacy' }, 'legacy', 'legacy'],
+  ['new key takes precedence', { QWEN_AUDIO_COMPUTER_MODEL: 'vision', QWEN_AUDIO_COMPUTER_FAST_MODEL: 'legacy' }, 'vision', 'vision'],
+]) {
+  test('Skydive inference / ' + name, { timeout: 2000 }, async t => {
+    const requests = []
+    t.mock.method(globalThis, 'fetch', async (_, { body }) => {
+      const { model, enable_thinking: thinking } = JSON.parse(body)
+      requests.push({ model, thinking })
+      const content = JSON.stringify({ op: thinking ? 'progress' : 'idle' })
+      return Response.json({ choices: [{ message: { content } }] })
+    })
+    const { connect, settled } = setup(t, {
+      env: { DASHSCOPE_BASE_URL: 'https://example.test/v1', DASHSCOPE_API_KEY: 'test', ...settings },
+    })
+    const interaction = connect()
+    try {
+      const turnId = 'first'
+      interaction.onInput({ type: 'turn.started', turnId }, { source: 'manual' })
+      interaction.onInput({ type: 'transcript.final', role: 'user', content: 'open', turnId })
+      await settled
+      assert.deepEqual(requests.filter(r => r.thinking === false).map(r => r.model), [fast])
+      assert.deepEqual(requests.filter(r => r.thinking === true).map(r => r.model), [slow])
+    } finally {
+      interaction.close('disconnect')
+    }
+  })
 }
 
 for (const action of ['mute', 'reconnect']) {

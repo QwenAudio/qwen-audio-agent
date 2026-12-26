@@ -194,6 +194,7 @@ if (isMain) {
     'server/src/core/package-version.mjs',
     'config/frontend-agent/PROMPT.md',
     'config/frontend-agent/LIVE_PROMPT.md',
+    'config/frontend-agent/SKYDIVE_PROMPT.md',
     'config/frontend-agent/ASSISTANT.md',
     'server/src/index.mjs',
     'shared/runtime-environment.mjs',

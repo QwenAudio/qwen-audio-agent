@@ -73,13 +73,17 @@ function readPrompt(path, filename) {
 }
 
 export function loadLiveFrontendPrompt() {
+  return loadFrontendModePrompt(LIVE_PROMPT_FILE)
+}
+
+// Each mode owns a complete policy. Older custom directories may only
+// contain PROMPT.md, whose tool rules do not apply to other modes.
+export function loadFrontendModePrompt(filename) {
   try {
-    return readPrompt(resolve(config.frontendPromptDir, LIVE_PROMPT_FILE), LIVE_PROMPT_FILE)
+    return readPrompt(resolve(config.frontendPromptDir, filename), filename)
   } catch (error) {
-    // Existing custom prompt directories may only contain the Realtime policy.
-    // Do not substitute that tool-specific policy for the Live policy.
     if (error.code !== 'ENOENT') throw error
-    return readPrompt(resolve(config.root, 'config/frontend-agent', LIVE_PROMPT_FILE), LIVE_PROMPT_FILE)
+    return readPrompt(resolve(config.root, 'config/frontend-agent', filename), filename)
   }
 }
 

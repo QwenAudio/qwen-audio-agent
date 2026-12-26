@@ -93,6 +93,7 @@ export function createRealtimeSessionRuntime({
   let started = false
   let presentationRuntime
   let interaction
+  const interactionByTurn = new Map()
   const emit = event => {
     if (closed) return
     if (event.type === GatewayServerEvent.PLAYBACK_CLEAR) {
@@ -395,8 +396,11 @@ export function createRealtimeSessionRuntime({
           announcements.flush()
         }
       },
-      speak: async (text, current) => realtimeSession.frontend?.speak?.(text, 'agent',
-        { turnId: gatewayTurnId() }, { shouldSpeak: () => current() && !turns.userSpeaking }),
+      ask: ({ text, instructions }, current) => agentDeliveries.deliver({
+        mode: 'respond', origin: 'agent', text,
+        correlation: { turnId: gatewayTurnId() },
+        presentation: { instructions, allowTools: false },
+      }, { shouldDeliver: () => current() && !turns.userSpeaking }),
       onError: error => emit({ type: GatewayServerEvent.ERROR, message: error.message }),
       onSettled: () => sleepController?.recordActivity(),
     })
@@ -660,6 +664,16 @@ export function createRealtimeSessionRuntime({
     announcementWindow,
     announcements,
     send: (event, metadata) => {
+      // ASR may already have started work before the first response event.
+      // Keep the input's original route across mode changes and late replies.
+      if (interaction && event.type === GatewayServerEvent.TURN_STARTED) {
+        // VAD and transcription can both announce the same input.
+        if (interactionByTurn.has(event.turnId)) return emit(event)
+        interactionByTurn.set(event.turnId, interaction.active)
+        if (interactionByTurn.size > turns.correlation.maxItems) {
+          interactionByTurn.delete(interactionByTurn.keys().next().value)
+        }
+      }
       interaction?.onInput(event, metadata)
       emit(event)
     },
@@ -685,7 +699,7 @@ export function createRealtimeSessionRuntime({
     ensurePermissionResponseFor,
     reportFrontendError,
     onSpeechStarted: fields => {
-      interaction?.onSpeechStarted(fields)
+      if (!interactionByTurn.has(fields.turnId)) interaction?.onSpeechStarted(fields)
       connectionLogger.info('realtime.provider.speech_started', fields)
       observeSessionAudio({ type: 'speech_started', ...fields })
     },
@@ -760,9 +774,18 @@ export function createRealtimeSessionRuntime({
     if (isSleepActivityEvent(event)) sleepController?.recordActivity()
     if (isResponseActivityEvent(event)) {
       const context = presentationRuntime.begin(event)
-      // A provider may still be finishing a tool call when the user switches.
-      // Route the entire response consistently, including a late arguments.done.
-      if (context && interaction) context.toolsDisabled ??= interaction.active
+      if (context && interaction) {
+        // Unrelated deliveries can inherit the last committed turn as a fallback.
+        const inputTurnId = context.origin === 'model' ? context.turnId : event.__voiceContext?.turnId
+        context.interactionOnly ??= interactionByTurn.get(inputTurnId) ?? interaction.active
+        // Suppress speech as soon as the provider announces the silent call,
+        // even if it streams the arguments later.
+        if (context.interactionOnly && interaction.silentToolName
+          && event.type === 'response.output_item.added' && event.item?.type === 'function_call'
+          && event.item.name === interaction.silentToolName) {
+          context.silentCalls ??= new Set()
+        }
+      }
     }
     if (cancelAutomaticResponse) realtimeSession.cancelResponse()
     if (inputs.handleProviderEvent(event)) return
@@ -797,7 +820,6 @@ export function createRealtimeSessionRuntime({
     if (event.type === 'response.function_call_arguments.done') {
       const id = realtimeResponseId(event)
       const responseContext = presentationRuntime.get(id)
-      if (responseContext?.toolsDisabled ?? interaction?.active) return
       const callContext = responseContext
         || { turnId: '', turnGeneration: -1 }
       const callFields = {
@@ -805,6 +827,20 @@ export function createRealtimeSessionRuntime({
         callId: event.call_id || event.item?.call_id || '',
         toolName: event.name || event.item?.name || '',
         turnId: callContext.turnId || '',
+      }
+      if (responseContext?.interactionOnly ?? interaction?.active) {
+        // Interaction-local signals never enter the regular tool dispatcher.
+        const { callId, toolName, turnId } = callFields
+        if (!responseContext || !callId || toolName !== interaction?.silentToolName) return
+        const calls = responseContext.silentCalls ??= new Set()
+        if (calls.has(callId)) return
+        calls.add(callId)
+        responseContext.hasFunctionCall = true
+        toolCalls.markTerminalToolResponse(id)
+        connectionLogger.info('realtime.tool_call.received', callFields)
+        realtimeSession.frontend.sendFunctionOutput(callId, { silent: true }, { turnId }, { createResponse: false })
+          .catch(error => connectionLogger.warn('realtime.tool_call.failed', { ...callFields, error }))
+        return
       }
       connectionLogger.info('realtime.tool_call.received', callFields)
       presentationRuntime.markFunctionCall(id)
@@ -1103,6 +1139,7 @@ export function createRealtimeSessionRuntime({
     if (event.type === GatewayClientEvent.CONNECT) {
       interaction?.close('reconnect')
       interaction = null
+      interactionByTurn.clear()
       descriptor = nextDescriptor
       connectionLogger.info('voice_client.configured', {
         clientType: descriptor.type,
@@ -1477,6 +1514,7 @@ export function createRealtimeSessionRuntime({
       if (closed) return
       closed = true
       interaction?.close('disconnect')
+      interactionByTurn.clear()
       realtimeEventListeners.clear()
       pendingProviderInputs.clear()
       toolScope.abort(new Error('Client disconnected'))

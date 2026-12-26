@@ -427,6 +427,9 @@ test('Skydive validates the visual endpoint and credential together only at acti
   const { computerModelConnection } = await import('../../shared/computer-settings.mjs')
   const voice = { realtimeProvider: 'dashscope', realtimeModel: 'qwen-audio-3.1-realtime-flash' }
   const env = { DASHSCOPE_BASE_URL: 'https://example.test/v1/', DASHSCOPE_API_KEY: 'base-only' }
+  assert.deepEqual(computerModelConnection({ DASHSCOPE_API_KEY: 'bailian' }), {
+    base: 'https://dashscope.aliyuncs.com/compatible-mode/v1', key: 'bailian',
+  })
   assert.doesNotThrow(() => validateSkydiveSettings(voice, env))
   assert.deepEqual(computerModelConnection(env), { base: 'https://example.test/v1', key: 'base-only' })
   assert.throws(() => validateSkydiveSettings({ ...voice, realtimeModel: 'qwen-audio-3.1-live' }, env), /Qwen Audio Realtime/)

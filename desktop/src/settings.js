@@ -74,6 +74,8 @@ function computerPatch() {
       patch[field] = value
     }
   }
+  // Save a newly entered key with the endpoint shown, even if it was prefilled.
+  if (patch.computerApiKey) patch.computerBaseUrl ??= settings.computerBaseUrl
   return patch
 }
 

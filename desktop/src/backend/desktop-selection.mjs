@@ -1,4 +1,4 @@
-import { computerModelConnection, supportsSkydiveFrontend } from '../../../shared/computer-settings.mjs'
+import { computerModelConnection, hasInvalidComputerOverrides, supportsSkydiveFrontend } from '../../../shared/computer-settings.mjs'
 
 // Computer Use runs inside the desktop Gateway. Keep the configured Gateway
 // protocol intact so returning to it never reconstructs a credential profile.
@@ -13,6 +13,9 @@ export function skydiveFrontendAvailable(settings) {
 // never invalidate an otherwise healthy voice frontend or ordinary backend.
 export function validateSkydiveSettings(settings, env) {
   if (!skydiveFrontendAvailable(settings)) throw Error(SKYDIVE_FRONTEND_REQUIRED)
+  if (hasInvalidComputerOverrides(env)) {
+    throw Error('请在 config.env 或环境变量中检查 Skydive 的慢脑模型和截图数量。')
+  }
   if (settings.invalidComputerFields?.length) throw Error('请在后台设置中修正 Skydive 配置。')
   computerModelConnection(env)
 }

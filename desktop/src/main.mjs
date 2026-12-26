@@ -1272,7 +1272,7 @@ ipcMain.handle('qwen-audio-agent:settings-load', async event => {
       }
     : await runtimeStatus()
   return {
-    settings: publicComputerSettings(settings),
+    settings: publicComputerSettings(settings, process.env),
     computerAvailable: computerAvailable && !borrowedGatewayOrigin,
     activeBackend: backendSelection.current,
     orbAppearance: computerUsePreview.appearance(),
@@ -1686,7 +1686,7 @@ async function applyDesktopSettings(settings) {
   }
   const runtime = await runtimeStatus(appOrigin)
   return {
-    settings: publicComputerSettings(normalized),
+    settings: publicComputerSettings(normalized, process.env),
     activeBackend: backendSelection.current,
     computerAvailable: computerAvailable && !borrowedGatewayOrigin,
     orbAppearance: computerUsePreview.appearance(),
@@ -1810,6 +1810,7 @@ if (!app.requestSingleInstanceLock()) {
         validateSkydiveSettings(initialSettings, configuredGatewayEnvironment())
         ensurePixelHost()
         backendSelection.select(COMPUTER_BACKEND)
+        logger.info('computer_use.mode', { enabled: true, reason: 'startup' })
       } catch (error) {
         dialog.showErrorBox('Skydive', desktopText(error.message))
       }

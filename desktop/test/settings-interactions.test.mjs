@@ -6,6 +6,7 @@ import {
   COMPUTER_BACKEND, desktopBackendReport, skydiveFrontendAvailable, SKYDIVE_FRONTEND_REQUIRED,
 } from '../src/backend/desktop-selection.mjs'
 import { backendOptionStates, backendRuntimeReady, backendSelectionAvailable } from '../src/backend/options.mjs'
+import { publicComputerSettings } from '../../shared/computer-settings.mjs'
 
 // Exercise the shipped renderer callbacks with isolated DOM/IPC ports. These
 // regressions do not launch Electron or change the user's real settings.
@@ -126,6 +127,28 @@ test('settings submit respects the actual registration status returned by main',
   assert.equal(ui.context.recordWakeShortcut.classList.contains('invalid'), false)
   assert.equal(ui.context.recordMicToggleShortcut.classList.contains('invalid'), true)
   assert.equal(ui.context.applying, false)
+})
+
+test('Skydive saves a new key with the displayed endpoint and leaves untouched settings alone', () => {
+  const model = { dataset: { computerField: 'computerModel' }, value: '' }
+  const base = { dataset: { computerField: 'computerBaseUrl' }, value: '' }
+  const key = { dataset: { computerField: 'computerApiKey' }, value: '' }
+  const ui = createContext({
+    selectedBackend: () => COMPUTER_BACKEND, COMPUTER_BACKEND, destinationIsRemote: () => false,
+    computerFields: [model, base, key], settings: publicComputerSettings({ computerSlowModel: 'review' }),
+  })
+  runInContext(sourceBetween('function computerPatch()', 'const backendModel ='), ui)
+  base.value = ui.settings.computerBaseUrl
+  model.value = ui.settings.computerModel
+  assert.equal(base.value, 'https://dashscope.aliyuncs.com/compatible-mode/v1')
+  assert.deepEqual({ ...ui.computerPatch() }, {})
+  model.value = 'different-vision-model'
+  assert.deepEqual({ ...ui.computerPatch() }, { computerModel: model.value })
+  model.value = ui.settings.computerModel
+  key.value = 'test-key'
+  assert.deepEqual({ ...ui.computerPatch() }, { computerBaseUrl: base.value, computerApiKey: 'test-key' })
+  base.value = 'https://example.test/v1'
+  assert.equal(ui.computerPatch().computerBaseUrl, base.value)
 })
 
 test('a Skydive settings save does not inherit the previous backend connection error', async () => {

@@ -203,29 +203,15 @@
               </div>
 
               <div id="computer-settings" hidden>
-                <p class="computer-note">快脑操作桌面，慢脑异步审核。使用悬浮球快捷按钮可切回之前的后台。</p>
+                <p class="computer-note">Skydive 会将屏幕截图和任务记录发送到以下服务地址。</p>
                 <datalist id="computer-models">
                   <option value="deepseek-v4.1-flash-1214"></option>
                   <option value="qwen4-max"></option>
                 </datalist>
                 <div class="setting-row">
-                  <label for="computer-fast">快脑模型</label>
-                  <input id="computer-fast" data-computer-field="computerFastModel" type="text" list="computer-models" autocomplete="off" spellcheck="false" required />
+                  <label for="computer-model">视觉模型</label>
+                  <input id="computer-model" data-computer-field="computerModel" type="text" list="computer-models" autocomplete="off" spellcheck="false" required />
                 </div>
-                <div class="setting-row">
-                  <label for="computer-fast-frames">快脑截图数</label>
-                  <input id="computer-fast-frames" data-computer-field="computerFastFrames" type="number" min="1" max="32" required />
-                </div>
-                <div class="setting-row">
-                  <label for="computer-slow">慢脑模型</label>
-                  <input id="computer-slow" data-computer-field="computerSlowModel" type="text" list="computer-models" autocomplete="off" spellcheck="false" required />
-                </div>
-                <div class="setting-row">
-                  <label for="computer-slow-frames">慢脑截图数</label>
-                  <input id="computer-slow-frames" data-computer-field="computerSlowFrames" type="number" min="1" max="32" required />
-                  <p class="setting-hint">各保留最近 1–32 张截图。超出后只移除旧图，保留全部文字。</p>
-                </div>
-                <p class="computer-note">快慢脑共用以下视觉模型接口。屏幕截图和任务记录会发送到此地址。</p>
                 <div class="setting-row">
                   <label for="computer-base">服务地址</label>
                   <input id="computer-base" data-computer-field="computerBaseUrl" type="url" autocomplete="off" placeholder="https://…/v1" spellcheck="false" />

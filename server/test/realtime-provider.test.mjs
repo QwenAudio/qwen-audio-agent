@@ -195,6 +195,13 @@ function createQwenFrontend(options = {}) {
   })
 }
 
+// These tests supply the peer's receipts explicitly. Keep real Promise and
+// setImmediate ordering without racing a 50 ms timeout on a busy runner.
+function createReceiptFrontend(t, options) {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  return createQwenFrontend(options)
+}
+
 test('projects input parts through the realtime provider boundary', () => {
   const frontend = createQwenFrontend()
   const projection = frontend.projectUserInput([
@@ -468,8 +475,8 @@ test('reports an unstarted response timeout as uncertain rather than successful'
   })
 })
 
-test('serializes response creation so only one start can await correlation', async () => {
-  const frontend = createQwenFrontend({
+test('serializes response creation so only one start can await correlation', async t => {
+  const frontend = createReceiptFrontend(t, {
     responseStartTimeoutMs: 50,
     responseCompletionTimeoutMs: 50,
   })
@@ -1742,8 +1749,8 @@ test('accepts an Omni conversation item receipt with a provider-assigned id', as
   assert.notEqual(sent[0].item.id, 'item_provider_assigned')
 })
 
-test('can give the model contextual guidance after an accepted tool call', async () => {
-  const frontend = createQwenFrontend({
+test('can give the model contextual guidance after an accepted tool call', async t => {
+  const frontend = createReceiptFrontend(t, {
     responseStartTimeoutMs: 50,
     responseCompletionTimeoutMs: 50,
   })
@@ -1788,8 +1795,8 @@ test('can give the model contextual guidance after an accepted tool call', async
   })
 })
 
-test('can force one model response with ephemeral instructions', async () => {
-  const frontend = createQwenFrontend({
+test('can force one model response with ephemeral instructions', async t => {
+  const frontend = createReceiptFrontend(t, {
     responseStartTimeoutMs: 50,
     responseCompletionTimeoutMs: 50,
   })
@@ -1830,8 +1837,8 @@ test('can force one model response with ephemeral instructions', async () => {
   })
 })
 
-test('submits text through the documented Qwen conversation protocol', async () => {
-  const frontend = createQwenFrontend({
+test('submits text through the documented Qwen conversation protocol', async t => {
+  const frontend = createReceiptFrontend(t, {
     responseStartTimeoutMs: 50,
     responseCompletionTimeoutMs: 50,
   })
@@ -1883,8 +1890,8 @@ test('submits text through the documented Qwen conversation protocol', async () 
   })
 })
 
-test('does not trigger inference when Qwen rejects a text conversation item', async () => {
-  const frontend = createQwenFrontend({
+test('does not trigger inference when Qwen rejects a text conversation item', async t => {
+  const frontend = createReceiptFrontend(t, {
     responseStartTimeoutMs: 50,
   })
   const sent = []
@@ -1906,8 +1913,8 @@ test('does not trigger inference when Qwen rejects a text conversation item', as
   assert.deepEqual(sent.map(event => event.type), ['conversation.item.create'])
 })
 
-test('injects a completed work result into Qwen conversation with tools disabled', async () => {
-  const frontend = createQwenFrontend({
+test('injects a completed work result into Qwen conversation with tools disabled', async t => {
+  const frontend = createReceiptFrontend(t, {
     responseStartTimeoutMs: 50,
     responseCompletionTimeoutMs: 50,
   })
@@ -1957,8 +1964,8 @@ test('injects a completed work result into Qwen conversation with tools disabled
   })
 })
 
-test('injects AgentDelivery context without creating a realtime response', async () => {
-  const frontend = createQwenFrontend({ responseStartTimeoutMs: 50 })
+test('injects AgentDelivery context without creating a realtime response', async t => {
+  const frontend = createReceiptFrontend(t, { responseStartTimeoutMs: 50 })
   const sent = []
   frontend.ready = true
   frontend.send = payload => sent.push(payload)
@@ -2012,8 +2019,8 @@ test('immediate silent context reaches an active session before the next turn cl
   assert.equal(frontend.conversationItemWaiters.size, 0)
 })
 
-test('silent context keeps the default response-timed delivery behind active responses', async () => {
-  const frontend = createQwenFrontend({ responseStartTimeoutMs: 50 })
+test('silent context keeps the default response-timed delivery behind active responses', async t => {
+  const frontend = createReceiptFrontend(t, { responseStartTimeoutMs: 50 })
   const sent = []
   frontend.ready = true
   frontend.send = payload => sent.push(payload)
@@ -2031,8 +2038,8 @@ test('silent context keeps the default response-timed delivery behind active res
   assert.equal(sent.some(event => event.type === 'response.create'), false)
 })
 
-test('can expose permission context before its response queue becomes idle', async () => {
-  const frontend = createQwenFrontend({
+test('can expose permission context before its response queue becomes idle', async t => {
+  const frontend = createReceiptFrontend(t, {
     responseStartTimeoutMs: 50,
     responseCompletionTimeoutMs: 50,
   })
@@ -2087,8 +2094,8 @@ test('keeps tool policy provider-neutral for all result-injection providers', ()
   }
 })
 
-test('injects progress with response-scoped presentation instructions', async () => {
-  const frontend = createQwenFrontend({
+test('injects progress with response-scoped presentation instructions', async t => {
+  const frontend = createReceiptFrontend(t, {
     responseStartTimeoutMs: 50,
     responseCompletionTimeoutMs: 50,
   })
@@ -2173,8 +2180,7 @@ test('cancellation acknowledgement clears playback bookkeeping with the active r
 })
 
 test('cancelling an active response releases queued input after cancellation acknowledgement', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
-  const frontend = createQwenFrontend({
+  const frontend = createReceiptFrontend(t, {
     responseCancelGraceMs: 1,
     responseStartTimeoutMs: 50,
     responseCompletionTimeoutMs: 50,

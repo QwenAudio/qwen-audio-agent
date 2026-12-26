@@ -215,7 +215,7 @@ function inputHarness() {
     inputAssets: new InputAssetRegistry(),
     conversationSync: { record: () => {} },
     announcementWindow,
-    announcements: { dismissActive: () => {} },
+    announcements: { dismissActive() {}, flush() {} },
     send: event => events.push(event),
     getFrontend: () => ({ cancel: () => {} }),
     ensureFrontend: async () => {},
@@ -230,7 +230,8 @@ function inputHarness() {
     createInputTurnId: () => 'text-1',
   })
   const frame = raw => {
-    for (const event of protocol.normalizeIncoming(raw)) {
+    const events = protocol.normalizeIncoming(raw)
+    for (const event of Array.isArray(events) ? events : [events]) {
       runtime.handleProviderEvent(event)
     }
   }
@@ -357,6 +358,35 @@ test('Doubao Seeduplex final transcript closes the turn in the real input runtim
   ])
   assert.deepEqual(turns.committed(), { turnId: 'voice-1', turnGeneration: 1 })
   assert.equal(events.some(event => event.type === 'error'), false)
+})
+
+for (const ending of ['failed', 'completed']) {
+  test(`Seeduplex releases speech and pending announcements after ASR ${ending} without text`, () => {
+    const { frame, speaking, announcementWindow, events, finals } = inputHarness()
+    const item_id = 'reusable'
+    frame({ type: 'conversation.item.input_audio_transcription.started', item_id })
+    frame({ type: 'conversation.item.input_audio_transcription.delta', item_id, delta: '部分' })
+    assert.equal(announcementWindow.isBlocked(), true)
+    const terminal = { type: 'conversation.item.input_audio_transcription.' + ending, text: '  ' }
+    frame(terminal)
+    frame(terminal)
+    assert.equal(speaking(), false)
+    assert.equal(announcementWindow.isBlocked(), false)
+    assert.equal(events.filter(e => e.type === 'transcript.discard').length, 1)
+    assert.equal(events.findLast(e => e.type === 'voice.state').state, 'idle')
+    utterance(frame, item_id, '再来一次')
+    assert.deepEqual(finals().map(e => [e.turnId, e.content]), [['voice-2', '再来一次']])
+  })
+}
+
+test('Seeduplex ignores a stale ASR failure while the next item is speaking', () => {
+  const { frame, speaking, types, finals } = inputHarness()
+  frame({ type: 'conversation.item.input_audio_transcription.started', item_id: 'next' })
+  frame({ type: 'conversation.item.input_audio_transcription.failed', item_id: 'unknown' })
+  assert.equal(speaking(), true)
+  assert.equal(types().includes('transcript.discard'), false)
+  frame({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'next', text: '下一句' })
+  assert.deepEqual(finals().map(e => e.content), ['下一句'])
 })
 
 test('Doubao Seeduplex closes and reopens turns across consecutive utterances', () => {

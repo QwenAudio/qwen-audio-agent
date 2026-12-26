@@ -103,7 +103,7 @@ sequenceDiagram
  G->>I: Outcome or clarification question
  alt completed
  I->>F: Send the verified result via conversation.item.create
- opt User is silent and no newer instruction has arrived
+ opt Latest fast decision exists and is non-idle, user is silent, and instruction is current
  I->>F: Request one short sentence via response.create with tools disabled
  end
  else Failed or blocked
@@ -184,8 +184,10 @@ Once the Gateway detects the call, it discards subsequent audio and captions fro
 Audio already played cannot be recalled.
 
 When the review model confirms the entire task is `completed`, the Gateway sends the result via
-`conversation.item.create` and requests one short spoken sentence via `response.create` with
-`tool_choice: "none"`. Individual actions stay silent. If the user is speaking or has given a
+`conversation.item.create`. It requests one short spoken sentence via `response.create` with
+`tool_choice: "none"` only if the fast model has made a valid decision for the current instruction
+and its last decision was not `idle`. A transcript correction or new instruction clears the previous
+decision. Individual actions stay silent. If the user is speaking or has given a
 new instruction, the Gateway skips the announcement. If either happens while the announcement
 is queued, the Gateway drops it without retrying.
 

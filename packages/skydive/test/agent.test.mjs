@@ -277,6 +277,7 @@ test('idle during work delegates to the slow model and progress preserves the go
   assert.equal(inputs[2].role, 'slow')
   assert.equal(inputs.at(-1).condition, 'all items processed')
   assert.equal(deliveries.at(-1).phase, 'reported')
+  assert.equal(deliveries.at(-1).lastFastDecision, 'check')
 })
 
 test('a request for user input pauses immediately without extra decisions', async t => {
@@ -349,6 +350,7 @@ test('a terminal monitor report from before the last action requires fresh verif
   assert.deepEqual(errors, [])
   assert.equal(calls.filter(op => op === 'click').length, 1)
   assert.deepEqual(deliveries.filter(d => d.phase === 'reported').map(d => d.text), ['verified'])
+  assert.equal(deliveries.at(-1).lastFastDecision, 'click')
 })
 
 test('a late monitor cannot stop a newer user instruction', { timeout: 1500 }, async t => {

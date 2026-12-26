@@ -2083,6 +2083,17 @@ test('skydive / repeated plans send one silent summary and only the verified res
   assert.equal(shouldRespond(), false)
 })
 
+test('skydive / a final fast idle keeps the verified result silent even after an action', async t => {
+  const { h, f, actions } = await desktopIsolationHarness(t, {
+    enabled: true,
+    fast: ({ steps }) => steps.length ? { op: 'idle' } : { op: 'click', x: 6, y: 8 },
+  })
+  h.send({ type: Input.TEXT_MESSAGE, text: '打开文件' })
+  await until(() => actions.includes('stop'))
+  assert.ok(actions.includes('click'))
+  assertComputerUpdates(f.deliveries, [['completed', 'verified']])
+})
+
 for (const waitingForASR of [false, true]) {
   test('skydive / a result stays silent during ' + (waitingForASR ? 'pending ASR' : 'new speech'), async t => {
     const verification = Promise.withResolvers()

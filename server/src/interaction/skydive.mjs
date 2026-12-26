@@ -228,6 +228,7 @@ export class SkydiveInteraction {
     // A newer turn may still be speaking, waiting for ASR, or asking for progress.
     // Only a submitted instruction can own the completion of the running task.
     const completion = next.kind === 'completed' && (!turn || Boolean(sent))
+      && state.lastFastDecision != null && state.lastFastDecision !== 'idle'
     if (!completion && next.kind !== 'needs_input') {
       void this.appendContext(skydiveUpdate(next.kind, next.text)).catch(() => {
         this.logger.warn('computer_use.context_failed', { kind: next.kind })

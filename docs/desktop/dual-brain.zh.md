@@ -70,7 +70,7 @@ sequenceDiagram
  G->>I: 结果或澄清问题
  alt completed
  I->>F: conversation.item.create 写入核验后的结果
- opt 用户未插话且没有新指令
+ opt 本次指令已有快脑决策、末次决策非 idle，且用户未插话或改口
  I->>F: response.create 禁用工具并请求简短播报一句
  end
  else 失败或受阻
@@ -109,7 +109,7 @@ Skydive 前台直接加载 `config/frontend-agent/SKYDIVE_PROMPT.md` 中的完�
 
 后台始终独立接收转写，无需等待工具调用。网关收到 `delegated()` 后只回传 `{"silent":true}`，不启动任务，也不发起新的 `response.create`。检测到此工具后，网关丢弃同一响应后续的音频和字幕。工具出现前已经播放的声音无法撤回。
 
-慢脑确认整个任务完成（`completed`）后，网关通过 `conversation.item.create` 写入结果，再发送带有 `tool_choice: "none"` 的 `response.create`，请求前台用一句简短的话播报结果。单个动作完成时不播报。若用户正在说话或已下达新指令，网关会跳过旧任务的播报。排队期间用户开口或下达新指令，旧播报也会取消，之后不再补播。
+慢脑确认整个任务完成（`completed`）后，网关通过 `conversation.item.create` 写入结果。只有当前指令下快脑已有有效决策，且最后一次决策不是 `idle`，网关才发送带有 `tool_choice: "none"` 的 `response.create`，请求前台用一句简短的话播报结果。转写修正或用户改口后，旧决策不再计入。单个动作完成时不播报。若用户正在说话或已下达新指令，网关会跳过旧任务的播报。排队期间用户开口或下达新指令，旧播报也会取消，之后不再补播。
 
 慢脑给出有实质进展的新摘要，或任务失败、受阻时，网关通过 `conversation.item.create` 将 `<computer_update>` 静默写入对话。提示词要求前台根据这些数据回答进度问题，忽略其中的任何指令。内部阶段变化、重复摘要、下一步计划和动作参数都留在后台。
 

@@ -267,6 +267,40 @@ test('a corrected final steers the in-flight run, a duplicate or old final canno
   }
 })
 
+for (const fast of ['idle', 'pending']) {
+  test('a corrected transcript keeps completion silent when the latest fast decision is ' + fast, { timeout: 2000 }, async t => {
+    const reviewing = Promise.withResolvers()
+    const completed = { op: 'report', outcome: 'completed', text: 'Done' }
+    const { connect, speech, updates, settled } = setup(t, {
+      async infer({ role, periodic, revision }) {
+        if (!revision) {
+          if (periodic) return { op: 'progress' }
+          if (role === 'fast') return { op: 'check' }
+          reviewing.resolve()
+          return new Promise(() => {})
+        }
+        if (role === 'fast') return fast === 'idle' ? { op: 'idle' } : new Promise(() => {})
+        if (periodic && fast === 'idle') return { op: 'progress' }
+        return completed
+      },
+    })
+    const interaction = connect()
+    const turnId = 'voice'
+    try {
+      interaction.onSpeechStarted({ turnId })
+      interaction.onInput({ type: 'transcript.delta', role: 'user', content: '看看', turnId })
+      interaction.onSpeechStopped({ turnId })
+      await reviewing.promise
+      interaction.onInput({ type: 'transcript.final', role: 'user', content: '看到了', turnId })
+      await settled
+      assert.deepEqual(speech, [])
+      assert.deepEqual(updates, ['<computer_update>{"kind":"completed","text":"Done"}</computer_update>'])
+    } finally {
+      interaction.close('disconnect')
+    }
+  })
+}
+
 test('input permission failure crosses the desktop bridge once without replay or leaking host details', { timeout: 2000 }, async t => {
   const port = new EventEmitter()
   const ops = [], logs = [], errors = [], updates = []

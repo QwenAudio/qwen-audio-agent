@@ -158,6 +158,7 @@ export class SkydiveAgent {
       sincePreviousExitMs: previous && elapsed(previous.at) })
     const steps = []
     let role = 'fast'
+    let lastFastDecision = null
     let condition = null
     let intervention = null
     let drawingRetries = 0
@@ -267,6 +268,7 @@ export class SkydiveAgent {
           revision = input.revision
           task = this.history.at(-1).user.slice(0, 320)
           role = 'fast'
+          lastFastDecision = null
           input.monitor = null
           pendingReview = null
           memory.plan = memory.progress = null
@@ -317,6 +319,10 @@ export class SkydiveAgent {
             role = 'slow'
             decision = result
           }
+        } else if (role === 'fast') {
+          // A monitor can supersede a prediction or synthesize its own check.
+          // Only a fast decision accepted for this revision counts.
+          lastFastDecision = decision?.op
         }
         stage = 'validation'
         if (role === 'slow') {
@@ -329,6 +335,7 @@ export class SkydiveAgent {
             stage = 'report'
             reason = ['completed', 'blocked', 'needs_input'].includes(decision.outcome) ? decision.outcome : 'reported'
             const text = decision.text.slice(0, 1200)
+            if (reason === 'completed') return this.publish({ phase: 'reported', task, text, reason, lastFastDecision })
             const paused = ['blocked', 'needs_input'].includes(reason)
             return this.publish({ phase: paused ? 'paused' : 'reported', task, text, reason })
           }

@@ -14,8 +14,9 @@ tools, calling the backend when execution is needed. Not every utterance creates
 ## Images and Files
 
 In WebUI and the Desktop panel, use “＋”, drag and drop, or paste to add attachments, then send.
-Each attachment is limited to 8 MB; a turn is limited to 12 MB in total. TUI has a separate
-local-path input flow documented in its guide.
+Send up to 15 attachments per turn, with up to 8 MB per file and 12 MB in total.
+If the draft exceeds the count or total size limit, remove attachments to continue.
+Your text stays in the composer. The TUI guide covers local file paths.
 
 Ordinary attachments are different from realtime visual input:
 

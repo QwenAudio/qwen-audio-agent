@@ -156,6 +156,8 @@ const translations = {
   'Gateway 尚未连接': 'Gateway is not connected yet',
   '无法读取文件': 'Unable to read file',
   '文件 {name} 超过 8 MB 限制': 'File {name} exceeds the 8 MB limit',
+  '每次最多发送 {count} 个附件，请移除部分附件。': 'You can send up to {count} attachments. Remove some to continue.',
+  '附件总大小超过 {limit} MB，请移除部分附件。': 'Attachments exceed {limit} MB in total. Remove some to continue.',
   '处理失败': 'Failed',
   '连接已中断': 'Connection lost',
   '正在整理结果': 'Organizing results',

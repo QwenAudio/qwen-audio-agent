@@ -1279,6 +1279,58 @@ async function testComposerAttachments(context, diagnostics) {
   await waitForCount(0)
   assert.deepEqual(await page.evaluate(() => window.composerInputs.at(-1).parts
     .filter(part => part.type === 'file').map(part => part.filename)), ['new.txt'])
+
+  for (const name of ['a.png', 'b.png']) {
+    await add(name, 'image/png')
+    await complete(name)
+  }
+  await waitForCount(2)
+  await attachments.first().getByRole('button').click()
+  await waitForCount(1)
+  await add('c.png', 'image/png')
+  await complete('c.png')
+  await waitForCount(2)
+  const labels = await names()
+  assert.equal(new Set(labels).size, 2)
+  await page.locator('.composer-send').click()
+  await waitForCount(0)
+  assert.deepEqual(await page.evaluate(() => window.composerInputs.at(-1).parts
+    .filter(part => part.type === 'file').map(part => part.source.text.value)), labels)
+  await finishPage(page, diagnostics)
+}
+
+async function testComposerLimits(context, diagnostics) {
+  const page = await preparePage(context, '?browser-smoke=composer-limits', diagnostics)
+  await waitForAttribute(page, 'data-negotiated-socket', value => Number(value) > 0)
+  const draft = page.locator('.composer-row textarea')
+  const send = page.locator('.composer-send')
+  const error = page.locator('.composer-error')
+  const files = page.locator('.composer-attachment')
+  for (const [count, bytes, limit] of [[16, 1, '15'], [2, 6 * 1024 * 1024 + 1, '12 MB']]) {
+    const previous = await page.evaluate(() => window.browserSmoke.inputMessages().length)
+    await draft.fill('keep this draft')
+    await page.locator('.composer-row input[type=file]').evaluate((picker, { count, bytes }) => {
+      const selection = new DataTransfer()
+      for (let i = 0; i < count; i++) {
+        selection.items.add(new File([new Uint8Array(bytes)], `note-${i}.txt`, { type: 'text/plain' }))
+      }
+      picker.files = selection.files
+      picker.dispatchEvent(new Event('change', { bubbles: true }))
+    }, { count, bytes })
+    await error.waitFor()
+    assert.ok((await error.innerText()).includes(limit))
+    assert.equal(await send.isDisabled(), true)
+    await draft.press('Enter')
+    assert.equal(await page.evaluate(() => window.browserSmoke.inputMessages().length), previous)
+    assert.equal(await draft.inputValue(), 'keep this draft')
+    assert.equal(await files.count(), count)
+    await files.first().getByRole('button').click()
+    await error.waitFor({ state: 'detached' })
+    await send.click()
+    await files.first().waitFor({ state: 'detached' })
+    assert.equal(await page.evaluate(() => window.browserSmoke.inputMessages().length), previous + 1)
+    assert.equal(await page.evaluate(() => window.browserSmoke.inputMessages().at(-1).parts.length), count)
+  }
   await finishPage(page, diagnostics)
 }
 
@@ -1374,6 +1426,7 @@ try {
   await testComposerIme(context, diagnostics)
   await testComposerSendFailure(context, diagnostics)
   await testComposerAttachments(context, diagnostics)
+  await testComposerLimits(context, diagnostics)
   await testHappyPath(context, diagnostics)
   await testLivePlaybackPolicy(context, diagnostics)
   await testTaskCardPresentationLifecycle(context, diagnostics)

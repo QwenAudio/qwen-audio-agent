@@ -65,3 +65,13 @@ test('an unavailable or failed transport never returns a message for local echo'
   client.ready = false
   await assert.rejects(pending, /发送失败/)
 })
+
+test('an oversized attachment batch cannot produce a successful terminal echo', async () => {
+  const client = { ready: true, send: () => assert.fail('invalid draft reached the transport') }
+  const file = { type: 'file', filename: 'note.txt', mime: 'text/plain', url: 'data:text/plain;base64,YQ==' }
+  // The prompt and its attachment anchors occupy one of the 16 parts.
+  await assert.rejects(sendTerminalInput(client, 'hello', { staged: Array(16).fill(file) }), /16/)
+  const bytes = Buffer.alloc(6 * 1024 * 1024 + 1).toString('base64')
+  const large = { ...file, url: 'data:text/plain;base64,' + bytes }
+  await assert.rejects(sendTerminalInput(client, 'hello', { staged: [large, large] }), /12 MB/)
+})

@@ -1207,7 +1207,7 @@ ipcMain.handle('qwen-audio-agent:wake-shortcut-resume', event => {
 
 ipcMain.handle('qwen-audio-agent:mic-toggle-shortcut-pause', event => {
   if (!settingsWindow || event.sender !== settingsWindow.webContents) {
-    throw new Error('无权修改语音开关快捷键')
+    throw new Error('无权修改麦克风快捷键')
   }
   pauseMicToggleShortcut()
   return true
@@ -1215,7 +1215,7 @@ ipcMain.handle('qwen-audio-agent:mic-toggle-shortcut-pause', event => {
 
 ipcMain.handle('qwen-audio-agent:mic-toggle-shortcut-resume', event => {
   if (!settingsWindow || event.sender !== settingsWindow.webContents) {
-    throw new Error('无权修改语音开关快捷键')
+    throw new Error('无权修改麦克风快捷键')
   }
   return resumeMicToggleShortcut()
 })
@@ -1596,7 +1596,7 @@ async function applyDesktopSettings(settings) {
       micToggleShortcutChanged
       && !registerMicToggleShortcut(normalized.micToggleShortcut)
     ) {
-      throw new Error('这个语音开关快捷键已被其他应用占用，请选择另一个')
+      throw new Error('这个麦克风快捷键已被其他应用占用，请选择另一个')
     }
     desktopSettingsStore.save(settings)
   } catch (error) {

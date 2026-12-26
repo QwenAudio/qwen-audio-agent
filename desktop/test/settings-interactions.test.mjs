@@ -212,7 +212,7 @@ test('the desktop picker keeps Skydive visible, searchable and separate from the
 })
 
 for (const [message, invalid] of [
-  ['这个语音开关快捷键已被其他应用占用，请选择另一个', 'mic'],
+  ['这个麦克风快捷键已被其他应用占用，请选择另一个', 'mic'],
   ['这个显示快捷键已被其他应用占用，请选择另一个', 'wake'],
   ['Unable to write settings', null],
 ]) {

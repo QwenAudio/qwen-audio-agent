@@ -69,6 +69,24 @@ always uses this endpoint and the `search_web` tool, sends only
 settings below. Without the key the preset stays unconfigured and no request
 is made.
 
+The built-in [SearchApi](https://www.searchapi.io/docs/google) provider calls
+the SearchApi REST API (`https://www.searchapi.io/api/v1/search`) with the
+`google` engine. It is not an MCP preset and requires an API key:
+
+```dotenv
+QWEN_AUDIO_WEB_SEARCH_PROVIDER=searchapi
+SEARCHAPI_API_KEY=your-key
+```
+
+With this provider, search queries go to SearchApi with the key as
+`Authorization: Bearer`, and the returned Google titles, snippets, site names
+and links enter the voice model's context as sources. Some Google links are
+`https://www.google.com/goto?url=…` redirects; they are kept as the link and
+open the page in a browser, while the source name comes from SearchApi's
+`domain` field. It sends only `SEARCHAPI_API_KEY` and does not read the
+`QWEN_AUDIO_WEB_SEARCH_MCP_*` settings below. Without the key the provider
+stays unconfigured and no request is made.
+
 The same provider-neutral adapter can connect to another compatible MCP search
 service. Custom endpoints must provide their own credentials explicitly:
 
@@ -79,7 +97,7 @@ QWEN_AUDIO_WEB_SEARCH_MCP_TOKEN=your-token
 QWEN_AUDIO_WEB_SEARCH_MCP_TOOL=web_search
 ```
 
-Choose `so360` (default), `bing`, `bailian`, `keenable`, `parallel`, `specstream`, `mcp`, or `none`. Setting `none` disables search, not page fetching. Disable both search and page fetching with:
+Choose `so360` (default), `bing`, `bailian`, `keenable`, `parallel`, `specstream`, `searchapi`, `mcp`, or `none`. Setting `none` disables search, not page fetching. Disable both search and page fetching with:
 
 ```dotenv
 QWEN_AUDIO_WEB_TOOLS_ENABLED=false

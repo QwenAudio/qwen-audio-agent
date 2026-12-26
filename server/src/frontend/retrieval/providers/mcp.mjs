@@ -176,6 +176,25 @@ function callArguments(tool, query, limit, toolArguments = {}) {
   return args
 }
 
+// Preset headers never carry credentials or MCP session state.
+const RESERVED_HEADERS = new Set([
+  'authorization',
+  'proxy-authorization',
+  'cookie',
+  'x-api-key',
+  'mcp-session-id',
+  'mcp-protocol-version',
+  'user-agent',
+])
+
+function presetHeaders(extra) {
+  const headers = { 'User-Agent': `qwen-audio-agent/${PACKAGE_VERSION}` }
+  for (const [name, value] of Object.entries(extra)) {
+    if (!RESERVED_HEADERS.has(name.toLowerCase())) headers[name] = value
+  }
+  return headers
+}
+
 function defaultClientFactory() {
   return new Client({ name: 'qwen-audio-agent', version: PACKAGE_VERSION })
 }
@@ -193,6 +212,7 @@ export class McpWebSearchProvider {
     label = 'MCP Web Search',
     requiresToken = false,
     toolArguments = {},
+    headers = {},
     clientFactory = defaultClientFactory,
     transportFactory = defaultTransportFactory,
   } = {}) {
@@ -203,6 +223,7 @@ export class McpWebSearchProvider {
     this.label = clean(label) || 'MCP Web Search'
     this.requiresToken = Boolean(requiresToken)
     this.toolArguments = { ...toolArguments }
+    this.headers = { ...headers }
     this.clientFactory = clientFactory
     this.transportFactory = transportFactory
   }
@@ -240,10 +261,8 @@ export class McpWebSearchProvider {
     const boundedLimit = Math.max(1, Math.min(8, Math.trunc(Number(limit) || 5)))
     const url = validateEndpoint(this.url, { hasToken: Boolean(this.token) })
     const client = this.clientFactory()
-    const headers = {
-      'User-Agent': `qwen-audio-agent/${PACKAGE_VERSION}`,
-      ...(this.token ? { authorization: `Bearer ${this.token}` } : {}),
-    }
+    const headers = presetHeaders(this.headers)
+    if (this.token) headers.authorization = `Bearer ${this.token}`
     const transport = this.transportFactory(url, {
       requestInit: { headers },
     })

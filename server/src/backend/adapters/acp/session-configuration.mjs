@@ -48,27 +48,47 @@ export function coordinatorMeta(profile, ownerId, options = {}) {
   return profile.coordinatorMeta?.(ownerId, options) || null
 }
 
-async function applyProfileSessionConfig({
+const reservedOptions = new Set([
+  'model', 'models', 'mode', 'permission', 'permissions', 'permissionmode', 'approvalmode',
+])
+
+function extraOptionValue(option, value) {
+  // Keep standard model, mode and permission selectors on their existing paths.
+  if ([option?.id, option?.category].some(name => (
+    reservedOptions.has(modelKey(name).replace(/[-_.]/g, ''))
+  ))) return undefined
+  if (option?.type === 'boolean' && typeof value === 'boolean') return value
+  if (option?.type === 'select' && typeof value === 'string') {
+    return optionChoices(option.options).find(choice => choice.value === value)?.value
+  }
+}
+
+async function applySessionConfig({
   client,
-  profile,
+  settings,
+  extra = false,
   label,
   protocol,
 }, session, initialOptions) {
   let options = initialOptions
-  for (const setting of profile.sessionConfigOptions || []) {
+  for (const setting of settings || []) {
     const id = clean(setting?.id)
     const desired = clean(setting?.value)
     const option = options.find(item => clean(item?.id) === id)
-    const selected = option?.type === 'select'
-      ? matchingOptionValue(option.options, desired)
-      : desired
-    if (!option || !selected) {
+    const selected = extra
+      ? extraOptionValue(option, setting.value)
+      : option?.type === 'select' ? matchingOptionValue(option.options, desired) : desired
+    const description = extra ? id : `${id}=${desired}`
+    if (!option || selected === undefined || selected === '') {
       throw new AgentError(
-        `${label} 没有通过 ACP 提供必要的 Session 配置 ${id}=${desired}`,
+        extra
+          ? `${label} 不支持指定的 ACP Session 配置 ${id}`
+          : `${label} 没有通过 ACP 提供必要的 Session 配置 ${description}`,
         { status: 422, protocol },
       )
     }
-    if (modelKey(option.currentValue) === modelKey(selected)) continue
+    const matches = current => extra ? current === selected : modelKey(current) === modelKey(selected)
+    if (matches(option.currentValue)) continue
     let response
     try {
       response = await client.setSessionConfigOption(
@@ -78,21 +98,19 @@ async function applyProfileSessionConfig({
       )
     } catch (error) {
       throw new AgentError(
-        `${label} 无法设置 Session 配置 ${id}=${desired}：${
-          clean(error?.message) || '未知错误'
-        }`,
-        { status: error.status || 502, protocol },
+        `${label} 无法设置 Session 配置 ${description}`
+          + (extra ? '' : `：${clean(error?.message) || '未知错误'}`),
+        { status: error?.status || 502, protocol },
       )
     }
     const updatedOptions = Array.isArray(response?.configOptions)
       ? response.configOptions
       : null
     const updated = updatedOptions?.find(item => clean(item?.id) === id)
-    if (modelKey(updated?.currentValue) !== modelKey(selected)) {
+    if (!matches(updated?.currentValue)) {
       throw new AgentError(
-        `${label} 未确认 Session 配置生效：要求 ${id}=${desired}，实际 ${
-          clean(updated?.currentValue) || '未知'
-        }`,
+        `${label} 未确认 Session 配置生效：要求 ${description}`
+          + (extra ? '' : `，实际 ${clean(updated?.currentValue) || '未知'}`),
         { status: 502, protocol },
       )
     }
@@ -132,7 +150,7 @@ async function forceSessionModel({
       { status: 422, protocol },
     )
   }
-  if (modelKey(option.currentValue) === modelKey(selected)) return
+  if (modelKey(option.currentValue) === modelKey(selected)) return options
   let response
   try {
     response = await client.setSessionConfigOption(
@@ -172,6 +190,7 @@ async function forceSessionModel({
     ...(session.response || {}),
     configOptions: updatedOptions,
   }
+  return updatedOptions
 }
 
 export async function configureAcpSession({
@@ -191,21 +210,41 @@ export async function configureAcpSession({
     const supported = option?.type !== 'select'
       || option.options?.some(item => item.value === coordinatorAgent)
     if (option && supported && option.currentValue !== coordinatorAgent) {
-      await client.setSessionConfigOption(
+      const response = await client.setSessionConfigOption(
         session.sessionId,
         configId,
         coordinatorAgent,
       )
-      option.currentValue = coordinatorAgent
+      if (profile.extraSessionConfigOptions?.length && Array.isArray(response?.configOptions)) {
+        options = response.configOptions
+        session.response.configOptions = options
+      } else {
+        option.currentValue = coordinatorAgent
+      }
     }
   }
-  options = await applyProfileSessionConfig({
+  options = await applySessionConfig({
     client,
-    profile,
+    settings: profile.sessionConfigOptions,
     label,
     protocol,
   }, session, options)
   if (model && profile.sessionModelConfiguration !== false) {
-    await forceSessionModel({ client, label, model, protocol }, session, options)
+    options = await forceSessionModel({ client, label, model, protocol }, session, options)
+  }
+  // A model switch can replace the available reasoning levels and defaults.
+  if (profile.extraSessionConfigOptions?.length) {
+    const updated = await applySessionConfig({
+      client, label, protocol, settings: profile.extraSessionConfigOptions, extra: true,
+    }, session, options)
+    // One setting can reset a previous selection. Check the final snapshot.
+    for (const { id, value } of profile.extraSessionConfigOptions) {
+      if (updated.find(option => option?.id === id)?.currentValue !== value) {
+        throw new AgentError(`${label} 未确认 Session 配置生效：${id}`, { status: 502, protocol })
+      }
+    }
+    if (model && modelConfigOption(updated)?.currentValue !== modelConfigOption(options)?.currentValue) {
+      throw new AgentError(`${label} 设置 Session 配置后模型发生变化`, { status: 502, protocol })
+    }
   }
 }

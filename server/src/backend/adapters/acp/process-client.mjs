@@ -734,7 +734,7 @@ export class AcpProcessClient {
       {
         sessionId: String(sessionId),
         configId: String(configId),
-        value: String(value),
+        ...(typeof value === 'boolean' ? { type: 'boolean', value } : { value: String(value) }),
       },
       { timeoutMs: 15_000 },
     )

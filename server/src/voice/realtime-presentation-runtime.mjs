@@ -230,6 +230,9 @@ export class RealtimePresentationRuntime {
       const reason = 'user_interruption'
       if (this.contexts.has(id) && !this.playbackTurns.has(id)) this.cancelPlayback(id, { reason })
       if (this.playbackTurns.size) this.send({ type: GatewayServerEvent.PLAYBACK_CLEAR, reason })
+    } else if (event.type !== 'response.done' && this.get(realtimeResponseId(event))?.silentCalls) {
+      // Drop only the remaining audio and transcripts for this response.
+      return true
     } else if (
       event.type === 'response.audio.delta'
       || event.type === 'response.output_audio.delta'

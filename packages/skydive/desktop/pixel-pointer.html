@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<style>
+  html,body {margin:0;overflow:hidden;background:transparent;pointer-events:none}
+  #tip {position:absolute;top:-3px;left:-3px;will-change:transform;
+    filter:drop-shadow(0 2px 3px #17255666);opacity:0;transition:opacity 120ms}
+  .pulse {position:absolute;width:44px;height:44px;margin:-24px 0 0 -24px;
+    border-radius:50%;border:2px solid #4085ff;box-shadow:0 0 0 1px #ffffffcc;
+    background:#68abff40;animation:pulse 460ms ease-out forwards}
+  @keyframes pulse {from{scale:.22;opacity:1}to{scale:1.35;opacity:0}}
+</style>
+<canvas id="ink" style="position:absolute;inset:0;width:100%;height:100%"></canvas>
+<svg id="tip" width="34" height="40" viewBox="0 0 34 40">
+ <defs><linearGradient id="blue" x2=".6" y2="1"><stop stop-color="#71d9ff"/><stop offset="1" stop-color="#3949fb"/></linearGradient></defs>
+ <path d="M3 4 Q3 2 5 3 L30 20 Q32 22 29 23 L18 24 L12 34 Q10 37 9 34 Z" fill="url(#blue)" stroke="white" stroke-width="2.4" stroke-linejoin="round"/>
+</svg>

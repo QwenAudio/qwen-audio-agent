@@ -144,3 +144,16 @@ test('reset invalidates both in-flight and queued context items', async t => {
   h.ack(1)
   await fresh
 })
+
+test('skydive isolation / restore ordinary assistant messages that mention a tool tag', async t => {
+  const { frontend } = harness(t)
+  const answer = 'A literal example is <spawn_thinking>. Keep the rest of this message.'
+  frontend.agentContext = { recentMessages: [
+    { role: 'user', content: 'How is this tag written?' },
+    { role: 'assistant', content: answer },
+  ] }
+  let restored
+  frontend.createConversationItem = async item => { restored = item }
+  await frontend.restoreRecentConversation()
+  assert.match(JSON.stringify(restored), /Keep the rest of this message/)
+})

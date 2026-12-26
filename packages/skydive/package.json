@@ -1,0 +1,19 @@
+{
+  "name": "@qwen-audio-agent/skydive",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Text-driven desktop agent with concurrent visual control and verification",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./desktop": "./desktop/pixel-control.mjs"
+  },
+  "scripts": {
+    "test": "node --test",
+    "build:native": "sh scripts/build-pixel-input.sh"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

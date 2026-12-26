@@ -87,10 +87,13 @@ export function createRealtimeSessionRuntime({
   defaultRealtimeProvider, realtimeFrontendFactory,
   frontendRetrieval, frontendKnowledge, frontendToolSources,
   spawnThinkingDescription, taskAnnouncementFactory,
+  createInteraction,
 }) {
   let closed = false
   let started = false
   let presentationRuntime
+  let interaction
+  const interactionByTurn = new Map()
   const emit = event => {
     if (closed) return
     if (event.type === GatewayServerEvent.PLAYBACK_CLEAR) {
@@ -189,7 +192,7 @@ export function createRealtimeSessionRuntime({
   const frontendRecentMessages = () => realtimeRecoveryContext.project(
     conversationSync.frontendContext({ ownerId, sessionId }),
   )
-  const getAgentContext = () => ({
+  const baseAgentContext = () => ({
     client: clientContext,
     frontend: {
       ...(spawnThinkingDescription ? { spawnThinkingDescription } : {}),
@@ -212,6 +215,11 @@ export function createRealtimeSessionRuntime({
       ? { assistantProfile: sessionAssistantProfile }
       : {}),
   })
+  const getAgentContext = () => {
+    const context = baseAgentContext()
+    if (interaction?.active) context.frontend.sessionProfile = interaction.profile(context)
+    return context
+  }
   const taskCoordinator = new SessionTaskCoordinator({
     taskManager,
     ownerId,
@@ -220,7 +228,7 @@ export function createRealtimeSessionRuntime({
     presentation: createRealtimeTaskPresentation({
       getState: () => ({
         ready: realtimeSession?.ready === true,
-        outputEnabled, sleeping, waking,
+        outputEnabled: outputEnabled && !interaction?.active, sleeping, waking,
         nativeTaskDelivery: realtimeSession?.provider()?.capabilities?.nativeDelegation === true,
         notificationDeliverySupported: realtimeSession?.frontend?.capabilities?.clientResponses !== false
           && (nonVoiceClient || playbackReceipts),
@@ -313,6 +321,7 @@ export function createRealtimeSessionRuntime({
       }
     },
     onDisconnected: () => {
+      interaction?.pause('provider_disconnected')
       nativeDelegations?.detach()
       pendingProviderInputs.clear()
       for (const listener of realtimeEventListeners) listener({ type: 'session.disconnected' })
@@ -365,12 +374,44 @@ export function createRealtimeSessionRuntime({
   visualInput = new VisualInputBuffer({
     onFrame: image => realtimeSession.appendImage(image),
   })
+  // The host chooses the interaction for this connection. The shared voice
+  // runtime retains ownership of playback, transport and ordinary task delivery.
+  const connectInteraction = () => {
+    if (!createInteraction) return
+    const refresh = options => realtimeSession.updateAgentContext(getAgentContext(), options)
+    interaction = createInteraction({
+      ownerId, sessionId, clientType: descriptor.type, logger: connectionLogger,
+      provider: realtimeProviderRegistry.resolve(realtimeSession.adapterKey),
+      canSubmit: voice => !closed && !inputSuspended && !inputCollecting && !externalInput
+        && !sleeping && !waking && outputEnabled && voiceAccess.isActive() && (!voice || inputEnabled),
+      refresh,
+      modeChanged: () => {
+        if (closed) return
+        clearVisualInput()
+        refresh()
+        if (!interaction?.active) {
+          taskCoordinator.announcePendingPermissions()
+          taskCoordinator.announcePendingInputs()
+          taskCoordinator.claimPendingNotifications()
+          announcements.flush()
+        }
+      },
+      ask: ({ text, instructions }, current) => agentDeliveries.deliver({
+        mode: 'respond', origin: 'agent', text,
+        correlation: { turnId: gatewayTurnId() },
+        presentation: { instructions, allowTools: false },
+      }, { shouldDeliver: () => current() && !turns.userSpeaking }),
+      onError: error => emit({ type: GatewayServerEvent.ERROR, message: error.message }),
+      onSettled: () => sleepController?.recordActivity(),
+    })
+  }
   const applyInputSuspension = status => {
     if (closed) return
     const suspend = status.suspended === true
     if (suspend === inputSuspended) return
     inputSuspended = suspend
     if (suspend) {
+      interaction?.pause('input_suspended')
       // Buffered audio predates the suspension and is no longer wanted.
       realtimeSession.clearPendingAudio()
       syncProviderInputMute(true)
@@ -417,6 +458,7 @@ export function createRealtimeSessionRuntime({
     return result.granted
   }
   const releaseVoiceClient = () => {
+    interaction?.pause('voice_released')
     inputEnabled = false
     outputEnabled = false
     progressAnnouncements.clear()
@@ -621,7 +663,20 @@ export function createRealtimeSessionRuntime({
     conversationSync,
     announcementWindow,
     announcements,
-    send: event => emit(event),
+    send: (event, metadata) => {
+      // ASR may already have started work before the first response event.
+      // Keep the input's original route across mode changes and late replies.
+      if (interaction && event.type === GatewayServerEvent.TURN_STARTED) {
+        // VAD and transcription can both announce the same input.
+        if (interactionByTurn.has(event.turnId)) return emit(event)
+        interactionByTurn.set(event.turnId, interaction.active)
+        if (interactionByTurn.size > turns.correlation.maxItems) {
+          interactionByTurn.delete(interactionByTurn.keys().next().value)
+        }
+      }
+      interaction?.onInput(event, metadata)
+      emit(event)
+    },
     getFrontend: () => realtimeSession.frontend,
     ensureFrontend: () => realtimeSession.ensure(),
     submitUserInput: async (parts, context) => {
@@ -644,12 +699,14 @@ export function createRealtimeSessionRuntime({
     ensurePermissionResponseFor,
     reportFrontendError,
     onSpeechStarted: fields => {
+      if (!interactionByTurn.has(fields.turnId)) interaction?.onSpeechStarted(fields)
       connectionLogger.info('realtime.provider.speech_started', fields)
       observeSessionAudio({ type: 'speech_started', ...fields })
     },
     onSpeechStopped: fields => {
       connectionLogger.info('realtime.provider.speech_stopped', fields)
       observeSessionAudio({ type: 'speech_stopped', ...fields })
+      interaction?.onSpeechStopped(fields)
     },
   })
 
@@ -715,7 +772,21 @@ export function createRealtimeSessionRuntime({
     // after its original response context has already expired or been removed.
     if (event.__voiceLateFinal && !presentationRuntime.has(realtimeResponseId(event))) return
     if (isSleepActivityEvent(event)) sleepController?.recordActivity()
-    if (isResponseActivityEvent(event)) presentationRuntime.begin(event)
+    if (isResponseActivityEvent(event)) {
+      const context = presentationRuntime.begin(event)
+      if (context && interaction) {
+        // Unrelated deliveries can inherit the last committed turn as a fallback.
+        const inputTurnId = context.origin === 'model' ? context.turnId : event.__voiceContext?.turnId
+        context.interactionOnly ??= interactionByTurn.get(inputTurnId) ?? interaction.active
+        // Suppress speech as soon as the provider announces the silent call,
+        // even if it streams the arguments later.
+        if (context.interactionOnly && interaction.silentToolName
+          && event.type === 'response.output_item.added' && event.item?.type === 'function_call'
+          && event.item.name === interaction.silentToolName) {
+          context.silentCalls ??= new Set()
+        }
+      }
+    }
     if (cancelAutomaticResponse) realtimeSession.cancelResponse()
     if (inputs.handleProviderEvent(event)) return
     const responseFailed = event.type === 'response.done' && event.response?.status === 'failed'
@@ -748,13 +819,28 @@ export function createRealtimeSessionRuntime({
     }
     if (event.type === 'response.function_call_arguments.done') {
       const id = realtimeResponseId(event)
-      const callContext = presentationRuntime.get(id)
+      const responseContext = presentationRuntime.get(id)
+      const callContext = responseContext
         || { turnId: '', turnGeneration: -1 }
       const callFields = {
         responseId: id,
         callId: event.call_id || event.item?.call_id || '',
         toolName: event.name || event.item?.name || '',
         turnId: callContext.turnId || '',
+      }
+      if (responseContext?.interactionOnly ?? interaction?.active) {
+        // Interaction-local signals never enter the regular tool dispatcher.
+        const { callId, toolName, turnId } = callFields
+        if (!responseContext || !callId || toolName !== interaction?.silentToolName) return
+        const calls = responseContext.silentCalls ??= new Set()
+        if (calls.has(callId)) return
+        calls.add(callId)
+        responseContext.hasFunctionCall = true
+        toolCalls.markTerminalToolResponse(id)
+        connectionLogger.info('realtime.tool_call.received', callFields)
+        realtimeSession.frontend.sendFunctionOutput(callId, { silent: true }, { turnId }, { createResponse: false })
+          .catch(error => connectionLogger.warn('realtime.tool_call.failed', { ...callFields, error }))
+        return
       }
       connectionLogger.info('realtime.tool_call.received', callFields)
       presentationRuntime.markFunctionCall(id)
@@ -924,6 +1010,7 @@ export function createRealtimeSessionRuntime({
     if (sleeping) return
     clearVisualInput()
     sleeping = true
+    interaction?.pause('sleep')
     waking = false
     syncProviderInputMute()
     announcementWindow.reset()
@@ -973,6 +1060,7 @@ export function createRealtimeSessionRuntime({
     timeoutMs: config.sleepTimeoutMs,
     canSleep: () => (
       inputEnabled
+      && !interaction?.running
       && voiceAccess.isActive()
       && realtimeSession.ready
       && !turns.userSpeaking
@@ -1049,6 +1137,9 @@ export function createRealtimeSessionRuntime({
   const handleClientEvent = (event, { descriptor: nextDescriptor = descriptor, capabilities: negotiatedCapabilities = [], capabilitiesNegotiated = false } = {}) => {
     if (closed) return
     if (event.type === GatewayClientEvent.CONNECT) {
+      interaction?.close('reconnect')
+      interaction = null
+      interactionByTurn.clear()
       descriptor = nextDescriptor
       connectionLogger.info('voice_client.configured', {
         clientType: descriptor.type,
@@ -1074,6 +1165,7 @@ export function createRealtimeSessionRuntime({
           return
         }
       }
+      if (!nonVoiceClient) connectInteraction()
       const capabilities = clientVoiceCapabilities({
         voiceEnabled: event.voiceEnabled,
         inputEnabled: event.inputEnabled,
@@ -1218,6 +1310,7 @@ export function createRealtimeSessionRuntime({
         sampleRate: Number(realtimeSession.provider()?.inputSampleRate) || 16_000,
       })
     } else if (event.type === GatewayClientEvent.IMAGE_APPEND) {
+      if (interaction?.active) return
       if (
         sleeping
         || !outputEnabled
@@ -1316,6 +1409,7 @@ export function createRealtimeSessionRuntime({
       progressAnnouncements.clear()
       realtimeSession.close({ notifyDisconnected: true })
     } else if (event.type === GatewayClientEvent.INPUT_MUTE) {
+      interaction?.pause('mic_muted')
       inputEnabled = false
       realtimeSession.clearPendingAudio()
       syncProviderInputMute(true)
@@ -1367,6 +1461,7 @@ export function createRealtimeSessionRuntime({
       externalInput = next
       if (!externalAudioInput) realtimeSession.clearPendingAudio()
       if (externalInput) {
+        interaction?.pause('external_input')
         for (const pending of pendingProviderInputs.values()) pending.suppressed = true
         handleClientEvent({ type: GatewayClientEvent.INTERRUPT })
       }
@@ -1385,6 +1480,7 @@ export function createRealtimeSessionRuntime({
       if (closed || inputCollecting === (active === true)) return
       inputCollecting = active === true
       if (inputCollecting) {
+        interaction?.pause('input_collecting')
         if (sleeping) wakeFromSleep()
         handleClientEvent({ type: GatewayClientEvent.INTERRUPT })
         announcementWindow.beginTurn(gatewayTurnId())
@@ -1417,6 +1513,8 @@ export function createRealtimeSessionRuntime({
     close() {
       if (closed) return
       closed = true
+      interaction?.close('disconnect')
+      interactionByTurn.clear()
       realtimeEventListeners.clear()
       pendingProviderInputs.clear()
       toolScope.abort(new Error('Client disconnected'))

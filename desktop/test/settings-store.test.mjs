@@ -3,6 +3,9 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { parseEnv } from 'node:util'
+import { publicComputerSettings } from '../../shared/computer-settings.mjs'
+import { desktopGatewayEnvironment } from '../src/gateway-process.mjs'
 import { createSettingsStore, SETTINGS_FILE, UI_STATE_FILE } from '../src/settings-store.mjs'
 
 function temporaryRoot(t) {
@@ -201,4 +204,108 @@ test('preview validates without persisting either settings file', t => {
   assert.throws(() => store.save({ gatewayUrl: 'file:///bad' }))
   assert.equal(existsSync(store.path), false)
   assert.equal(existsSync(store.clientSettingsPath), false)
+})
+
+test('Skydive displays the effective endpoint without exposing a fallback credential', () => {
+  const env = { DASHSCOPE_BASE_URL: 'https://custom.test/v1/', DASHSCOPE_API_KEY: 'mock' }
+  const view = publicComputerSettings({}, env)
+  assert.equal(view.computerBaseUrl, 'https://custom.test/v1')
+  assert.equal(view.computerKeyConfigured, true)
+  assert.doesNotMatch(JSON.stringify(view), /mock/)
+  const dedicated = publicComputerSettings({ computerBaseUrl: 'https://visual.test/v1' }, env)
+  assert.equal(dedicated.computerBaseUrl, 'https://visual.test/v1')
+  assert.equal(dedicated.computerKeyConfigured, false)
+  assert.equal(publicComputerSettings({}, { DASHSCOPE_BASE_URL: 'https://user:secret@invalid.test/' }).computerBaseUrl, '')
+})
+
+test('changing the vision model writes only the shared model and preserves explicit overrides', t => {
+  const root = temporaryRoot(t)
+  const env = { QWEN_AUDIO_COMPUTER_MODEL: 'from-shell' }
+  const store = createSettingsStore({ configDir: root, clientDir: join(root, 'client'), env })
+  const legacy = 'QWEN_AUDIO_COMPUTER_FAST_MODEL=legacy\nQWEN_AUDIO_COMPUTER_SLOW_MODEL=review\nQWEN_AUDIO_COMPUTER_FAST_FRAMES=7\n'
+  writeFileSync(store.path, legacy)
+  const view = publicComputerSettings(store.load())
+  assert.equal(view.computerModel, 'legacy')
+  assert.equal(view.computerSlowModel, undefined)
+  assert.equal(view.computerFastFrames, undefined)
+  assert.equal(desktopGatewayEnvironment({ env, configured: parseEnv(legacy) }).QWEN_AUDIO_COMPUTER_MODEL, 'legacy')
+  assert.equal(readFileSync(store.path, 'utf8'), legacy)
+  store.save({ computerModel: 'vision' })
+  assert.deepEqual({ ...parseEnv(readFileSync(store.path, 'utf8')) }, {
+    QWEN_AUDIO_COMPUTER_MODEL: 'vision', QWEN_AUDIO_COMPUTER_SLOW_MODEL: 'review', QWEN_AUDIO_COMPUTER_FAST_FRAMES: '7',
+  })
+  assert.equal(env.QWEN_AUDIO_COMPUTER_MODEL, 'vision')
+  assert.equal(store.load().computerSlowModel, 'review')
+  assert.throws(() => store.preview({ computerModel: ' ' }), /视觉模型/)
+})
+
+test('choosing a vision model never pins the review model or frame counts', t => {
+  const root = temporaryRoot(t)
+  const store = createSettingsStore({ configDir: root, clientDir: join(root, 'client'), env: {} })
+  assert.equal(publicComputerSettings(store.load()).computerModel, 'deepseek-v4.1-flash-1214')
+  store.save({ computerModel: 'vision-1' })
+  store.save({ computerModel: 'vision-2' })
+  assert.deepEqual({ ...parseEnv(readFileSync(store.path, 'utf8')) }, { QWEN_AUDIO_COMPUTER_MODEL: 'vision-2' })
+})
+
+test('computer settings persist independently of backend and do not copy the launch secret', t => {
+  const root = temporaryRoot(t)
+  const env = { QWEN_AUDIO_COMPUTER_API_KEY: 'test-only', QWEN_AUDIO_COMPUTER_BASE_URL: 'https://example.test/v1',
+    QWEN_AUDIO_COMPUTER_FAST_MODEL: 'fast', QWEN_AUDIO_COMPUTER_SLOW_MODEL: 'slow' }
+  const store = createSettingsStore({ configDir: root, clientDir: join(root, 'client'), env })
+  const view = publicComputerSettings(store.load())
+  assert.equal(view.computerKeyConfigured, true)
+  assert.equal(view.computerApiKey, undefined)
+  assert.equal(view.computerModel, 'fast')
+  assert.equal(view.computerSlowModel, undefined)
+  store.save({ backendModel: 'ordinary' })
+  store.save({ computerFastFrames: '4', computerSlowFrames: '12', computerSlowModel: 'review' })
+  const stored = store.load()
+  assert.equal(stored.backendModel, 'ordinary')
+  assert.equal(stored.computerFastFrames, 4)
+  assert.equal(stored.computerSlowFrames, 12)
+  assert.equal(stored.computerSlowModel, 'review')
+  assert.equal(env.QWEN_AUDIO_COMPUTER_SLOW_FRAMES, '12')
+  assert.doesNotMatch(readFileSync(join(root, SETTINGS_FILE), 'utf8'), /test-only|COMPUTER_API_KEY/)
+  assert.throws(() => store.preview({ computerFastFrames: 0 }))
+  assert.throws(() => store.preview({ computerBaseUrl: 'http://example.test' }))
+})
+
+test('invalid inactive Skydive options cannot block normal startup, backend changes or voice settings', async t => {
+  const { validateSkydiveSettings } = await import('../src/backend/desktop-selection.mjs')
+  const root = temporaryRoot(t)
+  const env = { QWEN_AUDIO_COMPUTER_FAST_FRAMES: '0', QWEN_AUDIO_COMPUTER_SLOW_MODEL: 'review',
+    DASHSCOPE_BASE_URL: 'https://example.test/v1', DASHSCOPE_API_KEY: 'mock' }
+  const store = createSettingsStore({ configDir: root, clientDir: join(root, 'client'), env })
+  const initial = store.load()
+  assert.deepEqual(initial.invalidComputerFields, ['computerFastFrames'])
+  assert.equal(initial.computerSlowModel, 'review')
+  assert.throws(() => validateSkydiveSettings(initial, env), /config\.env/)
+  assert.throws(() => validateSkydiveSettings(store.preview({ computerModel: 'vision' }), env), /config\.env/)
+  store.save({ agentProtocol: 'codex', realtimeModel: 'qwen-audio-3.1-realtime-flash' })
+  assert.equal(store.load().agentProtocol, 'codex')
+  assert.equal(store.load().realtimeModel, 'qwen-audio-3.1-realtime-flash')
+  assert.throws(() => store.preview({ computerFastFrames: 0 }))
+  store.save({ computerFastFrames: 5 })
+  assert.equal(store.load().invalidComputerFields, undefined)
+  assert.doesNotThrow(() => validateSkydiveSettings(store.load(), env))
+})
+
+test('applying Computer Use fields keeps the original Gateway connection intact', async t => {
+  const { gatewaySettingsPatch, COMPUTER_BACKEND } = await import('../src/backend/desktop-selection.mjs')
+  const root = temporaryRoot(t)
+  const store = createSettingsStore({ configDir: root, clientDir: join(root, 'client'), env: {} })
+  const profile = {
+    agentProtocol: 'llm', backendModel: 'ordinary',
+    backendUrl: 'https://example.test/v1', backendCredential: 'test-value',
+  }
+  store.save(gatewaySettingsPatch(profile))
+  store.save(gatewaySettingsPatch({
+    agentProtocol: COMPUTER_BACKEND, backendModel: '', backendUrl: '', backendCredential: '',
+    backendVoiceReuse: '', backendNativePreferences: '', backendOwnership: 'owned',
+    computerFastFrames: '7',
+  }))
+  const restored = store.load()
+  for (const [key, value] of Object.entries(profile)) assert.equal(restored[key], value, key)
+  assert.equal(restored.computerFastFrames, 7)
 })

@@ -22,6 +22,7 @@ import PermissionActions from './PermissionActions.jsx'
 import TaskInputRequest from './TaskInputRequest.jsx'
 import DesktopFluidOrb from './desktop/DesktopFluidOrb.jsx'
 import DesktopSpriteOrb, { useDesktopSpriteSkin } from './desktop/DesktopSpriteOrb.jsx'
+import DesktopComputerModeButton from './desktop/DesktopComputerModeButton.jsx'
 import DesktopComputerUsePreviewButton from './desktop/DesktopComputerUsePreviewButton.jsx'
 import KnowledgeLibraryPanel from './KnowledgeLibraryPanel.jsx'
 import {
@@ -286,6 +287,7 @@ export default function App() {
   const spriteAnimationCueId = useRef(0)
   const runtimeReadyAnnounced = useRef(false)
   const previousTasksActive = useRef(false)
+  const [computerWorking, setComputerWorking] = useState(false)
   const workSettledAtRef = useRef(Date.now())
   const autoHideStateRef = useRef(null)
   const autoHideRequestedDeadlineRef = useRef(0)
@@ -977,7 +979,15 @@ export default function App() {
     realtime: desktopRealtimeRuntime(voice.connectionState),
     backend: desktopBackendRuntime(backend),
   })
-  const desktopHasWorkingTasks = desktopOrbMode && desktopTasksWorking(agentTasks)
+  useEffect(() => {
+    if (!desktopOrbMode) return undefined
+    return window.qwenAudioAgentDesktop?.onComputerActivity?.(working => {
+      if (!working) workSettledAtRef.current = Date.now()
+      setComputerWorking(working)
+    })
+  }, [])
+
+  const desktopHasWorkingTasks = desktopOrbMode && (computerWorking || desktopTasksWorking(agentTasks))
   // 统一视觉状态仲裁：生命周期 → 异常 → 对话态 → 后台态。
   // 后台工作态仅在桌面悬浮球展示；等待授权由播报和任务卡片承载，
   // 不占用 Agent 动画状态。WebUI 也由任务卡片承载同类信息。
@@ -1050,7 +1060,7 @@ export default function App() {
     ? frontendLabel(voice.ownership.holder)
     : ''
 
-  const workSettled = desktopWorkSettled({
+  const workSettled = !computerWorking && desktopWorkSettled({
     tasks: agentTasks,
     voiceState: voice.visualState || voice.state,
   })
@@ -1369,6 +1379,7 @@ export default function App() {
           >
             <OrbControlIcon type="conversation" />
           </button>
+          <DesktopComputerModeButton />
           <button
             onClick={event => {
               event.stopPropagation()

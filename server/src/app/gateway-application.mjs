@@ -92,6 +92,7 @@ export function createGatewayApplication({
   sessionJournal = null,
   conversationHistory = null,
   taskAnnouncementFactory = undefined,
+  createInteraction,
   clientCommandRuntime = null,
   clientEventRouter = null,
   clientEventDefinitions = [],
@@ -423,6 +424,7 @@ const backendAvailability = new BackendAvailability({
 })
 backendAvailability.refresh()
 const frontendRuntime = createFrontendRuntime({
+  createInteraction,
   memoryService: frontendMemoryRuntime,
   sessionDigests,
   sessionObservers: [

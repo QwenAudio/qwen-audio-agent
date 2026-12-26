@@ -5,6 +5,7 @@ const { resolve } = require('node:path')
 // accessing user configuration, or connecting to any external service.
 module.exports = async function settingsSmoke({ BrowserWindow, ipcMain }) {
   const { parseSettings, clientSettingsPatch } = await import('../src/settings-config.mjs')
+  const { publicComputerSettings } = await import('../../shared/computer-settings.mjs')
   const { parseDesktopGatewayInput } = await import('../src/gateway-connection.mjs')
   const { encodeGatewayPairingCode, encodeGatewayBrowserPairingCode } = await import('../../shared/gateway/remote-access.mjs')
   const {
@@ -14,6 +15,7 @@ module.exports = async function settingsSmoke({ BrowserWindow, ipcMain }) {
   } = await import('../../shared/realtime-model-catalog.mjs')
   let catalogSnapshot = realtimeModelCatalogs
   let realtimeConfigurationPending = false
+  let computerAvailable = false
   let settings = { ...parseSettings('', {}), agentProtocol: 'qwen', language: 'zh-CN' }
   let saves = 0
   let runtimeRequests = 0
@@ -26,7 +28,8 @@ module.exports = async function settingsSmoke({ BrowserWindow, ipcMain }) {
   })
   const handlers = {
     'settings-load': () => ({
-      settings, realtimeModelCatalogs: catalogSnapshot, realtimeConfigurationPending,
+      settings: publicComputerSettings(settings), computerAvailable,
+      realtimeModelCatalogs: catalogSnapshot, realtimeConfigurationPending,
       runtime: runtime(), skins: [], wakeShortcutRegistered: true,
     }),
     'settings-runtime-status': () => { runtimeRequests += 1; return runtime() },
@@ -289,6 +292,7 @@ module.exports = async function settingsSmoke({ BrowserWindow, ipcMain }) {
     assert.match(await evaluate(`document.querySelector('#current-realtime').textContent`), /^Qwen Audio 3\.1 Flash/)
     assert.equal(await evaluate(`document.querySelector('[data-setting=realtimeModel]').checkValidity()`), true,
       'The save response must preserve the read-only catalog snapshot')
+    computerAvailable = true
     await window.loadFile(resolve(__dirname, '../src/settings.html'))
     await evaluate(`new Promise((resolve, reject) => {
       const deadline = Date.now() + 5000
@@ -307,6 +311,24 @@ module.exports = async function settingsSmoke({ BrowserWindow, ipcMain }) {
       await new Promise(resolve => setTimeout(resolve, 150))
       await writeFile(resolve(process.env.QWAUDIO_SMOKE_SCREENSHOT_DIR, 'voice-supported-model.png'), (await window.webContents.capturePage()).toPNG())
     }
+
+    assert.deepEqual(await evaluate(`(() => {
+      document.querySelector('#backend-tab').click()
+      document.querySelector('#backend-list input[value=computer_use]').click()
+      const panel = document.querySelector('#computer-settings')
+      return {
+        labels: [...panel.querySelectorAll('label')].map(label => label.textContent),
+        fields: [...panel.querySelectorAll('input:enabled')].map(input => input.dataset.computerField),
+        visible: panel.getClientRects().length > 0,
+        otherModelHidden: document.querySelector('#backend-model').closest('.setting-row').hidden,
+        advanced: !!panel.querySelector('details'),
+      }
+    })()`), {
+      labels: ['视觉模型', '服务地址', 'API Key'],
+      fields: ['computerModel', 'computerBaseUrl', 'computerApiKey'],
+      visible: true, otherModelHidden: true, advanced: false,
+    })
+    computerAvailable = false
 
     // An unsupported saved model must remain visible and block saving. Native
     // validation must reveal the Voice tab before trying to focus its selector.

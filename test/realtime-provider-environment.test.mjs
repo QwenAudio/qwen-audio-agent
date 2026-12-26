@@ -273,6 +273,11 @@ test('generated template exposes the required key without masking higher-priorit
   assert.equal(generated.QWEN_AUDIO_LOG_MAX_BYTES, '10485760')
   assert.equal(generated.QWEN_AUDIO_LOG_MAX_FILES, '5')
   assert.equal(generated.VOICEMEM_PYTHON, undefined, 'optional integration examples must not become active paths')
+  assert.match(content, /^# QWEN_AUDIO_COMPUTER_MODEL=deepseek-v4\.1-flash-1214$/m)
+  for (const key of ['SLOW_MODEL', 'FAST_FRAMES', 'SLOW_FRAMES']) {
+    assert.match(content, new RegExp(`^# QWEN_AUDIO_COMPUTER_${key}=`, 'm'))
+    assert.equal(generated[`QWEN_AUDIO_COMPUTER_${key}`], undefined)
+  }
   assert.equal(generated.QWEN_AUDIO_GATEWAY_LAN, undefined, 'generating defaults must not enable remote access')
   assert.equal(generated.QWEN_AUDIO_GATEWAY_TAILNET, undefined)
   assert.match(content, /音色留空跟随模型/)

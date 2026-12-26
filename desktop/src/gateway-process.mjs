@@ -1,4 +1,5 @@
 import { posix } from 'node:path'
+import { configuredComputerModel } from '../../shared/computer-settings.mjs'
 import {
   backendDefinition,
   effectiveBackendPermissionMode,
@@ -55,6 +56,9 @@ export function desktopGatewayEnvironment({
   platform = process.platform,
 } = {}) {
   const merged = mergeRealtimeEnvironment(env, configured)
+  // A saved model, including the legacy name, wins over the launch environment.
+  const model = configuredComputerModel(configured)
+  if (model !== undefined) merged.QWEN_AUDIO_COMPUTER_MODEL = model
   // Wake-word capture and inference belong to the Desktop Client. Do not leak
   // that client preference or its model path into the Gateway child process.
   delete merged.QWEN_AUDIO_WAKE_WORD_ENABLED

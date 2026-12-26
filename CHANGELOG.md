@@ -4,6 +4,7 @@
 
 ### 新增功能
 
+- macOS 桌面端新增可选的 Skydive 后台，支持通过 Qwen Audio Realtime 语音控制电脑，执行中可以改口。默认关闭，启用后会向配置的视觉服务发送主屏截图和近期转写。桌面端只需配置一个视觉模型，切换后台时保留原有后台配置。
 - Google 语音前台新增 Gemini 4 Live、Gemini 3.1 Flash Live Preview 和 Gemini 2.5 Flash Native Audio Preview 12-2025 可选模型。
 - 新增全局语音开关快捷键：桌面端在任意应用中按下即可开/关麦克风监听，与点击麦克风按钮
   走同一状态机（静音/开启/等待语音释放）；默认 `CommandOrControl+Shift+M`，可在设置中录制

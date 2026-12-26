@@ -1,3 +1,4 @@
+import { computerKeys, computerFields, LEGACY_COMPUTER_MODEL_KEY, readComputerSettings } from '../../shared/computer-settings.mjs'
 import { parseEnv } from 'node:util'
 import {
   backendDefinition,
@@ -62,6 +63,7 @@ export function clientSettingsPatch(settings) {
 }
 
 const SETTING_KEYS = {
+  ...computerKeys,
   ...CLIENT_SETTING_KEYS,
   agentProtocol: 'AGENT_PROTOCOL',
   backendModel: 'QWEN_AUDIO_AGENT_BACKEND_MODEL',
@@ -263,6 +265,7 @@ export function parseSettings(content = '', fallback = {}) {
     fallback.QWEN_AUDIO_ORB_SKIN || '',
   )
   return {
+    ...readComputerSettings(values, fallback),
     gatewayUrl: configured(
       values,
       'QWEN_AUDIO_AGENT_URL',
@@ -352,6 +355,7 @@ export function normalizeSettings(settings = {}) {
   const reuse = settings.backendVoiceReuse
   const backendNativePreferences = cleanBackendNativePreferences(settings.backendNativePreferences)
   return {
+    ...computerFields(settings),
     gatewayUrl: cleanUrl(
       settings.gatewayUrl,
       DEFAULTS.gatewayUrl,
@@ -443,6 +447,7 @@ export function applySettingsEnvironment(settings = {}, env = process.env) {
     entries.push([credentialEnvironment, normalized.backendCredential])
   }
   if (settings.backendVoiceReuse !== undefined) delete env[BAILIAN_REUSE_ENV]
+  if (settings.computerModel !== undefined) delete env[LEGACY_COMPUTER_MODEL_KEY]
   for (const [key, value] of entries) {
     const text = String(value ?? '')
     // A cleared value releases the slot so runtime defaults apply again,
@@ -499,6 +504,7 @@ export function updateSettingsContent(content = '', settings = {}, { scope = 'al
     'QWEN_AUDIO_DESKTOP_AUTO_SLEEP_SECONDS',
   ])
   if (settings.backendVoiceReuse !== undefined) removed.add(BAILIAN_REUSE_ENV)
+  if (settings.computerModel !== undefined) removed.add(LEGACY_COMPUTER_MODEL_KEY)
   if (realtimeChanged) {
     removed.add('QWEN_AUDIO_REALTIME_ENDPOINT')
   }

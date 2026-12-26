@@ -476,6 +476,13 @@ h2 {
   background: var(--text-auxiliary);
 }
 
+.computer-note {
+  margin: 12px 4px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 .settings-tabs {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -489,7 +496,7 @@ h2 {
 
 .settings-tab {
   min-height: 40px;
-  padding: 8px 12px;
+  padding: 8px 4px;
   border: 0;
   border-radius: var(--orb-chrome-control-radius);
   color: var(--text-secondary);
@@ -565,6 +572,7 @@ h2 {
   line-height: 20px;
 }
 
+input[type="number"],
 input[type="text"],
 input[type="password"],
 input[type="url"],

@@ -120,7 +120,7 @@ app.whenReady().then(async()=>{
         await input.execute(a,view,()=>now===epoch && !socket.destroyed)
         socket.write(JSON.stringify({id})+'\n')
       } catch (err) {
-        socket.write(JSON.stringify({id,error:err.message})+'\n')
+        socket.write(JSON.stringify({id,error:err.message,errorCode:err.code})+'\n')
       }
     })
   })

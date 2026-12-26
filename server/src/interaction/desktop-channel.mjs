@@ -9,7 +9,7 @@ export function desktopChannel(port, { released, active }) {
   function receive({ data }) {
     if (data?.type !== 'pixel-reply' || data.id !== id) return
     const request = requests.get(data.seq)
-    if (data.error) request?.reject(new Error(data.error))
+    if (data.error) request?.reject(Object.assign(new Error(data.error), { code: data.errorCode }))
     else request?.resolve(data.value)
   }
   port.on('message', receive)

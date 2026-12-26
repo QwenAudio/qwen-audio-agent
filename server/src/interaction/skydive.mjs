@@ -195,6 +195,13 @@ export class SkydiveInteraction {
     if (phase === 'reported' || phase === 'paused') {
       next.text = clarify ? '我没听清，能再说一遍吗？' : text
     }
+    // Only forward known failure descriptions. Raw provider errors may contain private data.
+    if (phase === 'failed' && reason === 'input_permission_denied') {
+      next.text = 'Electron 缺少 macOS 辅助功能权限，无法操作键盘和鼠标。'
+    }
+    if (phase === 'failed' && reason === 'invalid_decision') {
+      next.text = '没能解析下一步桌面操作，执行已停止。'
+    }
     if (this.state?.phase === phase && this.state.summary === next.summary && this.state.text === next.text) return
     this.state = next
     this.refresh()

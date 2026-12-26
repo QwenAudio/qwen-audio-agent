@@ -19,10 +19,18 @@ const codes = {
 }
 const flags = { cmd:1<<20, shift:1<<17, alt:1<<19, ctrl:1<<18 }
 function keyName(value) {
+  if (value === ' ') return 'space'
+  if (typeof value !== 'string') throw Error('Expected a key name')
   const name = String(value).trim().toLowerCase().replace(/^arrow/, '')
-    .replace(/^command$|^meta$/, 'cmd').replace(/^option$/, 'alt').replace(/^control$/, 'ctrl')
+    .replace(/^(?:command|meta|commandorcontrol|⌘)$/, 'cmd').replace(/^option$/, 'alt').replace(/^control$/, 'ctrl')
   if (!Object.hasOwn(codes, name)) throw Error('Unknown key: ' + name)
   return name
+}
+function hotkeyKeys(value) {
+  const names = typeof value === 'string' ? value.split('+') : value
+  if (!Array.isArray(names) || !names.length || names.length > 6) throw Error('Expected 1–6 keys')
+  // Validate the complete chord before pressing even the first modifier.
+  return [...new Set(names.map(keyName))]
 }
 function integer(value, low, high) {
   if (!Number.isInteger(value) || value < low || value > high) throw Error('Invalid coordinate or input value')
@@ -49,14 +57,22 @@ export function createInput(post, draw = () => {}, cursor = () => null) {
   }
   async function execute(a, view, valid) {
     if (a.op === 'release') return release()
-    if (!post(0)) throw Error('当前 Electron 未获 macOS 辅助功能（发送输入事件）授权')
+    // Check in the helper process at the time of input, including when a long
+    // drag or text operation resumes. Never cache the launch-time grant.
+    const check = () => {
+      if (!valid()) throw Error('Computer mode ended')
+      if (!post(0)) {
+        const error = Error('请在 macOS「系统设置 → 隐私与安全性 → 辅助功能」中允许 Electron 控制电脑，然后重新下达指令。')
+        error.code = 'input_permission_denied'
+        throw error
+      }
+    }
+    check()
     const point = (x,y) => [
       Math.floor(integer(x,0,view.width-1)*view.w/view.width),
       Math.floor(integer(y,0,view.height-1)*view.h/view.height),
     ]
     const button = integer(['left','right','middle'].indexOf(a.button ?? 'left'),0,2)
-    const check = () => { if (!valid()) throw Error('Computer mode ended') }
-    check()
     switch (a.op) {
       case 'move': return move(point(a.x,a.y))
       case 'click': {
@@ -92,20 +108,21 @@ export function createInput(post, draw = () => {}, cursor = () => null) {
         return post(5,integer(a.dx ?? 0,-5000,5000),integer(a.dy ?? 0,-5000,5000))
       case 'text':
         if (typeof a.text !== 'string' || a.text.length > 4000) throw Error('Expected up to 4000 characters')
-        for (const chunk of a.text.match(/.{1,14}/gsu) || []) {
-          check()
+        for (const [index, chunk] of (a.text.match(/.{1,14}/gsu) || []).entries()) {
+          if (index) {
+            await delay(4)
+            check()
+          }
           post(6,0,0,0,0,chunk)
           post(7,0,0,0,0,chunk)
-          await delay(4)
         }
         return
       case 'hold': return key(keyName(a.key),true)
       case 'press': case 'hotkey': {
-        const keys = (a.op === 'press' ? [a.key] : a.keys).map(keyName)
-        if (!keys.length || keys.length > 6) throw Error('Expected 1–6 keys')
+        const keys = a.op === 'press' ? [keyName(a.key)] : hotkeyKeys(a.keys)
         const added = keys.filter(k=>!held.has(k))
         try { for (const k of added) key(k,true) }
-        finally { for (const k of added.reverse()) key(k,false) }
+        finally { for (const k of added.reverse()) if (held.has(k)) key(k,false) }
         return
       }
       default: throw Error('Unknown desktop action')
@@ -146,8 +163,8 @@ export async function captureObservation(desktopCapturer,{size,id,scaleFactor},c
   return frame
 }
 
-export function pixelHost({ screen, desktopCapturer, systemPreferences, globalShortcut, tray, onReady, onOverlayChange, onEmergency, onActivity }) {
-  const input = inputBridge(onReady,onOverlayChange)
+export function pixelHost({ screen, desktopCapturer, systemPreferences, globalShortcut, tray, onReady, onOverlayChange, onEmergency, onActivity,
+  input = inputBridge(onReady, onOverlayChange) }) {
   let active
   const shortcut = 'CommandOrControl+Shift+Escape'
   function stop() {
@@ -197,7 +214,10 @@ export function pixelHost({ screen, desktopCapturer, systemPreferences, globalSh
       const { id, seq, action } = message
       const reply = { type:'pixel-reply', id, seq }
       try { reply.value = await run(child,id,action) }
-      catch (error) { reply.error = error.message }
+      catch (error) {
+        reply.error = error.message
+        if (error.code) reply.errorCode = error.code
+      }
       if (child.pid) {
         try { child.postMessage(reply) } catch { if (active?.child === child) stop() }
       }

@@ -126,3 +126,41 @@ test('a corrected final steers the in-flight run, a duplicate or old final canno
     interaction.close('disconnect')
   }
 })
+
+test('input permission failure crosses the desktop bridge once without replay or leaking host details', { timeout: 2000 }, async t => {
+  const port = new EventEmitter()
+  const ops = [], logs = [], errors = []
+  port.postMessage = message => {
+    if (message.type !== 'pixel-request') return
+    const { op } = message.action
+    ops.push(op)
+    const reply = op === 'hotkey'
+      ? { error: 'private host details', errorCode: 'input_permission_denied' }
+      : { value: { width: 100, height: 100, data: 'fake' } }
+    queueMicrotask(() => port.emit('message', { data: { ...message, type: 'pixel-reply', ...reply } }))
+  }
+  const settled = Promise.withResolvers()
+  const create = createSkydiveInteractionFactory({
+    port, enabled: true, env: {},
+    createModel: () => async ({ periodic }) => periodic
+      ? { op: 'progress' } : { op: 'hotkey', keys: ['cmd', 'space'] },
+  })
+  const interaction = create({
+    clientType: 'desktop', provider: audio, ownerId: 'desktop', sessionId: 's',
+    logger: { info: (event, fields) => logs.push({ event, ...fields }), warn() {} },
+    canSubmit: () => true, refresh() {}, modeChanged() {},
+    onError: error => errors.push(error), onSettled: settled.resolve,
+  })
+  t.after(() => interaction.close('disconnect'))
+  const turnId = 'voice'
+  interaction.onSpeechStarted({ turnId })
+  interaction.onInput({ type: 'transcript.final', role: 'user', content: 'open', turnId })
+  await settled.promise
+  assert.deepEqual(ops, ['start', 'frame', 'hotkey', 'stop'])
+  assert.equal(errors.length, 1)
+  assert.equal(errors[0].code, 'input_permission_denied')
+  assert.equal(logs.find(l => l.event === 'computer_use.action').errorCode, 'input_permission_denied')
+  assert.equal(logs.find(l => l.event === 'computer_use.exit').reason, 'input_permission_denied')
+  assert.match(interaction.state.text, /辅助功能/)
+  assert.doesNotMatch(JSON.stringify([logs, interaction.state]), /private host details/)
+})

@@ -37,7 +37,7 @@ export function inputBridge(onReady,onOverlayChange) {
         return
       }
       if (!p) return
-      if (msg.error) p.reject(Error(msg.error))
+      if (msg.error) p.reject(Object.assign(Error(msg.error), { code: msg.errorCode }))
       else if (p.change) p.resolve({...msg.value,overlayChange:p.change})
       else p.resolve(msg.value ?? msg.granted)
     })

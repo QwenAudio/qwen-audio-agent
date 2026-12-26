@@ -49,6 +49,7 @@ function actionFields(action) {
 }
 
 function failureCode(error, stage) {
+  if (error?.code === 'input_permission_denied') return error.code
   if (error?.name === 'TimeoutError' || error?.message === 'Desktop timeout') return stage + '_timeout'
   const status = /^computer_use HTTP (\d{3})$/.exec(error?.message)
   if (status) return 'http_' + status[1]
@@ -129,7 +130,7 @@ export class SkydiveAgent {
     input.record({ runStart: true, user: content, turnId, revision: 0 })
     this.queue = this.queue.then(() => this.run(controller.signal, input)).catch(error => {
       if (!controller.signal.aborted) {
-        this.publish({ phase: 'failed' })
+        this.publish({ phase: 'failed', reason: failureCode(error, 'execution') })
         this.onError(error)
       }
     }).finally(() => {
@@ -389,6 +390,9 @@ export class SkydiveAgent {
               intervention = null
               continue
             }
+          }
+          if (!receipt && !signal.aborted && !interrupt.signal.aborted) {
+            receipt = { errorCode: failureCode(error, 'action') }
           }
           if (signal.aborted || action.op !== 'wait' || !interrupt.signal.aborted) throw error
           continue

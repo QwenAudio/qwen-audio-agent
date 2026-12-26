@@ -369,6 +369,7 @@ export function createPersistentTerminalRenderer({
   let pasteBuffer = null
   let pasteQueue = Promise.resolve()
   const pendingPastes = []
+  let submitAfterPaste = false
   let status = 'Gateway 连接中 · 麦克风准备中'
   let closed = false
   let closeRequested = false
@@ -542,7 +543,13 @@ export function createPersistentTerminalRenderer({
       stdout.write('\u001b[?2004l\u001b[?25h\u001b[?1049l')
     },
   }
-  const submit = value => {
+  const submitDraft = () => {
+    submitAfterPaste = false
+    const value = draft.join('')
+    draft = []
+    cursor = 0
+    scrollOffset = 0
+    redraw()
     lineQueue = lineQueue
       .then(() => onLine(value))
       .catch(error => renderer.print(`[错误] ${error.message}`))
@@ -587,15 +594,20 @@ export function createPersistentTerminalRenderer({
         onChange(draft.join(''))
         redraw()
       })
-      .catch(error => renderer.print(`[附件错误] ${error.message}`))
+      .catch(error => {
+        submitAfterPaste = false
+        renderer.print(`[附件错误] ${error.message}`)
+      })
       .finally(() => {
         const index = pendingPastes.indexOf(insertion)
         if (index >= 0) pendingPastes.splice(index, 1)
+        if (submitAfterPaste && !pendingPastes.length && !closed && !closeRequested) submitDraft()
       })
   }
   const handleKeypress = (value, key = {}) => {
     if (closed) return
     if (key.name === 'paste-start') {
+      submitAfterPaste = false
       pasteBuffer = ''
       return
     }
@@ -617,12 +629,10 @@ export function createPersistentTerminalRenderer({
       return
     }
     if (key.name === 'return' || key.name === 'enter') {
-      const submitted = draft.join('')
-      draft = []
-      cursor = 0
-      scrollOffset = 0
-      redraw()
-      submit(submitted)
+      // Keep the draft until all pasted paths have become attachment anchors.
+      // Only the draft the user confirmed may be submitted automatically.
+      if (pendingPastes.length) submitAfterPaste = true
+      else submitDraft()
       return
     }
     let changed = false
@@ -657,7 +667,10 @@ export function createPersistentTerminalRenderer({
       insert(value)
       changed = true
     } else return
-    if (changed) onChange(draft.join(''))
+    if (changed) {
+      submitAfterPaste = false
+      onChange(draft.join(''))
+    }
     redraw()
   }
   emitKeypressEvents(stdin)

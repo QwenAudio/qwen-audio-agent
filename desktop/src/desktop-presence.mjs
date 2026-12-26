@@ -65,13 +65,18 @@ export class DesktopPresence {
   }
 
   registerShortcut(accelerator) {
+    if (!accelerator) return false
     if (this.shortcut === accelerator && this.shortcutRegistered) return true
     const registered = this.globalShortcut.register(
       accelerator,
       () => this.wake('shortcut'),
     )
-    if (!registered) return false
-    if (this.shortcut && this.shortcut !== accelerator) {
+    if (!registered) {
+      // Retain the startup key for resume without replacing a working binding.
+      this.shortcut ||= accelerator
+      return false
+    }
+    if (this.shortcutRegistered && this.shortcut !== accelerator) {
       this.globalShortcut.unregister(this.shortcut)
     }
     this.shortcut = accelerator

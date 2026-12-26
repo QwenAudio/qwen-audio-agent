@@ -349,14 +349,19 @@ let micToggleShortcutRegistered = false
 let micToggleShortcutPaused = false
 
 function registerMicToggleShortcut(accelerator) {
+  if (!accelerator) return false
   if (micToggleShortcut === accelerator && micToggleShortcutRegistered) return true
   const registered = globalShortcut.register(accelerator, () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('qwen-audio-agent:mic-toggle')
     }
   })
-  if (!registered) return false
-  if (micToggleShortcut && micToggleShortcut !== accelerator) {
+  if (!registered) {
+    // Retain the startup key for resume without replacing a working binding.
+    micToggleShortcut ||= accelerator
+    return false
+  }
+  if (micToggleShortcutRegistered && micToggleShortcut !== accelerator) {
     globalShortcut.unregister(micToggleShortcut)
   }
   micToggleShortcut = accelerator

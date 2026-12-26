@@ -105,6 +105,7 @@ export async function runCli(options = parseArguments(process.argv.slice(2))) {
   let resolveOpened
   let rejectOpened
   let connectionReady = false
+  let disconnectError
   let readline = null
   const opened = new Promise((resolve, reject) => {
     resolveOpened = resolve
@@ -146,8 +147,13 @@ export async function runCli(options = parseArguments(process.argv.slice(2))) {
           print(`${YELLOW}${error.message}${RST}`)
           readline?.close()
         }
+      } else if (status.state === 'disconnected') {
+        // This client does not reconnect. Settle the handshake or release
+        // the pending stdin read even if the user never enters another line.
+        disconnectError = new Error('Gateway 连接已断开')
+        if (!connectionReady) rejectOpened(disconnectError)
+        else readline?.close()
       }
-      else if (status.state === 'disconnected') print(`${RED}连接已断开${RST}`)
     },
     onEvent: event => {
       if (event.type === 'audio.delta') {
@@ -196,9 +202,16 @@ export async function runCli(options = parseArguments(process.argv.slice(2))) {
   })
   client.start()
 
-  await opened
+  try {
+    await opened
+    if (disconnectError) throw disconnectError
+  } catch (error) {
+    client.stop()
+    throw error
+  }
   readline = createInterface({ input: process.stdin })
   for await (const line of readline) {
+    if (disconnectError) break
     const text = line.trim()
     if (!text) continue
     if (text.startsWith('/')) {
@@ -246,6 +259,7 @@ export async function runCli(options = parseArguments(process.argv.slice(2))) {
   }
   client.stop()
   readline.close()
+  if (disconnectError) throw disconnectError
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {

@@ -6,6 +6,7 @@ import { RealtimeAgentDeliveryRuntime } from '../realtime-agent-delivery-runtime
 const DEFAULT_INTERVAL_MS = 60_000
 const DEFAULT_QUIET_MS = 800
 const DEFAULT_RETRY_MS = 1_000
+const MAX_TIMEOUT_MS = 2_147_483_647
 
 function text(value) {
   return String(value || '').trim()
@@ -171,10 +172,13 @@ export class ProgressAnnouncementManager {
     this.cancelTimer()
     const next = this.nextCandidate()
     if (!next) return
+    // Node reduces overflowing delays to 1 ms. Wake in bounded steps and
+    // let deliver() recheck the original deadline before speaking.
+    const delay = Math.min(MAX_TIMEOUT_MS, Math.max(0, next.dueAt - this.now()))
     this.timer = this.setTimer(() => {
       this.timer = null
       this.deliver().catch(error => this.onError(error))
-    }, Math.max(0, next.dueAt - this.now()))
+    }, delay)
     this.timer?.unref?.()
   }
 

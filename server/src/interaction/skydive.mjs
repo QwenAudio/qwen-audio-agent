@@ -197,7 +197,7 @@ export class SkydiveInteraction {
     }
     // Only forward known failure descriptions. Raw provider errors may contain private data.
     if (phase === 'failed' && reason === 'input_permission_denied') {
-      next.text = 'Electron 缺少 macOS 辅助功能权限，无法操作键盘和鼠标。'
+      next.text = '桌面应用缺少 macOS 辅助功能权限，无法操作键盘和鼠标。'
     }
     if (phase === 'failed' && reason === 'invalid_decision') {
       next.text = '没能解析下一步桌面操作，执行已停止。'

@@ -651,7 +651,10 @@ function needsBackendAuthentication(state) {
 
 function backendSetupLabel(state, runtimeReady) {
   if (state.id === 'none') return ''
-  if (state.id === COMPUTER_BACKEND && !state.ready) return t(SKYDIVE_FRONTEND_REQUIRED)
+  if (state.id === COMPUTER_BACKEND) {
+    if (!state.ready) return t(SKYDIVE_FRONTEND_REQUIRED)
+    return runtimeReady ? t('桌面控制 · 已就绪') : t('桌面控制')
+  }
   if (!state.ready && !state.installable && state.id !== 'llm') return state.statusLabel || state.reason || ''
   const reuse = canReuseVoice(state) || (state.installable && voiceReuseOption(state))
   if (!nativeBackends.has(state.id) && reuse) {
@@ -728,13 +731,15 @@ function renderBackendOptions(currentValue) {
   const query = backendSearch.value.trim().toLocaleLowerCase()
   const visibleStates = states.filter(state => {
     if (!query) return true
-    return [state.label, state.id, state.statusLabel, state.reason, backendSetupLabel(state, false)]
+    const aliases = state.id === COMPUTER_BACKEND ? ['Computer Use', '桌面控制', '电脑控制', '电脑操作'] : []
+    return [state.label, state.id, state.statusLabel, state.reason, backendSetupLabel(state, false), ...aliases]
       .some(value => String(value || '').toLocaleLowerCase().includes(query))
   })
-  const firstBackend = visibleStates.find(state => state.id === 'deepseek')
-  const standalone = visibleStates.filter(state => state.id === 'none')
-  if (firstBackend) standalone.unshift(firstBackend)
-  const otherBackends = visibleStates.filter(state => state.id !== 'none' && state !== firstBackend)
+  // Built-in Skydive stays near the top even when the selected voice
+  // provider is incompatible. The disabled row explains how to enable it.
+  const standalone = ['deepseek', COMPUTER_BACKEND, 'none']
+    .map(id => visibleStates.find(state => state.id === id)).filter(Boolean)
+  const otherBackends = visibleStates.filter(state => !standalone.includes(state))
   const installed = otherBackends.filter(state => state.ready || canReuseVoice(state))
   const available = otherBackends.filter(state => state.installable)
   const unavailable = otherBackends.filter(state => !state.installable && !state.ready && !canReuseVoice(state))
@@ -765,7 +770,7 @@ function renderBackendRow(state, selected) {
   row.className = 'backend-row'
   row.classList.toggle('selected', state.id === selected)
   row.classList.toggle('installing', installingBackend === state.id)
-  if (state.title) row.title = state.title
+  if (state.title) row.title = t(state.title)
 
   const choice = document.createElement('label')
   choice.className = 'backend-choice'

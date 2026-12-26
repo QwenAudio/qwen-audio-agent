@@ -2,7 +2,7 @@ import { inputBridge } from './pixel-bridge.mjs'
 import { existsSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 
-// Only the helper loads the addon. Capability checks must not initialize Electron
+// Development capability checks must not initialize Electron
 // or request input access when the host is running in ordinary voice mode.
 export function nativeInputAvailable() {
   return process.platform === 'darwin' && existsSync(new URL('../dist/pixel-input.node', import.meta.url))
@@ -36,7 +36,7 @@ function integer(value, low, high) {
   if (!Number.isInteger(value) || value < low || value > high) throw Error('Invalid coordinate or input value')
   return value
 }
-export function createInput(post, draw = () => {}, cursor = () => null) {
+export function createInput(post, draw = () => {}, cursor = () => null, owner = 'Electron') {
   function move(p) {
     const from = cursor()
     post(1,...p)
@@ -57,12 +57,12 @@ export function createInput(post, draw = () => {}, cursor = () => null) {
   }
   async function execute(a, view, valid) {
     if (a.op === 'release') return release()
-    // Check in the helper process at the time of input, including when a long
+    // Check in the process posting the event, including when a long
     // drag or text operation resumes. Never cache the launch-time grant.
     const check = () => {
       if (!valid()) throw Error('Computer mode ended')
       if (!post(0)) {
-        const error = Error('请在 macOS「系统设置 → 隐私与安全性 → 辅助功能」中允许 Electron 控制电脑，然后重新下达指令。')
+        const error = Error('请在 macOS「系统设置 → 隐私与安全性 → 辅助功能」中允许 ' + owner + ' 控制电脑，然后重新下达指令。')
         error.code = 'input_permission_denied'
         throw error
       }
@@ -179,7 +179,7 @@ export function pixelHost({ screen, desktopCapturer, systemPreferences, globalSh
   async function run(child, id, action) {
     if (action.op === 'start') {
       if (active) throw Error('Desktop already in use')
-      if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') throw Error('Electron 缺少屏幕录制权限')
+      if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') throw Error((input.owner || 'Electron') + ' 缺少屏幕录制权限')
       if (!globalShortcut.register(shortcut, () => { stop(); onEmergency?.() })) throw Error('Emergency stop shortcut unavailable')
       active = { child, id }
       onActivity?.(true)

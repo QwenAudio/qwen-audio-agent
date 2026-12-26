@@ -1,27 +1,31 @@
 # Skydive 桌面控制（macOS）
 
-Skydive 是现有桌面端的一种后台选项。当前支持 macOS 开发版、内置 Gateway 和 Qwen Audio Realtime 前台。语音连接、音频和轮次管理与普通模式共享。独立的 Skydive Agent 接受文本指令，通过兼容 Chat Completions 的视觉模型控制桌面。
+Skydive 是现有桌面端的一种后台选项。当前支持 macOS 桌面端的内置 Gateway 和 Qwen Audio Realtime 前台。语音连接、音频和轮次管理与普通模式共享。独立的 Skydive Agent 接受文本指令，通过兼容 Chat Completions 的视觉模型控制桌面。
 
-## 启用和退出
+## 选择后台
 
-先在 QAA 配置好 Qwen Audio Realtime 语音前台，例如 qwen-audio-3.1-realtime-flash。安装依赖并准备 Node 开发头文件和 Xcode 命令行工具。确保没有旧版桌面应用占用单实例锁或复用外部 Gateway。
+1. 在「设置 → 语音前台」选择 Qwen Audio Realtime，例如 `qwen-audio-3.1-realtime-plus`。使用本机内置 Gateway。外部或远程 Gateway 没有桌面控制通道。
+2. 在「设置 → 后台 Agent」点击当前后台名称，选择「Skydive」。也可以搜索“桌面控制”。前台不兼容时，列表会显示原因。
+3. 填写视觉服务的 HTTPS 兼容接口地址、API Key、快脑和慢脑的模型名称，然后保存。两个模型共享此接口。截图和近期转写会发送到该地址，操作前请移开敏感内容。
+4. 在 macOS「系统设置 → 隐私与安全性」为 **Qwen Audio Agent** 开启屏幕录制及辅助功能权限。语音输入还需要麦克风权限。打包版由主应用直接采屏和发送键鼠事件。源码开发版通过 Electron 启动，辅助功能列表中显示 **Electron**。
 
-在仓库根目录执行。预先在进程环境注入配对的 DASHSCOPE_BASE_URL（以 /compatible-mode/v1 结尾）与 DASHSCOPE_API_KEY，或者同时提供 QWEN_AUDIO_COMPUTER_BASE_URL 和 QWEN_AUDIO_COMPUTER_API_KEY。两组变量不会混用。
+设置页选择和悬浮球的显示器按钮控制同一个后台。快捷按钮可以在 Skydive 和上次使用的普通后台之间切换。退出 Skydive 时会终止桌面执行并释放输入，原后台的协议、模型和凭据不变。运行时的选择不会覆盖下次启动使用的普通后台。
+
+## 源码启动与打包
+
+macOS 开发环境需要 Node 开发头文件和 Xcode 命令行工具。安装项目依赖后，桌面启动脚本会自动准备原生输入组件。也可以手动运行 `sh scripts/build-pixel-input.sh`。
 
 ```sh
-sh scripts/build-pixel-input.sh
 npm run build --workspace web
-QWEN_AUDIO_COMPUTER_USE=0 \
-QWEN_AUDIO_COMPUTER_FAST_MODEL=deepseek-v4.1-flash-1214 \
-QWEN_AUDIO_COMPUTER_SLOW_MODEL=deepseek-v4.1-flash-1214 \
 npm run desktop
 ```
 
-- 未设置 `QWEN_AUDIO_COMPUTER_USE` 时运行原有系统。设为 `0` 时显示 Skydive 选项且初始关闭，设为 `1` 时启动即开启。
-- 在设置页选择「Skydive」后台，或使用悬浮球的显示器按钮、菜单栏的「Skydive · Computer Use」切换。普通后台的协议、模型和凭据保持原样。关闭时终止控制、释放输入并恢复普通工具。切换不支持的语音前台前请先退出 Skydive。
+- `npm run desktop:build:local` 会构建使用本地临时签名的 macOS 安装包。发布签名沿用仓库已有的发行流程。
+- 无需设置环境变量即可在后台列表中选择 Skydive。设置 `QWEN_AUDIO_COMPUTER_USE=1` 可在已完成设置且视觉服务配置有效时启动即启用。默认关闭。
+- 可在启动前提供成对的 `QWEN_AUDIO_COMPUTER_BASE_URL` 和 `QWEN_AUDIO_COMPUTER_API_KEY`，或成对的 `DASHSCOPE_BASE_URL` 和 `DASHSCOPE_API_KEY`。两组配置不会混用。
 - 两个模型可以分开配置。未设置时快脑默认 deepseek-v4.1-flash-1214，慢脑跟随快脑。可同时设为 qwen4-max。通过 enable_thinking 分别请求关闭和开启思考。推理接口不做静默回退。
 - 需要麦克风、屏幕录制和辅助功能权限。操作中可按 ⌘⇧Esc 本地停止并退出双脑模式。紧急停止快捷键只在执行期间注册。已经发出的操作无法自动撤回。
-- **数据范围**　开启时，除识别到的纯进度追问外，用户流式转写或文本输入会先采集主屏全屏，再由快脑判断是否需要操作，包括闲聊。截图和近期转写发往配置的后台 API，前台的语音回复不作为执行指令。使用隔离桌面，移开敏感内容。前台不接收桌面截图。该开发模式通过模型提示要求高风险操作前询问，尚无独立的高风险动作审批器。请勿用于敏感生产环境。
+- **数据范围**　开启时，除识别到的纯进度追问外，用户流式转写或文本输入会先采集主屏全屏，再由快脑判断是否需要操作，包括闲聊。截图和近期转写发往配置的后台 API，前台的语音回复不作为执行指令。使用隔离桌面，移开敏感内容。前台不接收桌面截图。该模式通过模型提示要求高风险操作前询问，尚无独立的高风险动作审批器。请勿用于敏感生产环境。
 
 ## 信息流和更新节奏
 
@@ -109,7 +113,7 @@ Computer Use 前台只保留原版 PROMPT.md 的身份、个性化层级和语�
 
 ### 屏幕绘画与框选说明
 
-在悬浮球开启 Computer Use 后，可以说“在屏幕左边画一个红色爱心”“再加一颗蓝色星星”“框出搜索按钮并说明用途”“清除屏幕上的画”。绘制在主屏的鼠标穿透层，不修改底下的网页或文件。也可以从菜单栏选择“清除屏幕绘画和标注”。
+在悬浮球切换到 Skydive 后，可以说“在屏幕左边画一个红色爱心”“再加一颗蓝色星星”“框出搜索按钮并说明用途”“清除屏幕上的画”。绘制在主屏的鼠标穿透层，不修改底下的网页或文件。也可以从菜单栏选择“清除屏幕绘画和标注”。
 
 - draw_screen 兼容 SuperDrive 的字符串笔画格式。每行由颜色、线宽和 2–128 对 x,y 组成。两个轴独立归一化到 0–1000。show 替换，首批建议 6 笔，add 追加建议每批 12 笔。允许一次提交更多完整笔画，总量不超过 128 个标记。校验失败会反馈错误类别，最多重试两次。等待渲染回执超时不自动重发。默认保留至清除、退出模式或屏幕配置变化。旧的数组式 strokes 仍使用截图像素。
 - annotate_screen 与 explain_screen 使用截图像素，左上角 x,y 到右下角 x2,y2。可单独框选或用 boxes 一批标注 1–12 个区域。text 为引线说明，最长 100 字。add 时同 id 替换，默认 30 秒消失，duration_seconds 为 0 时常驻。所有标记合计最多 128 个。

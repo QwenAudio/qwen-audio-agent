@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
@@ -28,6 +29,32 @@ test('desktop packaging uses the lockfile-pinned Electron instead of a second ve
   // shared application modules there; the afterPack hook makes a second copy.
   assert.ok(config.files.includes('shared/**/*'))
   assert.ok(config.extraResources.every(item => !item.from.startsWith('shared')))
+})
+
+test('Skydive desktop adapters ship only on macOS, outside the development build output', () => {
+  const config = parse(readFileSync(new URL('../desktop/electron-builder.yml', import.meta.url), 'utf8'))
+  assert.ok(config.mac.files.includes('packages/skydive/desktop/**/*'))
+  assert.ok(!config.files.some(pattern => pattern.startsWith('packages/skydive/desktop/')))
+  assert.ok(!config.mac.files.some(pattern => pattern.startsWith('packages/skydive/dist/')))
+})
+
+test('prestart builds missing Skydive input once and tolerates a missing compiler', { skip: process.platform !== 'darwin' }, t => {
+  const root = mkdtempSync(join(tmpdir(), 'qwa-skydive-prestart-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, 'scripts'))
+  const entry = join(root, 'scripts/prepare-skydive.mjs')
+  writeFileSync(entry, readFileSync(new URL('../scripts/prepare-skydive.mjs', import.meta.url)))
+  const run = () => spawnSync(process.execPath, [entry], { encoding: 'utf8' })
+  const missing = run()
+  assert.equal(missing.status, 0)
+  assert.match(missing.stderr, /Continuing desktop startup/)
+  writeFileSync(join(root, 'scripts/build-pixel-input.sh'), [
+    'mkdir -p packages/skydive/dist',
+    'echo built >> packages/skydive/dist/pixel-input.node',
+  ].join('\n'))
+  assert.equal(run().status, 0)
+  assert.equal(run().status, 0)
+  assert.equal(readFileSync(join(root, 'packages/skydive/dist/pixel-input.node'), 'utf8'), 'built\n')
 })
 
 test('afterPack copies the external module without moving its application source', async t => {

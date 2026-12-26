@@ -6,7 +6,8 @@ import {
 
 const completed = { op: 'report', outcome: 'completed', text: 'verified' }
 const click = { op: 'click', x: 3, y: 6 }
-const frame = { width: 10, height: 10, data: 'abcd' }
+// The privacy sentinel must not be a possible substring of a random session UUID.
+const frame = { width: 10, height: 10, data: 'c2t5ZGl2ZQ==' }
 
 function setup(t, predict) {
   // Scripted foreground tests have a silent, independent observer.
@@ -231,7 +232,8 @@ test('long runs retain full text and bounded images and log safe timings', async
   assert.ok(logs.every(l => l.runId === logs[0].runId && l.elapsedMs >= 0))
   assert.equal(logs.at(-1).reason, 'completed')
   assert.equal(logs.at(-1).actionCount, 40)
-  assert.doesNotMatch(JSON.stringify(logs), /private|abcd/)
+  assert.doesNotMatch(JSON.stringify(logs), /private/)
+  assert.ok(!JSON.stringify(logs).includes(frame.data))
 })
 
 test('failed requests and interrupted inferences record distinct exit reasons', async t => {

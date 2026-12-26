@@ -54,6 +54,8 @@ extraResources:
 
 mac:
   category: public.app-category.productivity
+  files:
+    - packages/skydive/desktop/**/*
   icon: desktop/build/icon.icns
   hardenedRuntime: true
   # The legacy launcher path is a symlink to the signed helper bundle.

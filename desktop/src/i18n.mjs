@@ -135,6 +135,8 @@ const ENGLISH = {
   '清除屏幕绘画和标注': 'Clear drawings and annotations',
   '清除标注失败': 'Could not clear annotations',
   '快脑模型': 'Action model',
+  '桌面控制': 'Computer Use',
+  '桌面控制 · 已就绪': 'Computer Use · Ready',
   '慢脑模型': 'Review model',
   '快脑截图数': 'Action frames',
   '慢脑截图数': 'Review frames',

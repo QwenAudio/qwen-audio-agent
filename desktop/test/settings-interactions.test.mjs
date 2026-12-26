@@ -2,6 +2,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { createContext, runInContext } from 'node:vm'
+import {
+  COMPUTER_BACKEND, desktopBackendReport, skydiveFrontendAvailable, SKYDIVE_FRONTEND_REQUIRED,
+} from '../src/backend/desktop-selection.mjs'
+import { backendOptionStates, backendRuntimeReady, backendSelectionAvailable } from '../src/backend/options.mjs'
 
 // Exercise the shipped renderer callbacks with isolated DOM/IPC ports. These
 // regressions do not launch Electron or change the user's real settings.
@@ -133,6 +137,55 @@ test('a Skydive settings save does not inherit the previous backend connection e
   ui.context.activeBackend = ui.context.COMPUTER_BACKEND
   await ui.context.form.dispatch('submit')
   assert.deepEqual(ui.messages.at(-1), ['已应用。', 'success'])
+})
+
+test('the desktop picker keeps Skydive visible, searchable and separate from the saved Gateway backend', () => {
+  const { context: ui } = fixture()
+  const voice = { realtimeProvider: 'dashscope', realtimeModel: 'qwen-audio-3.1-live' }
+  const rows = []
+  Object.assign(ui, {
+    desktopBackendReport, skydiveFrontendAvailable, SKYDIVE_FRONTEND_REQUIRED,
+    backendOptionStates, backendRuntimeReady, backendSelectionAvailable,
+    computerAvailable: true, activeBackend: 'codex', settings: { agentProtocol: 'codex' },
+    backendReport: { backends: ['deepseek', 'qwen', 'codex'].map(id => ({ id, ready: true })) },
+    backendPickerName: element(), backendPickerTrigger: { dataset: {}, focus() {} },
+    backendPickerStatus: element(), backendSearch: element(), backendPickerEmpty: element(),
+    realtimeForm: { values: () => voice },
+    backendList: { replaceChildren(...items) { rows.splice(0, rows.length, ...items.filter(row => row.id)) } },
+    renderBackendRow: state => state, renderBackendConnection() {}, renderBackendInstallStatus() {},
+    setBackendPickerOpen() {}, sizeBackendPicker() {},
+  })
+  ui.document.createElement = element
+  runInContext([
+    sourceBetween('function selectedBackend()', '\nfunction voiceReuseOption('),
+    sourceBetween('function backendSetupLabel(', '\nfunction renderBackendConnection('),
+    sourceBetween('function renderBackendOptions(', '\nfunction renderBackendRow('),
+    sourceBetween('function selectBackend(', "\nbackendPickerTrigger.addEventListener('click'"),
+    sourceBetween('function syncBackendSettings(', '\nwindow.qwenAudioAgentDesktop.onComputerModeChanged'),
+  ].join('\n'), ui)
+  ui.renderBackendOptions('codex')
+  assert.deepEqual(rows.slice(0, 3).map(row => row.id), ['deepseek', COMPUTER_BACKEND, 'none'])
+  assert.equal(rows[1].selectable, false)
+  assert.equal(ui.backendSetupLabel(rows[1], false), SKYDIVE_FRONTEND_REQUIRED)
+  voice.realtimeModel = 'qwen-audio-3.1-realtime-plus'
+  for (const search of ['SkyDive', 'computer use', '桌面控制', '电脑控制', '电脑操作']) {
+    ui.backendSearch.value = search
+    ui.renderBackendOptions('codex')
+    assert.deepEqual(rows.map(row => row.id), [COMPUTER_BACKEND])
+    assert.equal(rows[0].selectable, true)
+  }
+  ui.selectBackend(COMPUTER_BACKEND)
+  assert.equal(ui.backendPickerName.textContent, 'Skydive')
+  assert.equal(ui.computerSettings.hidden, false)
+  assert.equal(ui.submit.disabled, false)
+  ui.syncBackendSettings({ computerAvailable: true, activeBackend: COMPUTER_BACKEND })
+  ui.renderBackendOptions(ui.activeBackend)
+  assert.equal(ui.selectedBackend(), COMPUTER_BACKEND)
+  assert.equal(ui.settings.agentProtocol, 'codex')
+  ui.syncBackendSettings({ computerAvailable: false, activeBackend: 'codex' })
+  ui.renderBackendOptions(ui.activeBackend)
+  assert.equal(ui.selectedBackend(), 'codex')
+  assert.equal(rows.some(row => row.id === COMPUTER_BACKEND), false)
 })
 
 for (const [message, invalid] of [

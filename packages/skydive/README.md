@@ -49,3 +49,5 @@ JS
 Build the input addon with `npm run build:native` on macOS with Xcode command-line tools and Node headers. Set `NODE_INCLUDE_DIR` if necessary. The output is `dist/pixel-input.node`.
 
 The separate `@qwen-audio-agent/skydive/desktop` export provides `nativeInputAvailable()` and `pixelHost()`. The Electron host supplies its screen, capture, system preferences, tray, shortcut and lifecycle APIs and bridges requests to `pixelHost.handle`. Screen recording and input permissions are required for real operations. The adapter captures the primary display and posts global input. Press Command+Shift+Esc during execution to stop it.
+
+The packaged macOS desktop app builds a universal addon at `Resources/runtime/native/pixel-input.node`. The Qwen Audio Agent main process injects the native function into `createHostInput` and passes that input adapter to `pixelHost`. The application that asks for input access also posts the events. Development launches keep the separate Electron helper. Neither path requests access just by opening the backend picker.

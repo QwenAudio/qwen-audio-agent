@@ -70,6 +70,7 @@ import {
   COMPUTER_BACKEND, createDesktopSelection, gatewaySettingsPatch,
   skydiveFrontendAvailable, validateSkydiveSettings,
 } from './backend/desktop-selection.mjs'
+import { loadSkydiveHost } from './backend/skydive-host.mjs'
 import { computerKeys, publicComputerSettings } from '../../shared/computer-settings.mjs'
 import { createSettingsStore } from './settings-store.mjs'
 import { desktopClientPaths } from './client-paths.mjs'
@@ -224,17 +225,13 @@ let lastRuntimeError = ''
 let desktopUpdater = null
 let tray = null
 let pixels
-// The optional Skydive helper is only shipped for development on macOS.
-// A missing addon must not block normal desktop startup or load native input.
-let pixelHost
-if (process.platform === 'darwin' && !app.isPackaged && ['0', '1'].includes(process.env.QWEN_AUDIO_COMPUTER_USE)) {
-  try {
-    const desktop = await import('../../packages/skydive/desktop/pixel-control.mjs')
-    if (desktop.nativeInputAvailable()) pixelHost = desktop.pixelHost
-  } catch (error) {
-    logger.warn('skydive.desktop_unavailable', { code: error.code })
-  }
-}
+const pixelHost = await loadSkydiveHost({
+  platform: process.platform, packaged: app.isPackaged, resourcesPath: process.resourcesPath,
+  BrowserWindow, ipcMain,
+}).catch(error => {
+  logger.warn('skydive.desktop_unavailable', { code: error.code })
+  return null
+})
 const computerAvailable = Boolean(pixelHost)
 let computerGeneration = 0
 const backendSelection = createDesktopSelection(initialSettings.agentProtocol)
@@ -265,6 +262,7 @@ function ensurePixelHost() {
     },
     tray: { setTitle: title => tray?.setTitle(title) },
     onReady: granted => logger.info('pixel.input_ready', {
+      owner: app.isPackaged ? app.getName() : 'Electron',
       granted, screen: systemPreferences.getMediaAccessStatus('screen'),
       microphone: systemPreferences.getMediaAccessStatus('microphone'),
     }),
@@ -292,7 +290,16 @@ function selectDesktopBackend(id, reason) {
     createTray()
     return
   }
-  if (enabled) ensurePixelHost()
+  if (enabled) {
+    try {
+      ensurePixelHost()
+    } catch (error) {
+      if (reason === 'settings') throw error
+      dialog.showErrorBox('Skydive', desktopText(error.message))
+      createTray()
+      return
+    }
+  }
   if (backendSelection.computer && !enabled) computerGeneration++
   backendSelection.select(id)
   if (!changed) return
@@ -302,6 +309,14 @@ function selectDesktopBackend(id, reason) {
   }
   embeddedGateway?.child?.postMessage({ type: 'computer-mode', enabled, reason, generation: computerGeneration })
   logger.info('computer_use.mode', { enabled, reason })
+  // Only a user selection may raise the OS prompt. Startup and ordinary
+  // sessions never request input access on behalf of Skydive.
+  if (enabled && app.isPackaged) {
+    const host = pixels
+    void host.permission(false).then(status => {
+      if (host === pixels && status === 'not-determined') return host.permission(true)
+    })
+  }
   refreshComputerShortcuts()
 }
 let gatewayAccessToken = String(
@@ -772,7 +787,7 @@ async function showComputerUsePermissions() {
     const permissions = await desktopPermissionStatus('darwin', desktopPermissionOptions)
     const owners = [
       ['screen', '屏幕录制 · Qwen Audio Agent'],
-      ['accessibility', pixels ? '辅助功能 · Electron' : '辅助功能 · Qwen Audio Agent'],
+      ['accessibility', pixels && !app.isPackaged ? '辅助功能 · Electron' : '辅助功能 · Qwen Audio Agent'],
     ]
     const missing = owners.filter(([kind]) => permissions[kind].action)
     const statusLabel = kind => desktopText({
@@ -1785,7 +1800,9 @@ if (!app.requestSingleInstanceLock()) {
       app.dock?.hide()
     }
     if (process.env.QWEN_AUDIO_COMPUTER_USE === '1' && !computerAvailable) {
-      dialog.showErrorBox('Computer Use', 'Skydive 需要 macOS 开发版。请在仓库根目录运行 sh scripts/build-pixel-input.sh 编译原生组件。')
+      dialog.showErrorBox('Skydive', app.isPackaged
+        ? 'Skydive 需要包含桌面输入组件的 macOS 安装包。'
+        : 'Skydive 需要 macOS。请在仓库根目录运行 sh scripts/build-pixel-input.sh 编译原生组件。')
     }
     if (process.env.QWEN_AUDIO_COMPUTER_USE === '1' && computerAvailable
       && !setupRequired && isLoopbackUrl(initialSettings.gatewayUrl)) {

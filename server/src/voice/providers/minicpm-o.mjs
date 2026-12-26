@@ -73,6 +73,9 @@ export const miniCpmOProvider = {
 
   model: () => MODEL_ID,
   modelProfile,
+  // The service owns its single model. Build the catalog from the active
+  // endpoint so clients can verify the negotiated audio/video capabilities.
+  modelCatalog: () => [modelProfile()],
   voice: () => null,
   isConfigured: () => connection.configured,
   missingConfigurationMessage: '请先选择 minicpm-o 并配置 QWEN_AUDIO_REALTIME_URL',

@@ -462,7 +462,8 @@ async function preparePage(context, path, diagnostics, pageBaseUrl = `${baseUrl}
   const videoProfile = path.includes('video-call') ? {
     id: 'test-omni', label: 'Test Omni', family: 'omni',
     modelCapabilities: { textInput: true, audioInput: true, imageInput: true, videoInput: true },
-    transportCapabilities: { textInput: true, audioInput: true, imageBufferInput: !path.includes('no-video-transport') },
+    transportCapabilities: { textInput: !path.includes('no-text-transport'), audioInput: true,
+      imageBufferInput: !path.includes('no-video-transport') },
   } : null
   await page.route('**/api/health', route => route.fulfill({
     status: 200,
@@ -1120,6 +1121,12 @@ async function testCameraPermission(context, diagnostics) {
   await unsupported.getByRole('button', { name: '开启麦克风', exact: true }).waitFor()
   assert.equal(await unsupported.getByRole('button', { name: '开启视频', exact: true }).count(), 0)
   await finishPage(unsupported, diagnostics)
+
+  const videoOnly = await preparePage(context, '?browser-smoke=video-call-no-text-transport', diagnostics)
+  await videoOnly.getByRole('button', { name: '开启视频', exact: true }).waitFor()
+  assert.equal(await videoOnly.locator('.multimodal-composer').count(), 0)
+  assert.equal(await videoOnly.locator('.model-status small').innerText(), 'Video · Audio')
+  await finishPage(videoOnly, diagnostics)
 }
 
 async function testComposerIme(context, diagnostics) {

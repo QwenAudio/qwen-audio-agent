@@ -230,11 +230,10 @@ export default function App() {
   const [activity, setActivity] = useState(t('正在检查后台 Agent'))
   const [frontend, setFrontend] = useState({ label: 'Realtime Agent' })
   const [modelStatus, setModelStatus] = useState(() => realtimeModelStatus())
+  const availableInputModes = modelStatus.modelInputModes.filter(mode => modelStatus.transportInputModes.includes(mode))
   const composerEnabled = supportsComposerInput(activeClientType)
-    && (modelStatus.metadataStatus !== 'current' || modelStatus.modelInputModes.includes('text'))
-  const videoCallSupported = !compactVoiceControl
-    && modelStatus.modelInputModes.includes('video')
-    && modelStatus.transportInputModes.includes('video')
+    && (modelStatus.metadataStatus !== 'current' || availableInputModes.includes('text'))
+  const videoCallSupported = !compactVoiceControl && availableInputModes.includes('video')
   useEffect(() => {
     if (!videoCallSupported) setVideoCallOpen(false)
   }, [videoCallSupported])
@@ -1548,7 +1547,7 @@ export default function App() {
       >
         <b>{modelLabel}</b>
         {modelStatus.metadataStatus === 'current'
-          ? <small>{modelInputModeList(modelStatus.modelInputModes)}</small>
+          ? <small>{modelInputModeList(availableInputModes)}</small>
           : <small>{t('模型能力信息不可用')}</small>}
       </div>
       <div className="status">

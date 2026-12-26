@@ -163,6 +163,7 @@ test('publishes truthful MiniCPM-o model and transport capabilities', () => {
   assert.equal(active.transportCapabilities.audioInput, true)
   assert.equal(active.transportCapabilities.textInput, false)
   assert.equal(active.transportCapabilities.imageBufferInput, false)
+  assert.deepEqual(active.modelCatalog, [active.modelProfile])
 })
 
 test('negotiates live visual input only when MiniCPM-o runs in video mode', t => {
@@ -175,10 +176,9 @@ test('negotiates live visual input only when MiniCPM-o runs in video mode', t =>
 
   config.audioProvider = 'minicpm-o'
   config.realtimeEndpoint = 'ws://127.0.0.1:32550/api/v1/realtime?mode=video'
-  assert.equal(
-    describeActiveRealtime('minicpm-o').transportCapabilities.imageBufferInput,
-    true,
-  )
+  const active = describeActiveRealtime('minicpm-o')
+  assert.equal(active.transportCapabilities.imageBufferInput, true)
+  assert.deepEqual(active.modelCatalog, [active.modelProfile])
 })
 
 test('connects to an official-protocol MiniCPM-o mock service', async t => {

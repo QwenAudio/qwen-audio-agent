@@ -284,8 +284,13 @@ export class RealtimeInputRuntime {
   }
 
   submit(event) {
-    if (this.getFrontend()?.modelCapabilities?.textInput === false) {
+    const frontend = this.getFrontend()
+    if (frontend?.modelCapabilities?.textInput === false) {
       this.send({ type: GatewayServerEvent.ERROR, message: '当前模型仅支持语音输入，请使用麦克风。' })
+      return
+    }
+    if (frontend?.transportCapabilities?.textInput === false) {
+      this.send({ type: GatewayServerEvent.ERROR, message: '当前连接不支持文字或附件，请使用麦克风。' })
       return
     }
     let parts

@@ -54,6 +54,31 @@ export function conversationItem(item) {
   }
 }
 
+// Both Doubao connections expect one ordered items array for each parallel
+// tool request. Different requests may finish in any order on one connection.
+export function createDoubaoToolBatches() {
+  const batches = new Map()
+  return {
+    expect(calls) {
+      if (calls.length < 2) return
+      const batch = new Map(calls.map(call => [call.call_id, null]))
+      // A malformed call without a unique ID cannot supply a matching result.
+      if (batch.has('') || batch.size !== calls.length) return
+      for (const callId of batch.keys()) batches.set(callId, batch)
+    },
+    output(item) {
+      const batch = batches.get(item.call_id)
+      if (!batch) return { type: 'conversation.item.create', items: [item] }
+      batch.set(item.call_id, item)
+      const items = [...batch.values()]
+      if (items.includes(null)) return null
+      for (const callId of batch.keys()) batches.delete(callId)
+      return { type: 'conversation.item.create', items }
+    },
+    clear() { batches.clear() },
+  }
+}
+
 export const doubaoWire = Object.freeze({
   encodeOutgoing: payload => ({
     event_id: id('event'),

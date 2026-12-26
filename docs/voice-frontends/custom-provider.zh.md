@@ -61,7 +61,7 @@ Provider 和 Protocol 会在注册与建连时校验；缺少方法或返回无�
 
 模拟服务按原生协议返回消息，不调用适配器生成模拟回复。新增协议时补充对应 fixture，再运行共享测试。这是可重复的契约验证，不能替代真实服务联调或音频设备测试。
 
-`server/test/native-tool-continuation.test.mjs` 进一步覆盖 MCP 结果归一化、`ToolCallHandler` 和本地原生协议服务的完整链路，包括工具失败、请求异常与混合结果。[豆包 Seeduplex](https://docs.volcengine.com/docs/DoubaoVoice/endtoend-realtime-voice-full-duplex-version?lang=zh) 的工具调用可能先于 `response.done`，服务要收到匹配的工具结果后才结束该轮交互；测试不能为了发送回执而提前模拟终止事件。
+`server/test/native-tool-continuation.test.mjs` 进一步覆盖 MCP 结果归一化、`ToolCallHandler` 和本地原生协议服务的完整链路，包括工具失败、请求异常与混合结果。[豆包 Seeduplex](https://docs.volcengine.com/docs/doubao-voice/access-must-read?lang=zh) 的工具调用可能先于 `response.done`，服务要收到匹配的工具结果后才结束该轮交互。当单个事件包含多次调用时，两种豆包适配器都会按原调用顺序将结果合并到一条 `conversation.item.create` 中。测试应保留这一时序。
 
 [Google Live](https://ai.google.dev/api/live) 使用 `clientContent` 和 `turnComplete: false` 写入上下文，提交 turn 才触发回复。与部分协议的被动历史注入不同，Google 规定 `clientContent` 也会打断当前生成：排队投递会等待空闲，立即投递的授权或上下文则可能打断。工具结果由服务原生续答；`generationComplete` 不代表该轮结束，收到 `turnComplete` 后才释放回复槽位。
 

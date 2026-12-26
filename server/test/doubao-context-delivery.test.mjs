@@ -44,25 +44,49 @@ test('Seed drops pending microphone frames on mute and close, even during a burs
   ])
 })
 
-test('Seed joins parallel outputs in call order without delaying other batches', async t => {
-  const { frontend, sent } = fixture(t, doubaoSeedRealtimeProvider)
-  frontend.handleProviderEvent({ type: 'response.created', question_id: 'q1' })
-  for (const ids of [['a', 'b'], ['c', 'd']]) {
-    frontend.handleProviderEvent({
-      type: 'response.function_call_arguments.done',
-      items: ids.map(call_id => ({ name: 'lookup', call_id, arguments: '{}' })),
-    })
-  }
-  for (const key of ['b', 'd', 'c', 'a']) await frontend.sendFunctionOutput(key, { key })
-  assert.deepEqual(sent.map(event => event.items.map(item => item.call_id)), [['c', 'd'], ['a', 'b']])
-  for (const event of sent) {
-    assert.equal(event.type, 'conversation.item.create')
-    for (const item of event.items) {
-      assert.equal(item.role, 'tool')
-      assert.equal(JSON.parse(item.content[0].text).key, item.call_id)
+for (const provider of [doubaoSeeduplexProvider, doubaoSeedRealtimeProvider]) {
+  test(provider.key + ' joins parallel outputs in call order without delaying other batches', async t => {
+    const { frontend, sent } = fixture(t, provider)
+    if (provider === doubaoSeedRealtimeProvider) frontend.handleProviderEvent({ type: 'response.created', question_id: 'q1' })
+    for (const ids of [['a', 'b'], ['c', 'd']]) {
+      frontend.handleProviderEvent({
+        type: 'response.function_call_arguments.done',
+        items: ids.map(call_id => ({ name: 'lookup', call_id, arguments: '{}' })),
+      })
     }
-  }
-})
+    for (const key of ['b', 'd']) await frontend.sendFunctionOutput(key, { key })
+    assert.deepEqual(sent, [])
+    for (const key of ['c', 'a']) await frontend.sendFunctionOutput(key, { key })
+    assert.deepEqual(sent.map(event => event.items.map(item => item.call_id)), [['c', 'd'], ['a', 'b']])
+    for (const event of sent) {
+      assert.equal(event.type, 'conversation.item.create')
+      for (const item of event.items) {
+        assert.equal(item.role, 'tool')
+        assert.equal(item.type, provider === doubaoSeedRealtimeProvider ? 'message' : undefined)
+        assert.equal(JSON.parse(item.content[0].text).key, item.call_id)
+      }
+    }
+  })
+
+  test(provider.key + ' drops partial tool batches on error and session close', () => {
+    for (const reset of ['error', 'close']) {
+      const protocol = provider.createProtocol()
+      const calls = ids => protocol.normalizeIncoming({
+        type: 'response.function_call_arguments.done',
+        items: ids.map(call_id => ({ call_id, name: 'lookup', arguments: '{}' })),
+      })
+      const output = id => protocol.conversationItemCreate(protocol.functionOutputItem(id, { id }))
+      if (provider === doubaoSeedRealtimeProvider) protocol.normalizeIncoming({ type: 'response.created', question_id: 'q1' })
+      calls(['a', 'b'])
+      assert.equal(output('a'), null)
+      if (reset === 'error') protocol.normalizeIncoming({ type: 'error' })
+      else protocol.sessionClose()
+      if (provider === doubaoSeedRealtimeProvider) protocol.normalizeIncoming({ type: 'response.created', question_id: 'q2' })
+      calls(['b'])
+      assert.deepEqual(output('b').items.map(item => item.call_id), ['b'])
+    }
+  })
+}
 
 test('Doubao sends consecutive context-only deliveries without triggering inference', async t => {
   const { frontend, sent } = fixture(t)

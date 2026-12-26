@@ -169,10 +169,8 @@ export class SkydiveInteraction {
       turn.updates++
     } else if (type === Event.TRANSCRIPT_FINAL && content?.trim()) {
       // An early final does not validate a turn while VAD is still listening.
-      if (turn.vad && !turn.stopped) {
-        turn.final = content
-        return
-      }
+      turn.final = content
+      if (turn.vad && !turn.stopped) return
       turn.stopped = true
       const duplicate = turn.sent && withoutPunctuation(turn.sent) === withoutPunctuation(content)
       this.logger.info('computer_use.transcript', {
@@ -236,9 +234,9 @@ export class SkydiveInteraction {
       return
     }
 
-    // VAD may have stopped before ASR yields any text. A question arriving
-    // in that gap still belongs to the previous instruction.
-    if (turn?.voice && (!turn.stopped || !sent)) return
+    // Silence old questions during speech and the gap before the transcript.
+    // A resolved status query has text but deliberately sends no instruction.
+    if (turn?.voice && (!turn.stopped || !(turn.final || turn.content))) return
     const message = completion ? skydiveCompletion(next.text) : skydiveQuestion(next.text)
     const event = completion ? 'computer_use.completion' : 'computer_use.clarification'
     // Recheck queued speech even for a correction within the same ASR turn.

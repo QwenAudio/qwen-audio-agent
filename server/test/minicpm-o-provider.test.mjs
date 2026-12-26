@@ -181,11 +181,12 @@ test('negotiates live visual input only when MiniCPM-o runs in video mode', t =>
   )
 })
 
-test('connects to an official-protocol MiniCPM-o mock service', async t => {
+test('connects to an official-protocol MiniCPM-o mock service', { timeout: 10_000 }, async t => {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
   await new Promise(resolve => server.once('listening', resolve))
   const received = []
   const events = []
+  const completed = Promise.withResolvers()
 
   server.once('connection', socket => {
     socket.send(JSON.stringify({ type: 'session.queue_done' }))
@@ -227,7 +228,10 @@ test('connects to an official-protocol MiniCPM-o mock service', async t => {
       url: () => `ws://127.0.0.1:${address.port}/v1/realtime?mode=audio`,
     },
     agentContext: { client: { locale: 'zh-CN' } },
-    onEvent: event => events.push(event),
+    onEvent: event => {
+      events.push(event)
+      if (event.type === 'response.done') completed.resolve()
+    },
   })
   t.after(async () => {
     frontend.close()
@@ -243,7 +247,7 @@ test('connects to an official-protocol MiniCPM-o mock service', async t => {
   for (let index = 0; index < 10; index += 1) {
     frontend.appendAudio(tenthSecond)
   }
-  await new Promise(resolve => setTimeout(resolve, 30))
+  await completed.promise
 
   assert.equal(received.filter(message => message.type === 'input.append').length, 1)
   assert.deepEqual(

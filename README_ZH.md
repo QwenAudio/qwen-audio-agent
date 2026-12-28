@@ -39,7 +39,7 @@
 - 自主规划并执行多步任务，根据每一步的操作结果调整下一步动作
 - 桌面操作与实时语音对话并行，执行中可随时补充要求或更改目标
 
-<video src="https://github.com/user-attachments/assets/fc7be42b-9579-4721-a3dc-2aeb138d01b5" controls width="100%"></video>
+<video src="https://github.com/user-attachments/assets/fa092ac1-5bc4-4e52-9440-3610de96fda9" controls width="100%"></video>
 
 ## 对话继续，任务也在继续
 

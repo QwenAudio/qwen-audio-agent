@@ -45,7 +45,7 @@ tells you:
 - Multi-step task planning and execution that adapts to the result of each action
 - Realtime voice interaction during desktop tasks, so you can give follow-up instructions or change the goal mid-task
 
-<video src="https://github.com/user-attachments/assets/bb81f94c-a59b-4153-ad48-d0b7c31bb803" controls width="100%"></video>
+https://github.com/user-attachments/assets/bb81f94c-a59b-4153-ad48-d0b7c31bb803
 
 ## Conversation Continues, Tasks Too
 

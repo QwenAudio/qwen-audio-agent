@@ -62,9 +62,9 @@
 - 支持 WebUI、终端 TUI 和桌面悬浮球（macOS / Windows / Linux）
 - 支持当前用户的长期个性化覆盖与跨会话记忆
 
-## Computer Use with Skydive Model
+## Computer Use with Skydive Mode
 
-开启 [Skydive 模式](docs/desktop/dual-brain.zh.md)后，你可以一边看着 Agent 操作 Mac，一边用语音补充要求。视频中，Agent 在论文里框出编码器和解码器，用 Excalidraw 画出网络拓扑图，还在 2048 里拿到了 136 分。
+开启 [Skydive Mode](docs/desktop/dual-brain.zh.md)后，你可以一边看着 Agent 操作 Mac，一边用语音补充要求。视频中，Agent 在论文里框出编码器和解码器，用 Excalidraw 画出网络拓扑图，还在 2048 里拿到了 136 分。
 
 <video src="https://github.com/user-attachments/assets/fc7be42b-9579-4721-a3dc-2aeb138d01b5" controls width="100%"></video>
 

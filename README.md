@@ -69,9 +69,9 @@ result naturally returns to the current conversation:
 - WebUI, terminal TUI, and desktop floating orb (macOS / Windows / Linux)
 - Long-term per-user personalization and cross-session memory
 
-## Computer Use with Skydive Model
+## Computer Use with Skydive Mode
 
-With [Skydive](docs/desktop/dual-brain.md), you can guide the Agent by voice as it works on your Mac. Watch it highlight the encoder and decoder in a paper, draw a network diagram in Excalidraw, and play 2048.
+With [Skydive Mode](docs/desktop/dual-brain.md), you can guide the Agent by voice as it works on your Mac. Watch it highlight the encoder and decoder in a paper, draw a network diagram in Excalidraw, and play 2048.
 
 <video src="https://github.com/user-attachments/assets/fc7be42b-9579-4721-a3dc-2aeb138d01b5" controls width="100%"></video>
 

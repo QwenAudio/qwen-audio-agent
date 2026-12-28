@@ -62,9 +62,12 @@
 - 支持 WebUI、终端 TUI 和桌面悬浮球（macOS / Windows / Linux）
 - 支持当前用户的长期个性化覆盖与跨会话记忆
 
-## Computer Use with Skydive Mode
+## 用语音操控电脑
 
-开启 [Skydive Mode](docs/desktop/dual-brain.zh.md)后，你可以一边看着 Agent 操作 Mac，一边用语音补充要求。视频中，Agent 在论文里框出编码器和解码器，用 Excalidraw 画出网络拓扑图，还在 2048 里拿到了 136 分。
+- macOS 桌面端支持 [Skydive 模式](docs/desktop/dual-brain.zh.md)，可通过语音控制鼠标和键盘
+- 结合当前屏幕内容和多轮对话，定位并框选目标区域，添加文字标注
+- 自主规划并执行多步任务，根据每一步的操作结果调整下一步动作
+- 桌面操作与实时语音对话并行，执行中可随时补充要求或更改目标
 
 <video src="https://github.com/user-attachments/assets/fc7be42b-9579-4721-a3dc-2aeb138d01b5" controls width="100%"></video>
 

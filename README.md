@@ -71,7 +71,10 @@ result naturally returns to the current conversation:
 
 ## Computer Use with Skydive Mode
 
-With [Skydive Mode](docs/desktop/dual-brain.md), you can guide the Agent by voice as it works on your Mac. Watch it highlight the encoder and decoder in a paper, draw a network diagram in Excalidraw, and play 2048.
+- Voice control of the mouse and keyboard through [Skydive Mode](docs/desktop/dual-brain.md) on macOS
+- On-screen highlighting and text annotations guided by the current screen and conversation history
+- Multi-step task planning and execution that adapts to the result of each action
+- Realtime voice interaction during desktop tasks, so you can give follow-up instructions or change the goal mid-task
 
 <video src="https://github.com/user-attachments/assets/fc7be42b-9579-4721-a3dc-2aeb138d01b5" controls width="100%"></video>
 

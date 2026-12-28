@@ -32,6 +32,15 @@
 - **2026-08-20 · [v1.11.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v1.11.0)**
   🧩 开放可嵌入 Gateway 与 Realtime Provider 扩展；🛠️ 支持安装与管理 Agent Skill；📎 TUI 支持多模态输入；🎨 皮肤动画联动运行状态。
 
+## Skydive 模式：让 Agent 上手操作电脑
+
+- macOS 桌面端支持 [Skydive 模式](docs/desktop/dual-brain.zh.md)，可通过语音控制鼠标和键盘
+- 结合当前屏幕内容和多轮对话，定位并框选目标区域，添加文字标注
+- 自主规划并执行多步任务，根据每一步的操作结果调整下一步动作
+- 桌面操作与实时语音对话并行，执行中可随时补充要求或更改目标
+
+<video src="https://github.com/user-attachments/assets/fc7be42b-9579-4721-a3dc-2aeb138d01b5" controls width="100%"></video>
+
 ## 对话继续，任务也在继续
 
 对话不会因为后台任务而停下；任务完成后，结果会自然回到当前对话：
@@ -61,15 +70,6 @@
 - 任务结果自动回到当前对话，支持继续追问和修改
 - 支持 WebUI、终端 TUI 和桌面悬浮球（macOS / Windows / Linux）
 - 支持当前用户的长期个性化覆盖与跨会话记忆
-
-## 用语音操控电脑
-
-- macOS 桌面端支持 [Skydive 模式](docs/desktop/dual-brain.zh.md)，可通过语音控制鼠标和键盘
-- 结合当前屏幕内容和多轮对话，定位并框选目标区域，添加文字标注
-- 自主规划并执行多步任务，根据每一步的操作结果调整下一步动作
-- 桌面操作与实时语音对话并行，执行中可随时补充要求或更改目标
-
-<video src="https://github.com/user-attachments/assets/fc7be42b-9579-4721-a3dc-2aeb138d01b5" controls width="100%"></video>
 
 ## 参考架构
 

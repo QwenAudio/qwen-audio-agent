@@ -38,6 +38,15 @@ tells you:
 - **2026-08-20 · [v1.11.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v1.11.0)**
   🧩 Adds embeddable Gateway and Realtime Provider extensions; 🛠️ supports installing and managing Agent Skills; 📎 adds multimodal input to the TUI; 🎨 links pet animations to runtime states.
 
+## Computer Use with Skydive Mode
+
+- Voice control of the mouse and keyboard through [Skydive Mode](docs/desktop/dual-brain.md) on macOS
+- On-screen highlighting and text annotations guided by the current screen and conversation history
+- Multi-step task planning and execution that adapts to the result of each action
+- Realtime voice interaction during desktop tasks, so you can give follow-up instructions or change the goal mid-task
+
+<video src="https://github.com/user-attachments/assets/0a07ab43-a80e-4626-a365-f174d874f0e2" controls width="100%"></video>
+
 ## Conversation Continues, Tasks Too
 
 Conversation doesn't stop for background tasks; when a task completes, the
@@ -68,15 +77,6 @@ result naturally returns to the current conversation:
 - Task results automatically return to the current conversation, supporting follow-up questions and modifications
 - WebUI, terminal TUI, and desktop floating orb (macOS / Windows / Linux)
 - Long-term per-user personalization and cross-session memory
-
-## Computer Use with Skydive Mode
-
-- Voice control of the mouse and keyboard through [Skydive Mode](docs/desktop/dual-brain.md) on macOS
-- On-screen highlighting and text annotations guided by the current screen and conversation history
-- Multi-step task planning and execution that adapts to the result of each action
-- Realtime voice interaction during desktop tasks, so you can give follow-up instructions or change the goal mid-task
-
-<video src="https://github.com/user-attachments/assets/fc7be42b-9579-4721-a3dc-2aeb138d01b5" controls width="100%"></video>
 
 ## Architecture
 

@@ -44,6 +44,20 @@ QWEN_AUDIO_WEB_SEARCH_PROVIDER=parallel
 `QWEN_AUDIO_WEB_SEARCH_MCP_*` 设置；如需发送 Parallel API Key，请选择 `mcp` 并显式
 配置地址与 Token。
 
+如果只希望检索厂商的官方文档，可显式选择 [Context.dev](https://docs.context.dev/search/filters.md)
+并单独配置密钥：
+
+```dotenv
+QWEN_AUDIO_WEB_SEARCH_PROVIDER=contextdev
+CONTEXT_DEV_API_KEY=your-key
+QWEN_AUDIO_CONTEXTDEV_DOMAINS=example.org,example.com
+```
+
+示例域名请换成实际的来源域名（最多 100 个，逗号分隔，包含子域名）；不限来源时可省略。
+仅在搜索时向 Context.dev 发送查询词、结果数量和可选的域名列表。语音模型会收到标题、摘要、
+链接和可用的发布日期。此方式忽略自定义 MCP 设置，未配置专用密钥时不启用，不自动重试或
+跟随重定向。删除该选项即可恢复原有配置。
+
 内置的 [SpecStream](https://specstream.ai/docs) 预设连接 SpecStream MCP 服务
 （`https://api.specstream.ai/mcp`），以 fast 档调用其 `search_web` 工具。该预设需要
 API Key，当前计费与使用限制请以[官方服务文档](https://specstream.ai/docs/search-api)为准：
@@ -68,7 +82,7 @@ QWEN_AUDIO_WEB_SEARCH_MCP_TOKEN=your-token
 QWEN_AUDIO_WEB_SEARCH_MCP_TOOL=web_search
 ```
 
-可选 `so360`（默认）、`bing`、`bailian`、`keenable`、`parallel`、`specstream`、`mcp` 或 `none`。设置 `none` 只关闭搜索，网页读取工具仍可用；同时关闭搜索和网页读取时设置：
+可选 `so360`（默认）、`bing`、`bailian`、`keenable`、`parallel`、`contextdev`、`specstream`、`mcp` 或 `none`。设置 `none` 只关闭搜索，网页读取工具仍可用；同时关闭搜索和网页读取时设置：
 
 ```dotenv
 QWEN_AUDIO_WEB_TOOLS_ENABLED=false

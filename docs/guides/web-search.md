@@ -51,6 +51,22 @@ out of the frontend. It always uses this endpoint and the `web_search` tool and
 does not read the `QWEN_AUDIO_WEB_SEARCH_MCP_*` settings below; to send a
 Parallel API key, choose `mcp` and configure the URL and token explicitly.
 
+To limit search results to a vendor's own documentation, explicitly select
+[Context.dev](https://docs.context.dev/search/filters.md) and supply a dedicated key:
+
+```dotenv
+QWEN_AUDIO_WEB_SEARCH_PROVIDER=contextdev
+CONTEXT_DEV_API_KEY=your-key
+QWEN_AUDIO_CONTEXTDEV_DOMAINS=example.org,example.com
+```
+
+Replace the example domains with up to 100 comma-separated hostnames (subdomains
+are accepted), or omit the list for unrestricted search. Only a search sends the
+query, result limit and optional domain list to Context.dev. The voice model
+receives titles, descriptions, links and available publication dates. This
+provider ignores custom MCP settings, stays disabled without its key and does
+not retry or follow redirects. Remove the selection to restore the previous setup.
+
 The built-in [SpecStream](https://specstream.ai/docs) preset connects to the
 SpecStream MCP server (`https://api.specstream.ai/mcp`) and calls its
 `search_web` tool in the fast tier. It requires an API key; see the
@@ -79,7 +95,7 @@ QWEN_AUDIO_WEB_SEARCH_MCP_TOKEN=your-token
 QWEN_AUDIO_WEB_SEARCH_MCP_TOOL=web_search
 ```
 
-Choose `so360` (default), `bing`, `bailian`, `keenable`, `parallel`, `specstream`, `mcp`, or `none`. Setting `none` disables search, not page fetching. Disable both search and page fetching with:
+Choose `so360` (default), `bing`, `bailian`, `keenable`, `parallel`, `contextdev`, `specstream`, `mcp`, or `none`. Setting `none` disables search, not page fetching. Disable both search and page fetching with:
 
 ```dotenv
 QWEN_AUDIO_WEB_TOOLS_ENABLED=false

@@ -9,11 +9,23 @@ export function resolveWebSearchConfiguration(env = process.env) {
   const dashscopeApiKey = String(env.DASHSCOPE_API_KEY || '').trim()
   const requestedProvider = String(env.QWEN_AUDIO_WEB_SEARCH_PROVIDER || '').trim().toLowerCase()
   const provider = requestedProvider || (explicitMcpUrl ? 'mcp' : 'so360')
-  if (!['bailian', 'bing', 'keenable', 'mcp', 'none', 'parallel', 'so360', 'specstream'].includes(provider)) {
+  const providers = ['bailian', 'bing', 'contextdev', 'keenable', 'mcp', 'none', 'parallel', 'so360', 'specstream']
+  if (!providers.includes(provider)) {
     throw new Error(
       '不支持的 Web Search Provider：'
-      + `${provider}（可选 bailian、bing、keenable、mcp、none、parallel、so360、specstream）`,
+      + `${provider}（可选 ${providers.join('、')}）`,
     )
+  }
+  if (provider === 'contextdev') {
+    const hosts = String(env.QWEN_AUDIO_CONTEXTDEV_DOMAINS || '').trim()
+    const domains = hosts ? hosts.toLowerCase().split(',').map(host => host.trim()) : []
+    if (domains.length > 100 || domains.some(host => !/^(?:[a-z0-9-]+\.)+[a-z0-9-]+$/u.test(host))) {
+      throw new Error('QWEN_AUDIO_CONTEXTDEV_DOMAINS 仅支持最多 100 个用逗号分隔的域名')
+    }
+    return {
+      provider,
+      contextDev: { apiKey: String(env.CONTEXT_DEV_API_KEY || '').trim(), domains },
+    }
   }
   if (provider === 'keenable') {
     // Keyless by default. Only KEENABLE_API_KEY is sent, so endpoint, token

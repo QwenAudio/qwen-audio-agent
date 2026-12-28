@@ -274,6 +274,7 @@ export const config = {
   realtimeVoice: realtimeFrontend.active.voice,
   gptLive1Timing: resolveGptLive1Timing(),
   webSearchProvider: webSearch.provider,
+  webSearchContextDev: webSearch.contextDev,
   webSearchMcpUrl: webSearch.mcpUrl,
   webSearchMcpToken: webSearch.mcpToken,
   webSearchMcpTool: webSearch.mcpTool,

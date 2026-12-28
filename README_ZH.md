@@ -38,25 +38,22 @@
 
 <table>
   <tr>
-    <th width="50%">办公</th>
-    <th width="50%">智能座舱</th>
+    <th width="33.33%">办公</th>
+    <th width="33.33%">智能座舱</th>
+    <th width="33.33%">Skydive</th>
   </tr>
   <tr>
-    <td width="50%">
+    <td width="33.33%">
       <video src="https://github.com/user-attachments/assets/ab570531-8da9-4af4-93fa-244bb6614c05" controls width="100%"></video>
     </td>
-    <td width="50%">
+    <td width="33.33%">
       <video src="https://github.com/user-attachments/assets/29375a62-d5d0-46e8-a963-e00118688002" controls width="100%"></video>
+    </td>
+    <td width="33.33%">
+      <video src="https://github.com/user-attachments/assets/fc7be42b-9579-4721-a3dc-2aeb138d01b5" controls width="100%"></video>
     </td>
   </tr>
 </table>
-
-### Skydive
-
-开启 [Skydive 模式](docs/desktop/dual-brain.zh.md)后，你可以一边看着 Agent 操作 Mac，一边用语音补充要求。
-演示中，Agent 在论文里框出编码器和解码器，用 Excalidraw 画出网络拓扑图，还在 2048 里拿到了 136 分。
-
-<video src="https://github.com/user-attachments/assets/fc7be42b-9579-4721-a3dc-2aeb138d01b5" controls width="100%"></video>
 
 ### 核心特色
 

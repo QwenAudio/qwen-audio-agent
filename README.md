@@ -45,25 +45,22 @@ result naturally returns to the current conversation:
 
 <table>
   <tr>
-    <th width="50%">Office</th>
-    <th width="50%">Smart Cockpit</th>
+    <th width="33.33%">Office</th>
+    <th width="33.33%">Smart Cockpit</th>
+    <th width="33.33%">Skydive</th>
   </tr>
   <tr>
-    <td width="50%">
+    <td width="33.33%">
       <video src="https://github.com/user-attachments/assets/ab570531-8da9-4af4-93fa-244bb6614c05" controls width="100%"></video>
     </td>
-    <td width="50%">
+    <td width="33.33%">
       <video src="https://github.com/user-attachments/assets/29375a62-d5d0-46e8-a963-e00118688002" controls width="100%"></video>
+    </td>
+    <td width="33.33%">
+      <video src="https://github.com/user-attachments/assets/fc7be42b-9579-4721-a3dc-2aeb138d01b5" controls width="100%"></video>
     </td>
   </tr>
 </table>
-
-### Skydive
-
-With [Skydive](docs/desktop/dual-brain.md), you can guide the Agent by voice as it works on your Mac.
-Watch it highlight the encoder and decoder in a paper, draw a network diagram in Excalidraw, and score 136 points in 2048.
-
-<video src="https://github.com/user-attachments/assets/fc7be42b-9579-4721-a3dc-2aeb138d01b5" controls width="100%"></video>
 
 ### Core Features
 

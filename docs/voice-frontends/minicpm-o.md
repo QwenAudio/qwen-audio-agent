@@ -1,5 +1,29 @@
 # Using the MiniCPM-o Realtime Frontend
 
+## Hosted MiniCPM-o 5.5 audio with tools
+
+To use [ModelBest FC duplex](https://platform.modelbest.ai/console/docs/api/o5_5), select
+`minicpm-o`, leave the model and voice fields empty, and configure one of these endpoints.
+
+```bash
+QWEN_AUDIO_REALTIME_PROVIDER=minicpm-o
+QWEN_AUDIO_REALTIME_URL='wss://api.modelbest.ai/v1/realtime?model=MiniCPM-o-5.5&mode=audio'
+```
+
+For mainland China, use `wss://api.modelbest.cn/v1/realtime?model=MiniCPM-o-5.5&mode=audio`.
+Set `QWEN_AUDIO_REALTIME_API_KEY` privately to a credential for the selected site.
+There is no automatic retry against the other site. Switching from a local deployment
+sends microphone audio, instructions, enabled tool definitions and tool results to
+ModelBest. Review enabled tools and service costs before connecting.
+
+The Gateway sends one second of audio per Unit and returns each tool result under its
+original call ID. Keep the input stream running during pauses so the model can consume
+results and finish speaking. This integration supports audio and native tool calls.
+It does not enable video, typed input, user transcription, context restoration or proactive
+announcements. Restore your previous endpoint and credentials to switch back.
+
+## MiniCPM-o 4.5
+
 qwen-audio-agent connects to
 [MiniCPM-o 4.5](https://github.com/OpenBMB/MiniCPM-o-Demo) through ModelBest's public Realtime
 protocol. The endpoint may be a user-managed local deployment or a compatible hosted service;
@@ -32,7 +56,7 @@ The adapter converts the clients' 16-bit PCM stream to the protocol's 16 kHz mon
 converts its 24 kHz mono float32 output back to 16-bit PCM, and maps MiniCPM-o session and response
 events into the shared realtime runtime.
 
-## Live vision
+### Live vision
 
 Use MiniCPM-o's video full-duplex endpoint to enable the negotiated WebUI
 visual-frame stream:
@@ -47,7 +71,7 @@ holds only the latest JPEG frame and adds it to the next one-second audio
 does not negotiate `input.image_buffer`, so clients cannot accidentally present
 an unsupported camera control.
 
-MiniCPM-o's public Realtime protocol does not currently define conversation items, structured
+The 4.5 Realtime protocol does not currently define conversation items, structured
 function-call events, client-triggered responses, or input transcription events. This integration
 therefore focuses on realtime voice conversation. Typed input, restored transcript history,
 proactive announcements, memory writes, and backend-Agent tools remain unavailable with this

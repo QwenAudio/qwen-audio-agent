@@ -22,6 +22,7 @@ test('uses compact realtime provider labels in the desktop status card', () => {
     'Speech-to-Speech',
   )
   assert.equal(realtimeStatusLabel('minicpm-o'), '面壁智能')
+  assert.equal(realtimeRuntimeLabel('minicpm-o', 'MiniCPM-o-5.5'), 'MiniCPM-o 5.5')
   assert.equal(realtimeStatusLabel('stepfun'), 'StepFun')
   assert.equal(realtimeStatusLabel('doubao-seeduplex'), '火山引擎')
   assert.equal(realtimeStatusLabel('volcengine'), '火山引擎')

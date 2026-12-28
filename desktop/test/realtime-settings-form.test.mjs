@@ -513,3 +513,13 @@ test('switching to an unvisited provider uses clean defaults', () => {
   assert.equal(values.realtimeModel, 'stepaudio-3-realtime-preview')
   assert.equal(values.realtimeApiKey, '')
 })
+
+test('ModelBest displays 5.5 only for the hosted FC audio endpoint', () => {
+  const provider = REALTIME_PROVIDERS.find(p => p.key === 'minicpm-o')
+  const model = realtimeUrl => realtimeSettingsFields(provider, { realtimeUrl }).find(field => field.slot === 'model')
+  assert.equal(model('wss://api.modelbest.ai/v1/realtime?model=MiniCPM-o-5.5&mode=audio').displayValue, 'MiniCPM-o 5.5')
+  assert.equal(model('').displayValue, 'MiniCPM-o 4.5')
+  const { slot, change } = formFixture({ realtimeProvider: 'minicpm-o' })
+  change('realtimeUrl', 'wss://api.modelbest.cn/v1/realtime?mode=audio&model=MiniCPM-o-5.5')
+  assert.equal(slot('model').value, 'MiniCPM-o 5.5')
+})

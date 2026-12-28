@@ -1,8 +1,11 @@
+import { isMiniCpm55AudioEndpoint, MINICPM_55_LABEL } from '../../shared/minicpm-o-endpoint.mjs'
 import { REALTIME_PROVIDERS, REALTIME_SETTING_SLOTS, realtimeSettingsProfileState, realtimeSettingsFromProfileState, realtimeProfileFieldKey, mergeRealtimeSettings } from '../../shared/realtime-provider-definitions.mjs'
 import { realtimeModelCatalog, resolveRealtimeModelProfile } from '../../shared/realtime-model-catalog.mjs'
 import { createSettingsPicker } from './settings-picker.mjs'
 
 export function realtimeSettingsFields(provider, values, catalogs) {
+  const modelLabel = provider.key === 'minicpm-o' && isMiniCpm55AudioEndpoint(values.realtimeUrl)
+    ? MINICPM_55_LABEL : provider.modelLabel
   const model = provider.settings.find(field => field.type === 'model')
   const profile = model ? resolveRealtimeModelProfile(values[model.key], provider.key, catalogs) : null
   return REALTIME_SETTING_SLOTS.map(slot => {
@@ -12,7 +15,7 @@ export function realtimeSettingsFields(provider, values, catalogs) {
       const serviceManaged = !model && ['model', 'voice'].includes(slot.slot)
       return {
         ...slot, key: undefined, disabled: true,
-        displayValue: slot.slot === 'model' ? provider.modelLabel || '由服务端配置'
+        displayValue: slot.slot === 'model' ? modelLabel || '由服务端配置'
           : serviceManaged ? '由服务端配置'
             : slot.slot === 'voice' && model ? '当前模型未提供音色配置' : '当前前台不支持配置',
         displayHint: serviceManaged ? '由服务端配置' : '当前前台不支持配置',
@@ -140,6 +143,7 @@ export function createRealtimeSettingsForm({ pickerRoot, panel, onChange, openEx
     input.addEventListener('change', () => {
       updateValue()
       validateModel()
+      if (provider.key === 'minicpm-o' && field.slot === 'endpoint') render()
       if (field.type === 'model') {
         render()
         panel.querySelector(`[data-setting="${field.key}"]`)?.focus()

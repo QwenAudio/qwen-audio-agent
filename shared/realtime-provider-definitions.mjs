@@ -85,7 +85,7 @@ export const REALTIME_PROVIDERS = Object.freeze([
   defineProvider({
     key: 'minicpm-o', label: 'ModelBest', displayLabel: '面壁智能', aliases: ['minicpmo'],
     required: 'endpoint', fields: SERVICE_CONNECTION_FIELDS,
-    description: 'MiniCPM-o 4.5 · 面壁智能 · 本地或云端服务', modelLabel: 'MiniCPM-o 4.5',
+    description: 'MiniCPM-o 4.5 / 5.5 · 面壁智能 · 本地或云端服务', modelLabel: 'MiniCPM-o 4.5',
     endpoint: DEFAULT_MINICPM_O_REALTIME_URL,
   }),
 ])

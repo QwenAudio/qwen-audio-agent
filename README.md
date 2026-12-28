@@ -40,7 +40,7 @@ tells you:
 
 ## Computer Use with Skydive Mode
 
-- Voice control of the mouse and keyboard through [Skydive Mode](docs/desktop/dual-brain.md) on macOS
+- Voice control of the mouse and keyboard through [Skydive Mode](https://github.com/QwenAudio/qwen-audio-agent/blob/main/docs/desktop/dual-brain.md) on macOS
 - On-screen highlighting and text annotations guided by the current screen and conversation history
 - Multi-step task planning and execution that adapts to the result of each action
 - Realtime voice interaction during desktop tasks, so you can give follow-up instructions or change the goal mid-task

@@ -34,7 +34,7 @@
 
 ## Skydive 模式：让 Agent 上手操作电脑
 
-- macOS 桌面端支持 [Skydive 模式](docs/desktop/dual-brain.zh.md)，可通过语音控制鼠标和键盘
+- macOS 桌面端支持 [Skydive 模式](https://github.com/QwenAudio/qwen-audio-agent/blob/main/docs/desktop/dual-brain.zh.md)，可通过语音控制鼠标和键盘
 - 结合当前屏幕内容和多轮对话，定位并框选目标区域，添加文字标注
 - 自主规划并执行多步任务，根据每一步的操作结果调整下一步动作
 - 桌面操作与实时语音对话并行，执行中可随时补充要求或更改目标

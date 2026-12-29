@@ -11,9 +11,10 @@ import { resolveRealtimeProvider } from '../src/voice/providers/registry.mjs'
 const endpoint = 'wss://api.modelbest.cn/v1/realtime?model=MiniCPM-o-5.5&mode=audio'
 
 function configure(t) {
-  const { audioProvider, realtimeEndpoint, realtimeCredential } = config
-  t.after(() => Object.assign(config, { audioProvider, realtimeEndpoint, realtimeCredential }))
-  config.audioProvider = 'minicpm-o'
+  const { audioProvider, realtimeEndpoint, realtimeCredential, realtimeModel } = config
+  t.after(() => Object.assign(config, { audioProvider, realtimeEndpoint, realtimeCredential, realtimeModel }))
+  config.audioProvider = 'modelbest'
+  config.realtimeModel = 'MiniCPM-o-5.5'
   config.realtimeEndpoint = endpoint
   config.realtimeCredential = ''
   return resolveRealtimeProvider('minicpm-o')
@@ -25,11 +26,11 @@ function connected() {
   return p
 }
 
-test('only explicit ModelBest 5.5 audio endpoints select FC duplex and require credentials', t => {
+test('the selected model binds FC duplex independently of the connection URL', t => {
   const provider = configure(t)
   assert.equal(provider.isConfigured(), false)
   config.realtimeCredential = randomUUID()
-  for (const url of [endpoint, 'wss://api.modelbest.ai/v1/realtime?mode=audio&model=MiniCPM-o-5.5']) {
+  for (const url of [endpoint, 'wss://proxy.example/voice', 'wss://api.modelbest.ai/v1/realtime?mode=audio&model=MiniCPM-o-5.5']) {
     config.realtimeEndpoint = url
     assert.equal(provider.url(), url)
     assert.equal(provider.isConfigured(), true)
@@ -38,12 +39,46 @@ test('only explicit ModelBest 5.5 audio endpoints select FC duplex and require c
     assert.equal(provider.modelProfile().transportCapabilities.imageBufferInput, false)
     assert.equal(provider.capabilities.automaticToolResponses, true)
   }
-  for (const url of [endpoint.replace('.cn', '.cn.example.org'), endpoint.replace('wss:', 'ws:'),
-    endpoint + '&mode=video', endpoint.replace('5.5', '4.5'), endpoint.replace('audio', 'video')]) {
-    config.realtimeEndpoint = url
-    assert.equal(provider.model(), 'openbmb/MiniCPM-o-4_5')
-    assert.equal(provider.capabilities.conversationItems, false)
-    assert.equal(provider.createProtocol().connectionMessages, undefined)
+  config.realtimeModel = 'openbmb/MiniCPM-o-4_5'
+  config.realtimeEndpoint = endpoint
+  const local = resolveRealtimeProvider('modelbest')
+  assert.equal(local.key, 'minicpm-o')
+  assert.equal(local.capabilities.conversationItems, false)
+  assert.equal(local.createProtocol().connectionMessages, undefined)
+  assert.equal(provider.isConfigured(), false)
+  assert.deepEqual(provider.headers(), {})
+  assert.equal(provider.url(), '')
+})
+
+test('muting advances native Units in real time and all terminal paths stop the clock', t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const sent = []
+  const pcm = Buffer.alloc(32000, 1).toString('base64')
+  for (const reason of ['client_closed', 'transport_closed', 'session.closed', 'error']) {
+    sent.length = 0
+    const p = createMiniCpm55Protocol({ send: (frame, options) => {
+      assert.deepEqual(options, { correlate: false })
+      sent.push(frame.input)
+    } })
+    p.normalizeIncoming({ type: 'session.created' })
+    p.audioAppend(Buffer.alloc(400, 1).toString('base64'))
+    p.inputMute()
+    t.mock.timers.tick(999)
+    p.inputMute()
+    assert.equal(p.audioAppend(pcm), null)
+    assert.equal(sent.length, 0)
+    t.mock.timers.tick(1101)
+    assert.deepEqual(sent.map(unit => unit.input_id), ['unit_000000', 'unit_000001'])
+    for (const unit of sent) assert.deepEqual(Buffer.from(unit.audio_base64, 'base64'), Buffer.alloc(64000))
+    p.inputUnmute()
+    t.mock.timers.tick(2000)
+    assert.equal(p.audioAppend(pcm).input.input_id, 'unit_000002')
+    p.inputMute()
+    if (reason.endsWith('_closed')) p.sessionClose(reason)
+    else p.normalizeIncoming({ type: reason })
+    t.mock.timers.tick(2000)
+    assert.equal(sent.length, 2)
+    assert.equal(p.audioAppend(pcm), null)
   }
 })
 
@@ -62,6 +97,7 @@ test('one-second FC Units preserve PCM across uneven callbacks and flush partial
   }
   protocol.audioAppend(sample.toString('base64'))
   protocol.inputMute()
+  protocol.inputUnmute()
   assert.equal(protocol.audioAppend(Buffer.alloc(32000).toString('base64')).input.audio_base64, Buffer.alloc(64000).toString('base64'))
   assert.throws(() => protocol.audioAppend('AA=='), /PCM16/)
 })

@@ -215,7 +215,7 @@ module.exports = async function settingsSmoke({ BrowserWindow, ipcMain }) {
       await new Promise(resolve => setTimeout(resolve, 150))
       await writeFile(resolve(process.env.QWAUDIO_SMOKE_SCREENSHOT_DIR, 'voice-picker.png'), (await window.webContents.capturePage()).toPNG())
       await evaluate(`document.querySelector('#realtime-provider > button').click()`)
-      await evaluate(`selectFrontend('minicpm-o')`)
+      await evaluate(`selectFrontend('modelbest')`)
       await new Promise(resolve => setTimeout(resolve, 150))
       await writeFile(resolve(process.env.QWAUDIO_SMOKE_SCREENSHOT_DIR, 'voice-disabled-fields.png'), (await window.webContents.capturePage()).toPNG())
       await evaluate(`selectFrontend('stepfun')`)

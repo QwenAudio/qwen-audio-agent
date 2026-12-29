@@ -381,7 +381,9 @@ test('an unavailable IPC catalog preserves the form until the fixed snapshot is 
     assert.match(field('realtimeModel').validationMessage, /目录不可用/)
     selectProvider('stepfun')
     assert.match(field('realtimeModel').validationMessage, /目录不可用/)
-    for (const provider of ['minicpm-o', 'speech-to-speech']) {
+    selectProvider('modelbest')
+    assert.match(field('realtimeModel').validationMessage, /目录不可用/)
+    for (const provider of ['speech-to-speech']) {
       selectProvider(provider)
       assert.equal(slot('model').disabled, true)
       assert.equal(slot('model').validationMessage, undefined)
@@ -417,7 +419,7 @@ test('service-owned model and voice rows stay visible but have no writable bindi
 })
 
 test('service-owned fields explain their ownership without disguising unavailable model catalogs', () => {
-  for (const provider of ['minicpm-o', 'speech-to-speech']) {
+  for (const provider of ['speech-to-speech']) {
     const { slot, field } = formFixture({ realtimeProvider: provider })
     assert.equal(slot('model').disabled, true)
     assert.equal(slot('model').title, '由服务端配置')
@@ -514,12 +516,22 @@ test('switching to an unvisited provider uses clean defaults', () => {
   assert.equal(values.realtimeApiKey, '')
 })
 
-test('ModelBest displays 5.5 only for the hosted FC audio endpoint', () => {
-  const provider = REALTIME_PROVIDERS.find(p => p.key === 'minicpm-o')
-  const model = realtimeUrl => realtimeSettingsFields(provider, { realtimeUrl }).find(field => field.slot === 'model')
-  assert.equal(model('wss://api.modelbest.ai/v1/realtime?model=MiniCPM-o-5.5&mode=audio').displayValue, 'MiniCPM-o 5.5')
-  assert.equal(model('').displayValue, 'MiniCPM-o 4.5')
-  const { slot, change } = formFixture({ realtimeProvider: 'minicpm-o' })
-  change('realtimeUrl', 'wss://api.modelbest.cn/v1/realtime?mode=audio&model=MiniCPM-o-5.5')
-  assert.equal(slot('model').value, 'MiniCPM-o 5.5')
+test('ModelBest model selection resets the endpoint and credentials in both directions', () => {
+  const { field, change, form } = formFixture({
+    realtimeProvider: 'minicpmo', realtimeApiKey: 'local-token', realtimeUrl: 'ws://localhost/video?mode=video',
+  })
+  assert.equal(field('realtimeModel').value, 'openbmb/MiniCPM-o-4_5')
+  assert.equal(field('realtimeApiKey').placeholder, '可选，用于 Bearer 认证')
+  change('realtimeModel', 'MiniCPM-o-5.5')
+  assert.equal(field('realtimeApiKey').required, true)
+  assert.equal(field('realtimeApiKey').placeholder, 'API Key')
+  assert.equal(field('realtimeApiKey').value, '')
+  assert.equal(field('realtimeUrl').value, 'wss://api.modelbest.cn/v1/realtime?model=MiniCPM-o-5.5&mode=audio')
+  change('realtimeUrl', 'wss://proxy.example/custom')
+  change('realtimeApiKey', 'cloud-token')
+  assert.equal(form.values().realtimeModel, 'MiniCPM-o-5.5')
+  change('realtimeModel', 'openbmb/MiniCPM-o-4_5')
+  assert.equal(field('realtimeApiKey').value, '')
+  assert.equal(field('realtimeApiKey').required, false)
+  assert.equal(field('realtimeUrl').value, 'ws://127.0.0.1:8006/v1/realtime?mode=audio')
 })

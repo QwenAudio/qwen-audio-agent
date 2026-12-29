@@ -1,4 +1,3 @@
-import { MINICPM_55_LABEL, MINICPM_55_MODEL } from '../../shared/minicpm-o-endpoint.mjs'
 import { realtimeModelCatalog, resolveRealtimeModelProfile } from '../../shared/realtime-model-catalog.mjs'
 import { compactRealtimeModelLabel } from '../../shared/realtime-models/profile.mjs'
 import { REALTIME_PROVIDERS, DEFAULT_REALTIME_PROVIDER } from '../../shared/realtime-provider-definitions.mjs'
@@ -36,7 +35,6 @@ export function realtimeModelStatusLabel(model, provider = 'dashscope', runtimeP
 
 export function realtimeRuntimeLabel(provider, model, runtimeProfile) {
   const definition = realtimeProviderDefinition(provider)
-  if (definition?.key === 'minicpm-o' && model === MINICPM_55_MODEL) return MINICPM_55_LABEL
   if (definition?.modelLabel) return definition.modelLabel
   if (!realtimeModelCatalog(definition?.key || provider)) return realtimeStatusLabel(provider)
   return realtimeModelStatusLabel(model, provider, runtimeProfile) || realtimeStatusLabel(provider)

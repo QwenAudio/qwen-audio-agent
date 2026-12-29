@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { openAiCompatibleProtocol } from './openai-compatible-protocol.mjs'
-import { float32Base64ToPcm16, pcm16Base64ToFloat32 } from './minicpm-o-protocol.mjs'
+import { float32Base64ToPcm16, pcm16Base64ToFloat32 } from './minicpm-pcm.mjs'
 
 const UNIT_BYTES = 16000 * 2
+const SILENCE = Buffer.alloc(16000 * 4).toString('base64')
 
 function startResponse(id) {
   return { type: 'response.created', response_id: id, response: { id, status: 'in_progress' } }
@@ -14,7 +15,7 @@ function finishResponse(id) {
 
 // ModelBest audio FC duplex. A speech turn can span multiple one-second
 // Units. Tool call IDs are scoped to one socket and may restart at reconnect.
-export function createMiniCpm55Protocol({ connectionId = randomUUID() } = {}) {
+export function createMiniCpm55Protocol({ connectionId = randomUUID(), send } = {}) {
   const prefix = connectionId + ':'
   const calls = new Set()
   const unit = Buffer.alloc(UNIT_BYTES)
@@ -22,9 +23,30 @@ export function createMiniCpm55Protocol({ connectionId = randomUUID() } = {}) {
   let index = 0
   let ready = false
   let speech
+  let silenceTimer
+
+  function inputUnit(audio) {
+    return {
+      type: 'input.append',
+      input: { input_id: 'unit_' + String(index++).padStart(6, '0'), audio_base64: audio },
+    }
+  }
+
+  function inputUnmute() {
+    clearInterval(silenceTimer)
+    silenceTimer = undefined
+  }
+
+  function reset() {
+    inputUnmute()
+    ready = false
+    speech = null
+    filled = 0
+    calls.clear()
+  }
 
   function audioAppend(base64) {
-    if (!ready) return null
+    if (!ready || silenceTimer) return null
     const pcm = Buffer.from(base64, 'base64')
     if (pcm.length % 2 || pcm.length > UNIT_BYTES) {
       throw new Error('MiniCPM-o 5.5 要求不超过一秒的 PCM16 音频片段')
@@ -34,10 +56,7 @@ export function createMiniCpm55Protocol({ connectionId = randomUUID() } = {}) {
     if (filled < UNIT_BYTES) return null
     const audio = pcm16Base64ToFloat32(unit.toString('base64'))
     filled = pcm.copy(unit, 0, copied)
-    return {
-      type: 'input.append',
-      input: { input_id: 'unit_' + String(index++).padStart(6, '0'), audio_base64: audio },
-    }
+    return inputUnit(audio)
   }
 
   function toolCall(event) {
@@ -90,9 +109,7 @@ export function createMiniCpm55Protocol({ connectionId = randomUUID() } = {}) {
       return { type: 'session.updated', session: { id: event.session_id } }
     }
     if (event.type === 'error' || event.type === 'session.closed') {
-      ready = false
-      speech = null
-      filled = 0
+      reset()
       if (event.reason === 'client_closed') return null
       const code = event.code || event.reason
       const message = event.message || event.error?.message || 'MiniCPM-o 5.5 会话结束'
@@ -138,7 +155,14 @@ export function createMiniCpm55Protocol({ connectionId = randomUUID() } = {}) {
     encodeOutgoing: frame => frame,
     normalizeIncoming,
     audioAppend,
-    inputMute() { filled = 0 },
+    inputMute() {
+      if (!ready || silenceTimer) return
+      filled = 0
+      // Tool results and trailing speech advance on the next real-time Unit.
+      silenceTimer = setInterval(() => send?.(inputUnit(SILENCE), { correlate: false }), 1000)
+      silenceTimer.unref?.()
+    },
+    inputUnmute,
     conversationItemCreate(item) {
       if (item.type !== 'function_call_output') return null
       if (!item.call_id.startsWith(prefix)) throw new Error('MiniCPM-o 工具调用所属连接已关闭')
@@ -151,10 +175,7 @@ export function createMiniCpm55Protocol({ connectionId = randomUUID() } = {}) {
     responseCreate: () => null,
     responseCancel: () => null,
     sessionClose() {
-      ready = false
-      speech = null
-      filled = 0
-      calls.clear()
+      reset()
       return { type: 'session.close' }
     },
   }

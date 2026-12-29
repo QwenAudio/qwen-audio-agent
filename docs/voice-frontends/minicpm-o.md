@@ -1,26 +1,34 @@
 # Using the MiniCPM-o Realtime Frontend
 
+In Desktop, choose **Voice frontend → ModelBest**, then select a model. The default
+is local MiniCPM-o 4.5. Existing provider names `minicpm-o` and `minicpmo` still work.
+The model selects the protocol. Desktop resets the URL and clears the credential
+when you switch models. When editing the file manually, clear the URL and replace the key.
+
 ## Hosted MiniCPM-o 5.5 audio with tools
 
-To use [ModelBest FC duplex](https://platform.modelbest.ai/console/docs/api/o5_5), select
-`minicpm-o`, leave the model and voice fields empty, and configure one of these endpoints.
+Choose **MiniCPM-o 5.5** and enter the API key for your region. For file configuration,
+set `QWEN_AUDIO_REALTIME_API_KEY` privately alongside these settings.
 
 ```bash
-QWEN_AUDIO_REALTIME_PROVIDER=minicpm-o
-QWEN_AUDIO_REALTIME_URL='wss://api.modelbest.ai/v1/realtime?model=MiniCPM-o-5.5&mode=audio'
+QWEN_AUDIO_REALTIME_PROVIDER=modelbest
+QWEN_AUDIO_REALTIME_MODEL=MiniCPM-o-5.5
+QWEN_AUDIO_REALTIME_URL=
+QWEN_AUDIO_REALTIME_VOICE=
 ```
 
-For mainland China, use `wss://api.modelbest.cn/v1/realtime?model=MiniCPM-o-5.5&mode=audio`.
-Set `QWEN_AUDIO_REALTIME_API_KEY` privately to a credential for the selected site.
-There is no automatic retry against the other site. Switching from a local deployment
-sends microphone audio, instructions, enabled tool definitions and tool results to
-ModelBest. Review enabled tools and service costs before connecting.
+The default connects to [ModelBest mainland China](https://platform.modelbest.cn/console/docs/api/o5_5).
+For the international site set `QWEN_AUDIO_REALTIME_URL` to
+`wss://api.modelbest.ai/v1/realtime?model=MiniCPM-o-5.5&mode=audio`.
+A trusted compatible proxy also works. There is no automatic retry across regions.
+The configured service receives microphone audio, instructions, enabled tool definitions
+and tool results. Review permissions and costs before connecting.
 
-The Gateway sends one second of audio per Unit and returns each tool result under its
-original call ID. Keep the input stream running during pauses so the model can consume
-results and finish speaking. This integration supports audio and native tool calls.
-It does not enable video, typed input, user transcription, context restoration or proactive
-announcements. Restore your previous endpoint and credentials to switch back.
+The Gateway returns each result with its original call ID. The service consumes results
+on the next audio Unit. While muted, the Gateway sends one second of silence every
+second so the model can process results and finish speaking. This integration supports
+audio and native tool calls. It does not enable video, typed input, user transcription,
+context restoration or proactive announcements.
 
 ## MiniCPM-o 4.5
 
@@ -38,19 +46,18 @@ ws://127.0.0.1:8006/v1/realtime?mode=audio
 Set the provider and endpoint after the service is ready:
 
 ```bash
-QWEN_AUDIO_REALTIME_PROVIDER=minicpm-o
+QWEN_AUDIO_REALTIME_PROVIDER=modelbest
 QWEN_AUDIO_REALTIME_URL=ws://127.0.0.1:8006/v1/realtime?mode=audio
 QWEN_AUDIO_REALTIME_API_KEY=
-QWEN_AUDIO_REALTIME_MODEL=
+QWEN_AUDIO_REALTIME_MODEL=openbmb/MiniCPM-o-4_5
 QWEN_AUDIO_REALTIME_VOICE=
 ```
 
 The default assumes the upstream Gateway was started with `--http` on the loopback interface.
 For ModelBest cloud or another TLS deployment, set its corresponding `wss://` endpoint instead.
-`QWEN_AUDIO_REALTIME_API_KEY` is sent as a Bearer token when the endpoint requires one. The same fields
-are available in Desktop Settings under **Voice frontend → ModelBest**, where the model is shown
-as the fixed `MiniCPM-o 4.5`. Model and voice selection belong to the upstream service;
-leave those Gateway fields empty.
+`QWEN_AUDIO_REALTIME_API_KEY` is sent as a Bearer token when the endpoint requires one. The legacy
+`MINICPM_O_REALTIME_URL` and `MINICPM_O_AUTH_TOKEN` variables apply only to 4.5.
+The service controls the voice.
 
 The adapter converts the clients' 16-bit PCM stream to the protocol's 16 kHz mono float32 input,
 converts its 24 kHz mono float32 output back to 16-bit PCM, and maps MiniCPM-o session and response

@@ -1,13 +1,11 @@
-import { isMiniCpm55AudioEndpoint, MINICPM_55_LABEL } from '../../shared/minicpm-o-endpoint.mjs'
-import { REALTIME_PROVIDERS, REALTIME_SETTING_SLOTS, realtimeSettingsProfileState, realtimeSettingsFromProfileState, realtimeProfileFieldKey, mergeRealtimeSettings } from '../../shared/realtime-provider-definitions.mjs'
+import { REALTIME_PROVIDERS, REALTIME_SETTING_SLOTS, realtimeRequiredConfiguration, realtimeSettingsProfileState, realtimeSettingsFromProfileState, realtimeProfileFieldKey, mergeRealtimeSettings } from '../../shared/realtime-provider-definitions.mjs'
 import { realtimeModelCatalog, resolveRealtimeModelProfile } from '../../shared/realtime-model-catalog.mjs'
 import { createSettingsPicker } from './settings-picker.mjs'
 
 export function realtimeSettingsFields(provider, values, catalogs) {
-  const modelLabel = provider.key === 'minicpm-o' && isMiniCpm55AudioEndpoint(values.realtimeUrl)
-    ? MINICPM_55_LABEL : provider.modelLabel
   const model = provider.settings.find(field => field.type === 'model')
   const profile = model ? resolveRealtimeModelProfile(values[model.key], provider.key, catalogs) : null
+  const required = realtimeRequiredConfiguration(provider, profile)
   return REALTIME_SETTING_SLOTS.map(slot => {
     const field = provider.settings.find(field => field.slot === slot.slot
       && (slot.slot !== 'voice' || !model || profile?.api))
@@ -15,18 +13,19 @@ export function realtimeSettingsFields(provider, values, catalogs) {
       const serviceManaged = !model && ['model', 'voice'].includes(slot.slot)
       return {
         ...slot, key: undefined, disabled: true,
-        displayValue: slot.slot === 'model' ? modelLabel || '由服务端配置'
+        displayValue: slot.slot === 'model' ? provider.modelLabel || '由服务端配置'
           : serviceManaged ? '由服务端配置'
             : slot.slot === 'voice' && model ? '当前模型未提供音色配置' : '当前前台不支持配置',
         displayHint: serviceManaged ? '由服务端配置' : '当前前台不支持配置',
       }
     }
     return {
-      ...field, disabled: false,
+      ...field, disabled: false, required: field.key === required?.field,
       placeholder: field.slot === 'voice'
         ? profile?.sessionDefaults.voice || field.placeholder || field.default || '模型默认音色'
         : field.slot === 'endpoint' ? profile?.endpoint || field.placeholder || field.default
-          : field.placeholder || field.default,
+          : field.slot === 'credential' && field.key === required?.field ? 'API Key'
+            : field.placeholder || field.default,
     }
   })
 }
@@ -64,15 +63,21 @@ export function createRealtimeSettingsForm({ pickerRoot, panel, onChange, openEx
     return node
   }
 
+  function configured(provider) {
+    const draft = state.profiles[provider.key]
+    if (!draft) return false
+    const profile = resolveRealtimeModelProfile(draft.model, provider.key, modelCatalogs)
+    const required = realtimeRequiredConfiguration(provider, profile)
+    return Boolean(draft[provider.settings.find(field => field.key === required.field).slot]?.trim())
+  }
+
   function renderPicker() {
     picker.render({
       title: translate('供应商'), value: state.activeProvider,
       options: REALTIME_PROVIDERS.map(provider => ({
         value: provider.key, label: translate(provider.displayLabel || provider.label),
         keywords: `${provider.label} ${translate(provider.description)} ${provider.aliases.join(' ')}`,
-        status: translate(state.profiles[provider.key]?.[realtimeProfileFieldKey(
-          provider.settings.find(field => field.key === provider.requiredConfiguration.field),
-        )]?.trim() ? '已配置' : '待配置'),
+        status: translate(configured(provider) ? '已配置' : '待配置'),
       })),
     })
   }
@@ -94,7 +99,7 @@ export function createRealtimeSettingsForm({ pickerRoot, panel, onChange, openEx
       return row
     }
     input.dataset.setting = field.key
-    input.required = guided && field.key === provider.requiredConfiguration.field
+    input.required = field.required && (guided || field.key !== provider.requiredConfiguration.field)
     const modelProfiles = field.type === 'model'
       ? realtimeModelCatalog(provider.key, modelCatalogs)?.profiles || [] : []
     if (field.type === 'model') {
@@ -143,7 +148,6 @@ export function createRealtimeSettingsForm({ pickerRoot, panel, onChange, openEx
     input.addEventListener('change', () => {
       updateValue()
       validateModel()
-      if (provider.key === 'minicpm-o' && field.slot === 'endpoint') render()
       if (field.type === 'model') {
         render()
         panel.querySelector(`[data-setting="${field.key}"]`)?.focus()
@@ -177,7 +181,7 @@ export function createRealtimeSettingsForm({ pickerRoot, panel, onChange, openEx
       const advanced = make('details', 'setup-disclosure setup-voice-advanced')
       advanced.open = panel.querySelector('details')?.open || false
       advanced.append(make('summary', '', '更多语音选项'))
-      const required = fields.find(field => field.key === provider.requiredConfiguration.field)
+      const required = fields.find(field => field.required)
       advanced.append(...fields.filter(field => !field.disabled && field !== required)
         .map(field => renderField(field, provider)))
       const children = [renderField(required, provider), advanced]

@@ -4,7 +4,7 @@
 
 ### 新增功能
 
-- 面壁智能语音前台支持通过 ModelBest 官方音频端点启用 MiniCPM-o 5.5 全双工工具调用。
+- 面壁智能（`modelbest`）新增 MiniCPM-o 5.5 全双工语音和原生工具调用。切换模型时重置地址与密钥。
   保留 MiniCPM-o 4.5 默认地址及视频模式。参见[配置说明](docs/voice-frontends/minicpm-o.zh.md)。
 
 ## 2.3.0

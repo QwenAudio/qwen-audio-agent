@@ -22,7 +22,6 @@ test('uses compact realtime provider labels in the desktop status card', () => {
     'Speech-to-Speech',
   )
   assert.equal(realtimeStatusLabel('minicpm-o'), '面壁智能')
-  assert.equal(realtimeRuntimeLabel('minicpm-o', 'MiniCPM-o-5.5'), 'MiniCPM-o 5.5')
   assert.equal(realtimeStatusLabel('stepfun'), 'StepFun')
   assert.equal(realtimeStatusLabel('doubao-seeduplex'), '火山引擎')
   assert.equal(realtimeStatusLabel('volcengine'), '火山引擎')
@@ -88,7 +87,8 @@ test('runtime model labels use matching Gateway metadata without trusting mismat
     assert.equal(realtimeRuntimeLabel('dashscope', DEFAULT_DASHSCOPE_REALTIME_MODEL,
       { id: DEFAULT_DASHSCOPE_REALTIME_MODEL, label }), 'Qwen Audio 3.1 Plus')
   }
-  assert.equal(realtimeRuntimeLabel('minicpm-o', 'custom-model', profile), 'MiniCPM-o 4.5')
+  assert.equal(realtimeRuntimeLabel('minicpm-o', 'custom-model', profile), 'Private Audio')
+  assert.equal(realtimeRuntimeLabel('modelbest', 'MiniCPM-o-5.5'), 'MiniCPM-o 5.5')
   assert.deepEqual(realtimeModelRuntimeStatus({
     realtimeProvider: 'dashscope', realtimeModel: 'custom-model', realtimeModelProfile: profile,
   }, 'custom-model'), { label: 'Private Audio', mismatch: false })
@@ -123,9 +123,9 @@ test('renders no DashScope model for missing metadata or local providers', () =>
   assert.deepEqual(realtimeModelRuntimeStatus({
     realtimeProvider: 'minicpm-o',
     realtimeModel: 'openbmb/MiniCPM-o-4_5',
-  }, DEFAULT_DASHSCOPE_REALTIME_MODEL), {
-    label: '',
-    mismatch: false,
+  }, 'MiniCPM-o-5.5'), {
+    label: 'MiniCPM-o 4.5',
+    mismatch: true,
   })
 })
 

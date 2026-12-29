@@ -166,14 +166,17 @@ test('publishes truthful MiniCPM-o model and transport capabilities', () => {
 })
 
 test('negotiates live visual input only when MiniCPM-o runs in video mode', t => {
+  const previousModel = config.realtimeModel
   const previousUrl = config.realtimeEndpoint
   const previousProvider = config.audioProvider
   t.after(() => {
+    config.realtimeModel = previousModel
     config.realtimeEndpoint = previousUrl
     config.audioProvider = previousProvider
   })
 
   config.audioProvider = 'minicpm-o'
+  config.realtimeModel = 'openbmb/MiniCPM-o-4_5'
   config.realtimeEndpoint = 'ws://127.0.0.1:32550/api/v1/realtime?mode=video'
   assert.equal(
     describeActiveRealtime('minicpm-o').transportCapabilities.imageBufferInput,

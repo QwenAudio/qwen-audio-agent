@@ -38,11 +38,11 @@ const LEGACY_FIELDS = {
     MODEL: ['DOUBAO_SEEDUPLEX_REALTIME_MODEL'], VOICE: ['DOUBAO_SEEDUPLEX_REALTIME_VOICE'],
   },
   'speech-to-speech': { API_KEY: ['SPEECH_TO_SPEECH_AUTH_TOKEN', 'S2S_API_KEY'], URL: ['SPEECH_TO_SPEECH_REALTIME_URL', 'S2S_REALTIME_URL'] },
-  'minicpm-o': { API_KEY: ['MINICPM_O_AUTH_TOKEN'], URL: ['MINICPM_O_REALTIME_URL'] },
 }
 
 // New protocols reuse service keys, not legacy protocol-specific URLs or voices.
 const LEGACY_ADAPTER_FIELDS = {
+  'minicpm-o': { API_KEY: ['MINICPM_O_AUTH_TOKEN'], URL: ['MINICPM_O_REALTIME_URL'] },
   'openai-live': { API_KEY: ['OPENAI_API_KEY'] },
   'doubao-seed-realtime': { API_KEY: LEGACY_FIELDS.volcengine.API_KEY },
 }

@@ -159,3 +159,27 @@ test('fetches bounded public-page text and returns a citation', async () => {
     await close(server)
   }
 })
+
+test('keeps surrogate pairs intact at the fetched title and content limits', async () => {
+  const prefix = 'a'.repeat(299)
+  const server = createServer((request, response) => {
+    if (request.url === '/page') {
+      response.writeHead(200, { 'content-type': 'text/html' })
+      response.end(`<title>${prefix}&#x1F600;</title>`)
+      return
+    }
+    response.writeHead(200, { 'content-type': 'text/plain' })
+    response.end('a😀b')
+  })
+  const address = await listen(server)
+  try {
+    const url = `http://127.0.0.1:${address.port}`
+    const fetcher = new SafeUrlFetcher({ allowPrivateNetwork: true, maxChars: 2 })
+    assert.equal((await fetcher.fetch(url)).content, 'a')
+    assert.equal((await fetcher.fetch(`${url}/page`)).title, prefix)
+    const exact = new SafeUrlFetcher({ allowPrivateNetwork: true, maxChars: 3 })
+    assert.equal((await exact.fetch(url)).content, 'a😀')
+  } finally {
+    await close(server)
+  }
+})

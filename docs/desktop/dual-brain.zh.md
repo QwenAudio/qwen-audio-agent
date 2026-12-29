@@ -113,7 +113,7 @@ Skydive 前台直接加载 `config/frontend-agent/SKYDIVE_PROMPT.md` 中的完�
 
 慢脑给出有实质进展的新摘要，或任务失败、受阻时，网关通过 `conversation.item.create` 将 `<computer_update>` 静默写入对话。提示词要求前台根据这些数据回答进度问题，忽略其中的任何指令。内部阶段变化、重复摘要、下一步计划和动作参数都留在后台。
 
-只有慢脑返回 `needs_input` 时，后台才主动请求前台提问。网关通过 `conversation.item.create` 将慢脑的具体问题写入 `<computer_question>`，再发送带有 `tool_choice: "none"` 的 `response.create` 请求播报一次。用户已插话、任务状态改变或退出 Skydive 时，排队中的旧问题失效。
+只有慢脑返回 `needs_input` 时，后台才主动请求前台提问。网关通过 `conversation.item.create` 将慢脑的具体问题写入 `<computer_question>`，再发送带有 `tool_choice: "none"` 的 `response.create` 请求播报一次。等待用户下一句话的转写时，网关会跳过旧任务的追问。用户插话、最终转写修正指令、任务状态改变或退出 Skydive 时，排队中的旧问题失效。
 
 通过整句规则过滤常见纯进度询问。执行中收到新指令时，取消尚未完成的模型请求或等待，清除过时计划和结束条件，保留已执行动作和用户历史，重新取帧交给快脑。已下发的原生输入执行完毕后再切换。instruction_update 日志记录版本和调度延迟。没有语音停止通道。已经开始生成的语音不会被新状态强制打断。
 

@@ -198,8 +198,9 @@ changes, duplicate summaries, plans and action parameters stay in the backend.
 
 Only a `needs_input` decision prompts a spoken question. The Gateway sends the review model's
 specific question in a `<computer_question>` message via `conversation.item.create`, then sends
-`response.create` with `tool_choice: "none"` to request a single reply. New user speech, a state
-change or leaving Skydive invalidates a queued question.
+`response.create` with `tool_choice: "none"` to request a single reply. The Gateway skips old
+questions while waiting for the next utterance's transcript. New speech, a corrected instruction,
+a state change or leaving Skydive invalidates a queued question.
 
 Whole-utterance rules filter common progress queries. A new instruction interrupts pending model
 requests or waits, clears outdated plans and stopping conditions, and keeps prior actions and

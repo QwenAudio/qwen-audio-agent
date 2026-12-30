@@ -492,6 +492,24 @@ test('invalid speech releases a completed task without another user turn', async
   await until(() => f.deliveries.some(d => d.origin === 'announcement'))
 })
 
+test('a failed Seeduplex transcription releases a waiting result without another user turn', async t => {
+  const h = harness(t)
+  const f = await h.connect()
+  const frontend = new RealtimeFrontend({
+    provider: REALTIME_PROVIDERS['doubao-seeduplex'], onEvent: event => f.emit(event),
+  })
+  t.after(() => frontend.close())
+  const task = h.request('diagnostic work')
+  await until(() => h.runs.has(task.id))
+  frontend.handleProviderEvent({ type: 'conversation.item.input_audio_transcription.started', item_id: 'noise' })
+  h.runs.get(task.id).resolve({ content: 'diagnostic result' })
+  await h.manager.wait(task.id)
+  assert.equal(f.deliveries.length, 0)
+  frontend.handleProviderEvent({ type: 'conversation.item.input_audio_transcription.failed', item_id: 'noise' })
+  assert.equal(h.events.findLast(e => e.type === 'voice.state').state, 'idle')
+  await until(() => f.deliveries.some(d => d.origin === 'announcement'))
+})
+
 test('a turn the reply watchdog gives up on no longer holds Gateway requests', async t => {
   const h = harness(t)
   h.provider.responseStartTimeoutMs = 20

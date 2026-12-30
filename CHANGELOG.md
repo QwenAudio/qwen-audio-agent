@@ -17,6 +17,8 @@
 - [X-Omni 示例](docs/scenarios/x-omni.zh.md) 现在要求通过 `QWEN_AUDIO_REALTIME_MODEL` 显式指定视觉模型。
 - 构建依赖 `tar` 升级到 8.2.3，并增加 `node-gyp` 解压兼容性测试。
 
+- 修复豆包 Seeduplex 识别失败或最终转写为空时，后台结果播报可能一直等待下一次发言的问题。迟到的失败事件不会清除当前发言。
+
 ## 2.3.0
 
 ### 新增功能

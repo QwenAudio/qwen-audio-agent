@@ -99,7 +99,7 @@ export class RealtimeInputRuntime {
       this.#completeTranscript(event)
     } else if (event.type === 'conversation.item.input_audio_transcription.failed') {
       const failedInput = this.turns.completeInput(event.item_id)
-      if (failedInput.duplicate) return true
+      if (failedInput.invalid || failedInput.duplicate) return true
       this.send({
         type: GatewayServerEvent.TRANSCRIPT_DISCARD,
         role: 'user',

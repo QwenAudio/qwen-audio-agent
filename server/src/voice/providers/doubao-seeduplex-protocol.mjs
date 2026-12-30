@@ -68,8 +68,21 @@ export function createDoubaoSeeduplexProtocol() {
           stash: String(event.delta || ''),
         }]
       }
-      if (event?.type === 'conversation.item.input_audio_transcription.completed') {
+      const failed = event?.type === 'conversation.item.input_audio_transcription.failed'
+      if (failed || event?.type === 'conversation.item.input_audio_transcription.completed') {
         const itemId = event.item_id || activeAsrItemId
+        const open = itemId && itemId === activeAsrItemId && itemId !== endedAsrItemId
+        const transcript = String(event.text || event.transcript || '')
+        if (failed || !transcript.trim()) {
+          // Seeduplex has no separate VAD end. Release the waiting turn
+          // without arming a response watchdog or discarding a newer item.
+          if (!open) return []
+          endedAsrItemId = itemId
+          return [
+            { type: 'input_audio_buffer.speech_stopped', item_id: itemId, event_id: event.event_id, reason: 'turn_invalid' },
+            { ...event, item_id: itemId },
+          ]
+        }
         const events = []
         // The close of an utterance is the only end boundary this provider
         // sends, so it is synthesized here from the final transcript of the
@@ -82,7 +95,7 @@ export function createDoubaoSeeduplexProtocol() {
         // `speech_stopped` arms the response-start watchdog, which would
         // report a missing reply and reconnect the session whenever a duplex
         // model answers late or stays silent.
-        if (itemId && itemId === activeAsrItemId && itemId !== endedAsrItemId) {
+        if (open) {
           endedAsrItemId = itemId
           events.push({
             type: 'input_audio_buffer.committed',
@@ -93,7 +106,7 @@ export function createDoubaoSeeduplexProtocol() {
         events.push({
           ...event,
           item_id: itemId,
-          transcript: String(event.text || event.transcript || ''),
+          transcript,
         })
         return events
       }

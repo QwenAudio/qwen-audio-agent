@@ -11,7 +11,7 @@ import {
   realtimeModelCatalog,
   resolveRealtimeModelProfile,
 } from '../../shared/realtime-provider-catalog.mjs'
-import { mergeRealtimeEnvironment, mergeRealtimeSettings, realtimeSettingsFromEnvironment } from '../../shared/realtime-provider-definitions.mjs'
+import { isolateRealtimeCredentials, mergeRealtimeEnvironment, mergeRealtimeSettings, realtimeSettingsFromEnvironment } from '../../shared/realtime-provider-definitions.mjs'
 
 export const GATEWAY_RESTART_FOLLOW_UP = '配置已更新；请执行 qwenaudio gateway restart 使 Gateway 使用新模型'
 
@@ -64,7 +64,9 @@ function updateRealtimeModelConfigUnlocked(configPath, model, {
   const before = savedSettings.realtimeProvider === provider
     ? savedSettings : realtimeSettingsFromEnvironment(values)
   const previousProfile = resolveRealtimeModelProfile(before.realtimeModel, provider)
-  if (previousProfile.adapter && previousProfile.adapter !== profile.adapter) {
+  const isolate = isolateRealtimeCredentials(previousProfile, profile)
+  if (isolate || (previousProfile.adapter && previousProfile.adapter !== profile.adapter)) {
+    if (isolate) assignments.set('QWEN_AUDIO_REALTIME_API_KEY', '')
     const next = mergeRealtimeSettings(before, { realtimeModel: model })
     assignments.set('QWEN_AUDIO_REALTIME_URL', next.realtimeUrl)
     assignments.set('QWEN_AUDIO_REALTIME_VOICE', next.realtimeVoice)

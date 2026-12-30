@@ -91,7 +91,7 @@ test('CLI model display does not retain the previous provider model across sourc
   assert.equal(resolveConfigModel({ QWEN_AUDIO_REALTIME_PROVIDER: 'stepfun' },
     'QWEN_AUDIO_REALTIME_PROVIDER=dashscope\nQWEN_AUDIO_REALTIME_MODEL=qwen-audio-3.0-realtime-plus\n'),
   'stepaudio-3-realtime-preview')
-  assert.equal(resolveConfigModel({ QWEN_AUDIO_REALTIME_PROVIDER: 'minicpm-o' }), '')
+  assert.equal(resolveConfigModel({ QWEN_AUDIO_REALTIME_PROVIDER: 'minicpm-o' }), 'openbmb/MiniCPM-o-4_5')
 })
 
 test('CLI normalizes legacy OpenAI provider aliases while preserving unrelated configuration', t => {
@@ -136,5 +136,28 @@ test('CLI migrates only a saved Realtime key alias across adapters and respects 
     assert.equal(after.GPT_LIVE_API_KEY, 'saved # legacy key')
     assert.equal(resolveRealtimeFrontendConfiguration(after).credential, canonical === undefined ? 'saved # legacy key' : '')
     if (canonical === undefined) assert.match(content, /QWEN_AUDIO_REALTIME_API_KEY="saved # legacy key" # retained source comment/)
+  }
+})
+
+test('CLI resets a saved ModelBest URL and key on both transitions, even with process overrides', t => {
+  const path = join(fixture(t).configDir, 'config.env')
+  for (const [from, to, endpoint] of [
+    ['openbmb/MiniCPM-o-4_5', 'MiniCPM-o-5.5', 'wss://api.modelbest.cn/v1/realtime?model=MiniCPM-o-5.5&mode=audio'],
+    ['MiniCPM-o-5.5', 'openbmb/MiniCPM-o-4_5', 'ws://127.0.0.1:8006/v1/realtime?mode=audio'],
+  ]) {
+    writeFileSync(path, encode({
+      QWEN_AUDIO_REALTIME_PROVIDER: 'minicpmo', QWEN_AUDIO_REALTIME_MODEL: from,
+      QWEN_AUDIO_REALTIME_API_KEY: 'saved-token', QWEN_AUDIO_REALTIME_URL: 'wss://old.example/audio',
+    }))
+    updateRealtimeModelConfig(path, to, {
+      env: { QWEN_AUDIO_REALTIME_MODEL: to, QWEN_AUDIO_REALTIME_API_KEY: 'process-token' },
+    })
+    const content = readFileSync(path, 'utf8')
+    assert.doesNotMatch(content, /saved-token|process-token|old.example/)
+    const settings = realtimeSettingsFromEnvironment(parseEnv(content))
+    assert.equal(settings.realtimeProvider, 'modelbest')
+    assert.equal(settings.realtimeModel, to)
+    assert.equal(settings.realtimeApiKey, '')
+    assert.equal(settings.realtimeUrl, endpoint)
   }
 })

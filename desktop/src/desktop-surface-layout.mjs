@@ -7,6 +7,7 @@ export const DESKTOP_TASK_CARD_HEIGHT = 54
 export const DESKTOP_TASK_CARD_GAP = 8
 export const DESKTOP_TASK_STACK_PADDING = 8
 export const DESKTOP_TASK_STACK_LIFT = 14
+const SILENT_ROW_INSET = 40
 const PREVIEW_WIDTH = 256
 const PREVIEW_HEIGHT = 174
 const PREVIEW_GAP = 6
@@ -155,6 +156,7 @@ export function desktopSurfaceLayout({
   orbOffsetX,
   workArea,
   previewOpen = false,
+  silentRow = false,
   currentPreviewInset = 0,
 }) {
   const currentOrb = desktopOrbBounds(bounds, {
@@ -163,11 +165,13 @@ export function desktopSurfaceLayout({
     orbOffsetX,
     previewInset: currentPreviewInset,
   })
+  // Reserve the lower controls below the original orb, before any preview.
+  const controlsInset = silentRow ? SILENT_ROW_INSET : 0
   const previewHeight = previewOpen
-    ? Math.max(0, Math.min(PREVIEW_HEIGHT, workArea.height - DESKTOP_ORB_HEIGHT - PREVIEW_GAP))
+    ? Math.max(0, Math.min(PREVIEW_HEIGHT, workArea.height - DESKTOP_ORB_HEIGHT - controlsInset - PREVIEW_GAP))
     : 0
   const previewWidth = previewHeight ? Math.min(PREVIEW_WIDTH, workArea.width) : 0
-  const previewInset = previewHeight ? previewHeight + PREVIEW_GAP : 0
+  const previewInset = controlsInset + (previewHeight ? previewHeight + PREVIEW_GAP : 0)
   const sideInset = Math.max(0, Math.floor((previewWidth - DESKTOP_ORB_WIDTH) / 2))
   const orbBounds = {
     ...currentOrb,
@@ -212,11 +216,11 @@ export function desktopSurfaceLayout({
     orbOffsetX: normalizedTaskCount(taskCount) > 0 || previewInset > 0
       ? orbBounds.x - x
       : 0,
-    ...(previewInset && {
-      previewInset,
+    ...(previewInset && { previewInset }),
+    ...(previewHeight && {
       preview: {
         x: orbBounds.x - sideInset,
-        y: orbBounds.y + DESKTOP_ORB_HEIGHT + PREVIEW_GAP,
+        y: orbBounds.y + DESKTOP_ORB_HEIGHT + controlsInset + PREVIEW_GAP,
         width: previewWidth,
         height: previewHeight,
       },

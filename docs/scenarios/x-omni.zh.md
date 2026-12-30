@@ -39,23 +39,24 @@ npm run example:x-omni:webrtc
 
 ## 模型配置
 
-Qwen 默认使用 `qwen3.5-omni-plus-realtime`；也可通过
+X-Omni 要求通过 `QWEN_AUDIO_REALTIME_MODEL` 显式指定视觉模型。
+模板预填 `qwen3.5-omni-plus-realtime`；也可通过
 `QWEN_AUDIO_REALTIME_MODEL=qwen3.5-omni-flash-realtime` 选择 Flash。
 
 如已单独部署 [MiniCPM-o 服务](../voice-frontends/minicpm-o.zh.md)，
 将 `.env.local` 中的前台配置替换为：
 
 ```dotenv
-QWEN_AUDIO_REALTIME_PROVIDER=minicpm-o
+QWEN_AUDIO_REALTIME_PROVIDER=modelbest
+QWEN_AUDIO_REALTIME_MODEL=openbmb/MiniCPM-o-4_5
 QWEN_AUDIO_REALTIME_URL=ws://127.0.0.1:8006/v1/realtime?mode=video
 QWEN_AUDIO_REALTIME_API_KEY=
-QWEN_AUDIO_REALTIME_MODEL=
 QWEN_AUDIO_REALTIME_VOICE=
 AGENT_PROTOCOL=none
 ```
 
 地址以实际部署为准；需要 Bearer 认证时填写 `QWEN_AUDIO_REALTIME_API_KEY`，无需 DashScope Key。
-客户端使用持续画面与语音输入；当前 MiniCPM-o 接口不支持文字输入、按需识图、
+客户端使用持续画面与语音输入；MiniCPM-o 4.5 适配器不支持文字输入、按需识图、
 观察和后台工具调用。不支持的控件会禁用，不模拟执行。
 
 其他 Omni 服务需要对应的 Realtime Provider 适配器。视觉输入不意味着同时具备

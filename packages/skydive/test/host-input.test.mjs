@@ -69,12 +69,19 @@ test('closing a host releases keys and drops queued work without affecting other
   const next = create()
   assert.equal(await next.permission(false), 'granted')
   await next.execute(click, view)
-  assert.deepEqual(windows[0].messages.map(([type, event]) => [type, event.kind]), [
-    ['pointer', 'move'], ['pointer', 'click'],
-  ])
   next.release()
-  assert.equal(windows[0].visible, false)
-  assert.equal(windows[0].messages.at(-1)[1].kind, 'clear')
+  assert.equal(windows.length, 0)
+  assert.deepEqual(posts.slice(-4).map(([op]) => op), [0, 1, 2, 3])
+})
+
+test('native mouse actions never create a pointer overlay', async t => {
+  const { input, windows, posts } = setup(t)
+  await input.execute({ ...click, op: 'move' }, view)
+  await input.execute(click, view)
+  await input.execute({ ...click, op: 'drag', to_x: 9, to_y: 7 }, view)
+  await input.execute({ ...click, op: 'scroll', dy: 400 }, view)
+  assert.equal(windows.length, 0)
+  for (const code of [1, 2, 3, 4, 5]) assert.ok(posts.some(([op]) => op === code))
 })
 
 test('overlay receipts only come from the current window and are detached on close', async t => {
@@ -96,6 +103,10 @@ test('overlay receipts only come from the current window and are detached on clo
   assert.equal(result.count, 1)
   assert.equal(result.overlayChange.source, 'model')
   assert.equal(result.overlayChange, changes[0])
+  await input.execute(click, view)
+  input.release()
+  assert.equal(window.visible, true)
+  assert.deepEqual(window.messages.map(([channel]) => channel), ['ink'])
   screen.emit('display-metrics-changed')
   assert.equal(changes.at(-1).reason, 'display_changed')
   assert.equal(window.visible, false)
@@ -108,29 +119,32 @@ test('overlay receipts only come from the current window and are detached on clo
   assert.equal(screen.listenerCount('display-metrics-changed'), 0)
   assert.equal(ipcMain.listenerCount('ink-rendered'), 0)
   const next = create()
-  await next.execute(click, view)
+  const fresh = next.execute(box, view)
+  await tick()
   assert.equal(windows.length, 2)
+  ipcMain.emit('ink-rendered', { sender: windows[1].webContents }, windows[1].messages[0][1].id, 1, 1, 0)
+  await fresh
   assert.equal(ipcMain.listenerCount('ink-rendered'), 1)
   assert.equal(screen.listenerCount('display-metrics-changed'), 1)
 })
 
-test('failed overlay loading cannot post input and a new command can create a clean window', async t => {
+test('failed annotation overlay loading does not block native mouse input', async t => {
   let attempts = 0
   const { input, posts, windows, ipcMain } = setup(t, {
     load: async () => { if (!attempts++) throw Error('Failed to load') },
   })
-  await assert.rejects(input.execute(click, view), /Failed to load/)
+  await assert.rejects(input.execute(box, view), /Failed to load/)
   assert.deepEqual(posts, [])
   assert.equal(windows[0].destroyed, true)
   assert.equal(ipcMain.listenerCount('ink-rendered'), 0)
   await input.execute(click, view)
-  assert.equal(windows.length, 2)
+  assert.equal(windows.length, 1)
   assert.deepEqual(posts.map(([op]) => op), [0, 1, 2, 3])
 })
 
 test('closing while the page loads immediately cancels input and destroys the window', { timeout: 500 }, async t => {
   const { input, posts, windows } = setup(t, { load: () => new Promise(() => {}) })
-  const command = input.execute(click, view)
+  const command = input.execute(box, view)
   await tick()
   input.close()
   await assert.rejects(command, /Overlay closed/)

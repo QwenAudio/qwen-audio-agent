@@ -90,14 +90,14 @@ Core versus optional is a prompt-maintenance convention, not a runtime classific
 the core-tool allowlist lives only in boundary tests. The registry stores tool definitions
 and optional, effective runtime policies such as capability requirements, result-size
 limits, and repeat handling. Tools need no group or execution-mode label. An unconfigured
-backend hides `spawn_thinking` and `update_agent_task`; `respond_permission` is exposed
-only for real pending permission requests. Even core-contract tools cannot be called
-when unavailable. Tests check the fixed prompt, tool references, and capability switches to keep new optional features
+backend hides `spawn_thinking` and exposes `update_agent_task` or `respond_permission`
+only for a corresponding outstanding request. Tests check the fixed prompt,
+tool references, and capability switches to keep new optional features
 out of core rules.
 
-The Gateway exposes `respond_permission` for pending backend permissions.
-The model answers the permission request; the Gateway resolves the request
-and its associated Task before forwarding the decision.
+With a configured backend, ordinary function-calling frontends receive all enabled tools
+at session initialization, including `respond_permission`. Before forwarding a decision,
+the Gateway checks the decision, request owner, session and pending status.
 
 `update_agent_task` forwards a user's instruction to existing work. When an input
 request is pending, the same tool answers it; an optional `input_request_id` binds
@@ -158,18 +158,16 @@ It does not have tools for:
 - selecting backend execution strategy;
 - selecting tools, Agents, or subagents.
 
-`respond_permission` is the only exception to the rule that Realtime does not
-control execution policy. It may relay only an explicit current-turn user
-decision for a pending, owner-scoped permission request supplied by the
-Gateway. It may understand natural affirmative or negative wording such as
-“可以” or “不允许”, but it cannot invent consent without a current-turn user
-utterance, create a request, choose a tool, or modify a backend permission
-policy. The model, cards, and Gateway share one short `permission_id`, without
+`respond_permission` relays the user's decision for a pending permission request.
+The frontend model must wait for the user's explicit choice. The Gateway trusts
+the model's `decision` without checking a transcript or requiring a new user turn
+after the request. The model cannot create a request or change backend policy.
+The model, cards, and Gateway share one short `permission_id`, without
 a separate model-facing alias. With one pending request, only `decision` is
 required; multiple requests require an explicit `permission_id`. An invalid ID
 never falls back to authorizing another request. Notifications retain `task_id`
-for context, but calls do not need to repeat it. Repeated confirmations in the
-same user turn reuse the receipt rather than expand its authorization scope.
+for context, but calls do not need to repeat it. Repeated confirmations with
+the same nonempty turn ID reuse the receipt without expanding its scope.
 The Adapter privately maps raw ACP option IDs. The built-in ACP Adapter uses
 random short IDs instead of restarting a counter that could collide with old context.
 Replies use `task`, `always`, or `reject`: allow this Task and its subsequent
@@ -469,8 +467,8 @@ runs a model nor interprets protocol frames, and it is not the ACP backend's coo
 formats model-visible requests and adapts delivery to the existing announcement
 managers; `taskAnnouncementFactory` remains the scenario extension point.
 
-Request tools are exposed before a permission/input request is presented. Busy or
-unavailable presentation does not consume the pending request; resolution invalidates
+During normal operation, permission and input requests are delivered as messages with
+a stable tool list. Busy or unavailable presentation does not consume the pending request. Resolution invalidates
 queued responses. Closing the connection removes observers/retries and releases
 notification claims without cancelling backend work. Reconnection can reclaim results
 without executing work again; result availability and playback confirmation remain

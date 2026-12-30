@@ -246,3 +246,18 @@ test('re-deriving the orb from a clamped panel is lossy near the left edge', () 
   assert.equal(recovered.x, workArea.x + DESKTOP_PANEL_WIDTH - DESKTOP_ORB_WIDTH,
     'recovered orb jumps to the right edge of the clamped panel')
 })
+
+test('silent mode reserves space below the same orb and above preview or tasks', () => {
+  const bounds = { x: 500, y: 160, width: 172, height: 204 }
+  const open = desktopSurfaceLayout({ bounds, workArea, silentRow: true })
+  assert.deepEqual(open.bounds, { ...bounds, height: 244 })
+  assert.equal(open.preview, undefined)
+  const closed = desktopSurfaceLayout({ bounds: open.bounds, workArea, currentPreviewInset: open.previewInset })
+  assert.deepEqual(closed.bounds, bounds)
+  const preview = desktopSurfaceLayout({ bounds, workArea, previewOpen: true, silentRow: true })
+  assert.equal(preview.preview.y, bounds.y + open.bounds.height + 6)
+  for (const placement of ['below', 'above']) {
+    const layout = desktopSurfaceLayout({ bounds, workArea, taskCount: 1, placement, silentRow: true })
+    assert.deepEqual(desktopOrbBounds(layout.bounds, { ...layout, taskCount: 1 }), bounds)
+  }
+})

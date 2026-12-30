@@ -77,7 +77,7 @@ test('each service declares connection requirements and editable settings', () =
     google: ['realtimeApiKey', ['model', 'credential', 'endpoint', 'voice']],
     volcengine: ['realtimeApiKey', ['model', 'credential', 'endpoint', 'voice']],
     'speech-to-speech': ['realtimeUrl', ['credential', 'endpoint']],
-    'minicpm-o': ['realtimeUrl', ['credential', 'endpoint']],
+    modelbest: ['realtimeUrl', ['model', 'credential', 'endpoint']],
   }
   assert.deepEqual(REALTIME_PROVIDERS.map(provider => provider.key), Object.keys(expected))
   for (const service of REALTIME_PROVIDERS) {
@@ -89,7 +89,7 @@ test('each service declares connection requirements and editable settings', () =
     })
     assert.equal(configuration.active.configured, requiredField === 'realtimeUrl')
     if (requiredField === 'realtimeUrl') {
-      assert.equal(configuration.active.model, null)
+      assert.equal(configuration.active.model, service.key === 'modelbest' ? 'openbmb/MiniCPM-o-4_5' : null)
       assert.equal(configuration.active.voice, '')
       assert.equal(service.settings.find(field => field.slot === 'credential').placeholder, '可选，用于 Bearer 认证')
     }

@@ -24,7 +24,7 @@ function applyFrontend(t, env) {
   return defaultRealtimeProviderRegistry.resolve(resolved.active.provider)
 }
 
-for (const { key, label, aliases } of REALTIME_PROVIDERS) {
+for (const { key, label, aliases, settings } of REALTIME_PROVIDERS) {
   test(`${key}: the same connection fields configure only the active adapter`, t => {
     const model = realtimeModelCatalog(key)?.defaultModel
     const provider = applyFrontend(t, {
@@ -38,7 +38,7 @@ for (const { key, label, aliases } of REALTIME_PROVIDERS) {
       OPENAI_API_KEY: 'backend-only-openai',
     })
     assert.equal(provider.isConfigured(), true)
-    assert.equal(provider.voice(), model ? 'custom-voice' : null)
+    assert.equal(provider.voice(), settings.some(field => field.slot === 'voice') ? 'custom-voice' : null)
     if (model) assert.equal(provider.model(), model)
     const url = new URL(provider.url())
     assert.equal(url.origin, 'wss://realtime.invalid')
@@ -73,7 +73,7 @@ for (const { key, label, aliases } of REALTIME_PROVIDERS) {
   })
 }
 
-for (const key of ['dashscope', 'stepfun', 'openai', 'google', 'volcengine']) {
+for (const key of ['dashscope', 'stepfun', 'openai', 'google', 'volcengine', 'modelbest']) {
   test(`${key}: unsupported models are rejected before selecting the adapter`, t => {
     const provider = applyFrontend(t, { QWEN_AUDIO_REALTIME_PROVIDER: key, QWEN_AUDIO_REALTIME_API_KEY: 'test-key' })
     config.realtimeModel = 'unsupported-model'
@@ -168,7 +168,7 @@ test('DashScope URL construction replaces existing model arguments and preserves
   assert.equal(url.searchParams.get('region'), 'test')
 })
 
-for (const key of ['speech-to-speech', 'minicpm-o']) {
+for (const key of ['speech-to-speech']) {
   test(`${key}: upstream owns model and voice and authentication remains optional`, t => {
     const provider = applyFrontend(t, {
       QWEN_AUDIO_REALTIME_PROVIDER: key,

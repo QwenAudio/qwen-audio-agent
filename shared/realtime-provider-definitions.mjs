@@ -1,15 +1,16 @@
 // Browser-safe connection metadata. One active connection uses the same fields
 // for every provider; model catalogs and wire adapters remain separate concerns.
 import { realtimeModelCatalog, resolveRealtimeModelProfile } from './realtime-model-catalog.mjs'
+import { DEFAULT_MINICPM_O_REALTIME_URL } from './realtime-models/modelbest.mjs'
 import { DEFAULT_OPENAI_REALTIME_URL } from './realtime-models/openai.mjs'
 import { legacyOmniVoiceFromEnvironment, legacyRealtimeEnvironment, legacyRealtimeModel } from './realtime-legacy-environment.mjs'
+export { DEFAULT_MINICPM_O_REALTIME_URL }
 export { DEFAULT_OPENAI_REALTIME_URL, DEFAULT_GPT_LIVE_1_REALTIME_URL } from './realtime-models/openai.mjs'
 
 export const DEFAULT_REALTIME_PROVIDER = 'dashscope'
 export const DEFAULT_DASHSCOPE_REALTIME_URL = 'wss://dashscope.aliyuncs.com/api-ws/v1/realtime'
 export const DEFAULT_STEPFUN_REALTIME_URL = 'wss://api.stepfun.com/v1/realtime'
 export const DEFAULT_SPEECH_TO_SPEECH_REALTIME_URL = 'ws://127.0.0.1:8765/v1/realtime'
-export const DEFAULT_MINICPM_O_REALTIME_URL = 'ws://127.0.0.1:8006/v1/realtime?mode=audio'
 export const DEFAULT_GOOGLE_LIVE_REALTIME_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent'
 export const DEFAULT_DOUBAO_SEEDUPLEX_REALTIME_URL = 'wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue'
 
@@ -83,12 +84,18 @@ export const REALTIME_PROVIDERS = Object.freeze([
     endpoint: DEFAULT_SPEECH_TO_SPEECH_REALTIME_URL,
   }),
   defineProvider({
-    key: 'minicpm-o', label: 'ModelBest', displayLabel: '面壁智能', aliases: ['minicpmo'],
-    required: 'endpoint', fields: SERVICE_CONNECTION_FIELDS,
-    description: 'MiniCPM-o 4.5 · 面壁智能 · 本地或云端服务', modelLabel: 'MiniCPM-o 4.5',
+    key: 'modelbest', label: 'ModelBest', displayLabel: '面壁智能', aliases: ['minicpm-o', 'minicpmo'],
+    required: 'endpoint', fields: ['model', ...SERVICE_CONNECTION_FIELDS],
+    description: 'MiniCPM-o 4.5 · 本地服务 / 5.5 · 云端语音',
     endpoint: DEFAULT_MINICPM_O_REALTIME_URL,
   }),
 ])
+
+export function realtimeRequiredConfiguration(provider, profile) {
+  if (!profile?.sessionConstraints?.requiresApiKey) return provider.requiredConfiguration
+  const field = provider.settings.find(field => field.slot === 'credential')
+  return { field: field.key, key: field.environment[0] }
+}
 
 export const REALTIME_SETTING_FIELDS = Object.freeze(['realtimeProvider', ...REALTIME_SETTING_SLOTS.map(field => field.key)])
 export function realtimeProfileFieldKey(field) { return field.slot }
@@ -111,6 +118,12 @@ export function migrateRealtimeFileEnvironment(input = {}, providerName = input.
   return { ...input, ...legacyRealtimeEnvironment({ ...input, QWEN_AUDIO_REALTIME_PROVIDER: providerName }, provider.key) }
 }
 
+// A self-hosted token and a cloud API key must never cross the adapter boundary.
+export function isolateRealtimeCredentials(before, after) {
+  return before.adapter !== after.adapter
+    && Boolean(before.sessionConstraints.isolateCredentials || after.sessionConstraints.isolateCredentials)
+}
+
 // Sources are merged low-to-high. A provider switch must not carry another
 // provider's generic credential, URL, model or voice into the new connection.
 export function mergeRealtimeEnvironment(base = {}, overrides = {}) {
@@ -130,11 +143,13 @@ export function mergeRealtimeEnvironment(base = {}, overrides = {}) {
       realtimeProvider: overrides.QWEN_AUDIO_REALTIME_PROVIDER ?? base.QWEN_AUDIO_REALTIME_PROVIDER,
       realtimeModel: projectedOverrides.QWEN_AUDIO_REALTIME_MODEL,
     })
-    const beforeAdapter = resolveRealtimeModelProfile(previousSettings.realtimeModel, previous.key).adapter
-    const afterAdapter = resolveRealtimeModelProfile(next.realtimeModel, selected.key).adapter
-    if (beforeAdapter && afterAdapter && beforeAdapter !== afterAdapter) {
+    const before = resolveRealtimeModelProfile(previousSettings.realtimeModel, previous.key)
+    const after = resolveRealtimeModelProfile(next.realtimeModel, selected.key)
+    const isolate = isolateRealtimeCredentials(before, after)
+    if (isolate || (before.adapter && after.adapter && before.adapter !== after.adapter)) {
       result.QWEN_AUDIO_REALTIME_VOICE = next.realtimeVoice
       result.QWEN_AUDIO_REALTIME_URL = next.realtimeUrl
+      if (isolate) result.QWEN_AUDIO_REALTIME_API_KEY = ''
     }
   }
   Object.assign(result, overrides, projectedOverrides)
@@ -162,12 +177,12 @@ export function realtimeSettingsFromEnvironment(env = {}, drafts = {}) {
   const provider = settingsProvider(requested)
   const sameProvider = settingsProvider(drafts.realtimeProvider).key === provider.key
   const normalized = migrateRealtimeFileEnvironment(env, requested)
-  const values = sameProvider ? { ...drafts, realtimeProvider: requested } : { realtimeProvider: requested }
+  const values = { realtimeProvider: requested }
   for (const field of provider.settings) {
     const raw = normalized[field.environment[0]]
     if (raw !== undefined) values[field.key] = String(raw ?? '').trim()
   }
-  return realtimeSettingsValues(values)
+  return sameProvider ? mergeRealtimeSettings(drafts, values) : realtimeSettingsValues(values)
 }
 
 // A stable allowlisted active snapshot also serves form drafts and dirty checks.
@@ -185,7 +200,7 @@ export function realtimeSettingsValues(settings = {}) {
   return values
 }
 
-// Selection changes retain service credentials, but not another API's endpoint
+// Selection changes retain shared service credentials, but not another API's endpoint
 // or voice. Explicit values in the same edit always take precedence.
 export function mergeRealtimeSettings(current = {}, patch = {}) {
   const before = realtimeSettingsValues(current)
@@ -202,11 +217,12 @@ export function mergeRealtimeSettings(current = {}, patch = {}) {
   if (!changedProvider && next.realtimeModel !== before.realtimeModel) {
     const previousProfile = resolveRealtimeModelProfile(before.realtimeModel, before.realtimeProvider)
     const nextProfile = resolveRealtimeModelProfile(next.realtimeModel, next.realtimeProvider)
+    const isolate = isolateRealtimeCredentials(previousProfile, nextProfile)
+    if (isolate && patch.realtimeApiKey === undefined) next.realtimeApiKey = ''
     if (patch.realtimeVoice === undefined) next.realtimeVoice = ''
-    // An unknown model cannot establish that the protocol changed. Preserve
-    // custom routing while the user repairs an unsupported model selection.
-    if (previousProfile.adapter && nextProfile.adapter
-      && previousProfile.adapter !== nextProfile.adapter && patch.realtimeUrl === undefined) {
+    // Preserve custom routing for unknown models unless the connection is isolated.
+    const changedAdapter = previousProfile.adapter && nextProfile.adapter && previousProfile.adapter !== nextProfile.adapter
+    if ((isolate || changedAdapter) && patch.realtimeUrl === undefined) {
       next.realtimeUrl = realtimeSettingsValues({ realtimeProvider: next.realtimeProvider, realtimeModel: next.realtimeModel }).realtimeUrl
     }
   }

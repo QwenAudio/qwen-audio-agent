@@ -14,7 +14,7 @@ Keep provider selection, credentials, endpoints, and the selected model in the `
 | Google | `google` | Google API key | [Gemini Live](../voice-frontends/google-live.md) |
 | Volcengine | `volcengine` | Volcengine Speech API key | [Seeduplex 3.0 / Seed Realtime 1.0](#volcengine) |
 | speech-to-speech service | `speech-to-speech` | Start the service; default: `ws://127.0.0.1:8765/v1/realtime` | [Self-hosted model pipeline](../voice-frontends/speech-to-speech.md) |
-| ModelBest / MiniCPM-o service | `minicpm-o` | Start the service or obtain a compatible endpoint; local default: `ws://127.0.0.1:8006/v1/realtime?mode=audio` | [Audio/video modes and limits](../voice-frontends/minicpm-o.md) |
+| ModelBest / MiniCPM-o service | `modelbest` | Local 4.5 service or regional 5.5 API key | [Audio/video modes and limits](../voice-frontends/minicpm-o.md) |
 
 For the default frontend:
 
@@ -38,7 +38,7 @@ QWEN_AUDIO_REALTIME_VOICE=
 
 All frontends use the same five fields. They describe one active connection, not a collection of saved provider profiles. When switching providers, replace the key and model, and clear or replace the URL and voice. Frontend credentials are separate from backend, search, and memory-service credentials.
 
-**Provider identifies the supplier or service; model selection depends on what that service exposes.** For OpenAI, choose `openai`, then `gpt-realtime-2.1` or `gpt-live-1`. The framework selects the matching protocol adapter from the model definition. Adapter selection is internal: it is neither a third user setting nor inferred from the model name. For speech-to-speech and MiniCPM-o, models are managed by the upstream service, so the Gateway does not offer a model selector.
+**Provider identifies the supplier or service; model selection depends on what that service exposes.** For OpenAI, choose `openai`, then `gpt-realtime-2.1` or `gpt-live-1`. The framework selects the matching protocol adapter from the model definition. Adapter selection is internal: it is neither a third user setting nor inferred from the model name. For speech-to-speech, models are managed by the upstream service, so the Gateway does not offer a model selector.
 
 ## Connection Fields
 
@@ -60,11 +60,11 @@ Provider defaults:
 | `google` | `gemini-3.8-live` | `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` |
 | `volcengine` | `1.2.6.1` | `wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue` |
 | `speech-to-speech` | Set upstream | `ws://127.0.0.1:8765/v1/realtime` |
-| `minicpm-o` | Set upstream | `ws://127.0.0.1:8006/v1/realtime?mode=audio` |
+| `modelbest` | `openbmb/MiniCPM-o-4_5` | `ws://127.0.0.1:8006/v1/realtime?mode=audio` |
 
 With `openai`, selecting `gpt-live-1` instead uses `wss://api.openai.com/v1/live/sessions` by default. Desktop keeps the API key when switching models within the same provider and clears URL/voice overrides when the protocol adapter changes; `qwenaudio config set --realtime-model` applies the same cross-protocol reset. If editing the configuration file directly, clear or replace those overrides yourself.
 
-For speech-to-speech and MiniCPM-o, leave model and voice empty: the upstream service controls them. Set the API key only if that service requires a Bearer token. Qwen3.8 Omni requires an explicit [workspace-specific URL](../voice-frontends/qwen-omni-realtime.md#setup), not the public DashScope default. [Qwen Audio Live](../voice-frontends/qwen-audio-live.md#configuration) also uses a workspace endpoint, with the `/live` path. Uniform configuration does not change each service's protocol or capability limits; the Provider adapter handles those differences.
+For speech-to-speech, leave model and voice empty: the upstream service controls them. Set the API key only if that service requires a Bearer token. Qwen3.8 Omni requires an explicit [workspace-specific URL](../voice-frontends/qwen-omni-realtime.md#setup), not the public DashScope default. [Qwen Audio Live](../voice-frontends/qwen-audio-live.md#configuration) also uses a workspace endpoint, with the `/live` path. Uniform configuration does not change each service's protocol or capability limits; the Provider adapter handles those differences.
 
 GPT Live and Qwen Audio Live use Client delegation to the configured backend Agent. These integrations do not register frontend function tools or accept spoken permission approval. See the [GPT Live](../voice-frontends/gpt-live-1.md#configuration) and [Qwen Audio Live](../voice-frontends/qwen-audio-live.md#configuration) guides for setup and client-based task controls.
 
@@ -106,7 +106,7 @@ The model list is maintained by the framework. Desktop and `qwenaudio config sho
 
 An unsupported model ID is a configuration error. User configuration cannot add models, redefine existing models, or change their API bindings, capabilities, turn detection, or integration constraints. These are fixed by the framework's model support. The existing `QWEN_AUDIO_REALTIME_VOICE` and session-scoped voice overrides still work; choose a voice compatible with the selected model.
 
-The list describes implemented support, not live service availability or account authorization. Check the account, region, endpoint, and voice for your chosen model, then apply and verify the connection below. Models behind speech-to-speech and MiniCPM-o remain configured in those external services.
+The list describes implemented support, not live service availability or account authorization. Check the account, region, endpoint, and voice for your chosen model, then apply and verify the connection below. Models behind speech-to-speech remain configured in the external service.
 
 ## Apply and Verify
 
@@ -125,7 +125,7 @@ qwenaudio config set --realtime-model qwen-audio-3.1-realtime-flash
 
 ## Service Differences
 
-- **MiniCPM-o:** the current adapter does not support text input, structured tool calls, proactive replies, or conversation context restoration. It supports voice/visual chat, not backend orchestration.
+- **MiniCPM-o** supports video input on 4.5 and audio with native tool calls on 5.5. Neither supports typed prompts, proactive announcements or context restoration.
 - **speech-to-speech:** recognition languages, voices, and tool-call quality depend on the STT, LLM, and TTS you configure.
 - **Google Live:** the current adapter does not restore conversation context into a reconnected upstream session. Visible chat history does not mean the model received that history.
 - **Qwen Audio Live / GPT Live:** both reuse Gateway tasks, but their native input and result protocols differ. See their guides; a shared `Live` name does not imply identical API behavior.

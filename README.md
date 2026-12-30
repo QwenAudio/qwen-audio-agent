@@ -117,6 +117,7 @@ tasks. They integrate independently and can be combined as needed.
 | [StepAudio 3 Realtime](docs/voice-frontends/stepfun.md) | Cloud | StepFun API Key | Full-duplex voice, tool calling |
 | [Speech-to-Speech](docs/voice-frontends/speech-to-speech.md) | Self-hosted | Start the service and set its URL | Service-managed STT / LLM / TTS |
 | [MiniCPM-o 4.5](docs/voice-frontends/minicpm-o.md) | Local or cloud | Compatible service URL | Live video input, no tool calling |
+| [MiniCPM-o 5.5](docs/voice-frontends/minicpm-o.md) | Cloud | ModelBest API key | Full-duplex audio and native tool calls |
 
 Frontend connections share the same provider, model, API Key, service URL, and
 voice settings. Supported models and protocol parameters are maintained by the

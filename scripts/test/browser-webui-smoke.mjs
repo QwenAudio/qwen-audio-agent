@@ -45,6 +45,8 @@ const MOCK_BROWSER_APIS = String.raw`
     nonSilentAudioAppends: 0,
     playbackStarts: 0,
     playbackStops: 0,
+    playbackEvents: [],
+    pendingSources: [],
     socketMessages: 0,
     socketConnections: 0,
     socketCloses: 0,
@@ -156,7 +158,8 @@ const MOCK_BROWSER_APIS = String.raw`
         if (this.replied) return
         this.replied = true
         setTimeout(() => {
-          const responseId = 'response-browser-smoke-' + this.id
+          const responseId = location.search.includes('browser-smoke=reconnect')
+            ? 'reused-response' : 'response-browser-smoke-' + this.id
           serverEvent(this, {
             type: 'response.started',
             responseId,
@@ -195,6 +198,9 @@ const MOCK_BROWSER_APIS = String.raw`
       }
       if (message.type === 'playback.started') {
         document.documentElement.dataset.playbackResponse = message.responseId
+      }
+      if (message.type.startsWith('playback.')) {
+        state.playbackEvents.push([message.type, message.responseId])
       }
       if (message.type === 'client.action.result') {
         document.documentElement.dataset.actionResult = message.status
@@ -247,6 +253,7 @@ const MOCK_BROWSER_APIS = String.raw`
   class MockAudioContext {
     constructor() {
       increment('audioContexts')
+      state.audioContext = this
       this.state = 'suspended'
       this.currentTime = 0
       this.sampleRate = 48_000
@@ -285,7 +292,9 @@ const MOCK_BROWSER_APIS = String.raw`
         connect() {},
         start() {
           increment('playbackStarts')
-          if (!location.search.includes('browser-smoke=reconnect')) {
+          if (location.search.includes('browser-smoke=reconnect')) {
+            state.pendingSources.push(source)
+          } else {
             setTimeout(() => source.onended?.(), 40)
           }
         },
@@ -381,6 +390,19 @@ const MOCK_BROWSER_APIS = String.raw`
   window.browserSmoke = {
     inputMessages: () => [...state.inputMessages],
     taskCommands: () => [...state.taskCommands],
+    playbackEvents: () => [...state.playbackEvents],
+    endNextSource() { state.pendingSources.shift().onended() },
+    deferPlaybackResume() {
+      const context = state.audioContext
+      const { promise, reject } = Promise.withResolvers()
+      context.state = 'suspended'
+      context.resume = () => promise
+      return () => {
+        delete context.resume
+        context.state = 'running'
+        reject(new Error('controlled late resume failure'))
+      }
+    },
     serverEvent(event) { serverEvent(state.activeSocket, event) },
     sleepTool() {
       document.documentElement.dataset.actionResult = ''
@@ -552,8 +574,12 @@ async function testLivePlaybackPolicy(context, diagnostics) {
       const initialStops = stops()
       send({ type: 'voice.ready', inputSampleRate: 16_000,
         provider: 'openai', interruptionPlaysOut: true, pacedOutputAudio: true })
+      audio('response-cleared', 0.2)
+      send({ type: 'playback.clear', reason: 'input_suspended' })
       send({ type: 'turn.started', turnId: 'voice-live' })
       audio('response-live', 0.2)
+      // A late completion must not flush the new reply's partial reserve.
+      send({ type: 'audio.done', responseId: 'response-cleared' })
       const bufferedStarts = starts() - initialStarts
       send({ type: 'voice.state', state: 'listening', turnId: 'voice-live' })
       audio('response-live', 0.2)
@@ -580,6 +606,45 @@ async function testLivePlaybackPolicy(context, diagnostics) {
     }, `${desktop ? 'Desktop' : 'Web'} must preserve Live audio and restore Realtime interruption`)
     await finishPage(page, diagnostics)
   }
+}
+
+async function testInterruptedPlayback(context, diagnostics) {
+  const page = await preparePage(context, '?browser-smoke=interrupt', diagnostics)
+  await page.getByRole('button', { name: '开启麦克风', exact: true }).click()
+  await waitForAttribute(page, 'data-playback-response', Boolean)
+  await page.evaluate(() => window.browserSmoke.serverEvent({
+    type: 'audio.delta', responseId: 'old', audio: 'AAAAAA==',
+  }))
+  await waitForAttribute(page, 'data-playback-response', value => value === 'old')
+  await page.evaluate(() => window.browserSmoke.serverEvent({ type: 'voice.state', state: 'speaking' }))
+  const starts = await page.locator('button.orb.speaking').evaluate(orb => {
+    const send = window.browserSmoke.serverEvent
+    const rejectResume = window.browserSmoke.deferPlaybackResume()
+    send({ type: 'audio.delta', responseId: 'old', audio: 'AAAAAA==' })
+    const before = Number(document.documentElement.dataset.playbackStarts)
+    orb.click()
+    // Restore the context now. The rejection handler runs after the next
+    // reply has been scheduled, in the following microtask.
+    rejectResume()
+    // These were already in flight when the user clicked the orb.
+    send({ type: 'audio.delta', responseId: 'old', audio: 'AAAAAA==' })
+    send({ type: 'audio.done', responseId: 'old' })
+    send({ type: 'playback.clear', reason: 'user_interruption' })
+    send({ type: 'audio.delta', responseId: 'next', audio: 'AAAAAA==' })
+    send({ type: 'audio.done', responseId: 'next' })
+    return Number(document.documentElement.dataset.playbackStarts) - before
+  })
+  assert.equal(starts, 1, 'only the next reply should schedule audio after interruption')
+  await waitForAttribute(page, 'data-playback-response', value => value === 'next')
+  assert.deepEqual(await page.evaluate(() => window.browserSmoke.playbackEvents().filter(
+    ([, id]) => id === 'old' || id === 'next',
+  )), [
+    ['playback.started', 'old'],
+    ['playback.cancelled', 'old'],
+    ['playback.started', 'next'],
+    ['playback.ended', 'next'],
+  ])
+  await finishPage(page, diagnostics)
 }
 
 async function testTaskCardPresentationLifecycle(context, diagnostics) {
@@ -944,6 +1009,15 @@ async function testReconnectInterruptsPlayback(context, diagnostics) {
   await page.evaluate(() => { window.browserSmoke.stale(); window.browserSmoke.input() })
   await waitForAttribute(page, 'data-audio-socket', value => value === String(second.id))
   await waitForAttribute(page, 'data-playback-starts', value => Number(value) === previousStarts + 1)
+  // The reconnected Gateway may reuse a response ID. Ending the stopped
+  // source must not acknowledge the new source before it actually plays.
+  await page.evaluate(() => window.browserSmoke.endNextSource())
+  assert.deepEqual(await page.evaluate(() => window.browserSmoke.playbackEvents()), [])
+  await page.evaluate(() => window.browserSmoke.endNextSource())
+  assert.deepEqual(await page.evaluate(() => window.browserSmoke.playbackEvents()), [
+    ['playback.started', 'reused-response'],
+    ['playback.ended', 'reused-response'],
+  ])
   await page.getByText('Reply from connection ' + second.id, { exact: true }).waitFor()
   assert.equal(await page.getByText('STALE CONNECTION REPLY', { exact: true }).count(), 0)
 
@@ -1376,6 +1450,7 @@ try {
   await testComposerAttachments(context, diagnostics)
   await testHappyPath(context, diagnostics)
   await testLivePlaybackPolicy(context, diagnostics)
+  await testInterruptedPlayback(context, diagnostics)
   await testTaskCardPresentationLifecycle(context, diagnostics)
   await testTaskControls(context, diagnostics)
   await testEnglishTaskPermissionLayout(context, diagnostics)

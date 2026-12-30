@@ -132,6 +132,7 @@ const ENGLISH = {
   '没有匹配的 Agent': 'No matching Agents',
   '重新检测本机已安装的后台 Agent': 'Detect installed backend Agents again',
   '刷新': 'Refresh',
+  '静默模式': 'Silent mode',
   '清除屏幕绘画和标注': 'Clear drawings and annotations',
   '清除标注失败': 'Could not clear annotations',
   '视觉模型': 'Vision model',

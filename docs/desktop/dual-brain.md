@@ -1,9 +1,20 @@
 # Skydive desktop control on macOS
 
 Skydive is a backend in the existing desktop app. It currently requires the embedded Gateway on
-macOS and the Qwen Audio Realtime voice frontend. Both modes share the voice connection, audio
+macOS and the Qwen Audio Realtime voice frontend. By default, both modes share the voice connection, audio
 pipeline and turn management. The Skydive agent takes text instructions and controls the desktop
 using visual models that support the Chat Completions API.
+
+## Silent mode
+
+With Skydive enabled, turn on **Silent mode** below the orb toolbar or in the tray menu.
+Turning it off restores conversation and keeps the desktop agent's history. Leaving Skydive resets the switch.
+
+This mode disconnects the conversational frontend and suppresses spoken updates, questions and results.
+The microphone still streams to `qwen3-asr-flash-realtime` in the same DashScope workspace.
+This requires access to that model. Transcription failures never fall back to conversation.
+
+Every final transcript goes directly to the desktop agent, including repeated requests and speech from other applications. There is no separate intent filter. The agent can see the primary screen and operate the desktop. Mute the microphone to stop streaming audio.
 
 ## Select the backend
 
@@ -183,7 +194,7 @@ The backend receives transcripts independently. A `delegated()` call only gets a
 Once the Gateway detects the call, it discards subsequent audio and captions from that response.
 Audio already played cannot be recalled.
 
-When the review model confirms the entire task is `completed`, the Gateway sends the result via
+Outside silent mode, when either model confirms the entire task is `completed`, the Gateway sends the result via
 `conversation.item.create`. It requests one short spoken sentence via `response.create` with
 `tool_choice: "none"` only if the fast model has made a valid decision for the current instruction
 and its last decision was not `idle`. A transcript correction or new instruction clears the previous
@@ -222,21 +233,34 @@ cumulative within a run.
 - `action` records argument metadata, status, execution time and action count. `roundMs` starts
   when frame acquisition begins. A successful input call still requires visual verification.
 - `exit` records the reason, phase, duration, round count and action count. `completed` means the
-  review confirmed completion. `idle` means no action was required. HTTP errors, timeouts, manual
+  task is complete. The `fast_completion` phase identifies a direct fast-model decision. `idle` means no action was required. HTTP errors, timeouts, manual
   stops and disconnects have separate reasons.
 
 These events omit screenshots, user utterances, typed text, plans and raw model responses.
 
 ### Task states and stopping conditions
 
+When a fast action takes at least one second to predict, the fast model sees a new screenshot
+before dispatch and decides once more. It can keep or replace the proposal, request a new
+observation with `observe`, or return `done` for a visibly completed goal. The review log
+links to the proposal via `reviewOfRound`. A single step never completes a continuous task.
+
+Routine monitoring stays asynchronous. An outdated terminal report does not pause the fast model.
+Reserve synchronous `check` for difficult verification and `ask` for clarification or consent.
 An initial `idle` ends the run without action. During execution, `idle`, `check` and `ask` trigger
 review. The conversation retains the user request, stopping condition and action history.
+New instructions steer the fast model immediately while a periodic review continues.
+Before intervening, or if instructions changed during review, the same slow model rechecks
+with thinking disabled. It receives the proposal, all subsequent instructions in order, action
+history and the rolling image window including a fresh capture. A new instruction during this
+step triggers another quick review. Only the updated plan or report can intervene.
+The log field `recheckOfRound` identifies the original review.
 A periodic `progress` updates the summary. A `plan` can replace an unexecuted decision. New user
 instructions take priority over older observations.
 
 The review model ends execution with `report`. A `completed` outcome publishes a result, while
 `blocked` and `needs_input` preserve the reason for pausing. Repeated actions have no automatic
-cutoff, and the program accepts the review model's completion decision without a second check.
+cutoff, and synchronous checkpoint decisions take effect directly.
 The mode switch and emergency stop remain available.
 
 ### Model settings

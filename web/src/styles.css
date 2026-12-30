@@ -733,7 +733,7 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
   margin-bottom: -14px;
   padding: 8px 8px 6px;
 }
-.desktop-computer-use-dock { order: 1; flex: none; }
+.desktop-computer-use-dock { order: 1; flex: none; pointer-events: none; }
 .desktop-gallery-shell.has-computer-use-preview:not(.tasks-above) .desktop-task-stack { margin-top: 0; }
 .desktop-task-stack::-webkit-scrollbar { display: none; }
 .desktop-gallery-shell .desktop-task-card {
@@ -1187,9 +1187,46 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
   stroke-linejoin: round;
 }
 
-.desktop-orb-controls:has(> button:nth-child(6)) { gap: 2px; }
-.desktop-orb-controls:has(> button:nth-child(6)) button { width: 23px; }
-.desktop-orb-controls:has(> button:nth-child(7)) button { width: 20px; }
+.desktop-orb-controls:has(> button:nth-child(6 of button:not(.computer-silent))) { gap: 2px; }
+.desktop-orb-controls:has(> button:nth-child(6 of button:not(.computer-silent))) > button:not(.computer-silent) { width: 23px; }
+.desktop-orb-controls:has(> button:nth-child(7 of button:not(.computer-silent))) > button:not(.computer-silent) { width: 20px; }
+
+/* The second row is outside the icon layout. Bridge the gap for hover. */
+.desktop-orb-controls:has(.computer-silent)::after {
+  content: '';
+  position: absolute;
+  inset: 100% 0 auto;
+  height: 6px;
+}
+.desktop-orb-controls:has(.computer-silent) > button.computer-silent {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: -1px;
+  width: calc(100% + 2px);
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 11px;
+  border: 1px solid var(--orb-chrome-border);
+  border-radius: var(--orb-chrome-radius);
+  background: var(--orb-chrome-surface);
+  box-shadow: 0 5px 12px #0003, var(--orb-chrome-inset);
+  backdrop-filter: blur(16px) saturate(1.25);
+  font-size: 12px;
+  color: var(--orb-chrome-muted);
+  transform: none;
+}
+.computer-silent span {
+  width: 26px; height: 15px; padding: 2px; border-radius: 10px;
+  background: #858994; box-sizing: border-box;
+}
+.computer-silent span::before {
+  content: ''; display: block; width: 11px; height: 11px;
+  background: white; border-radius: 50%; transition: transform .15s;
+}
+.computer-silent[aria-checked="true"] span { background: #16895e; }
+.computer-silent[aria-checked="true"] span::before { transform: translateX(11px); }
 
 .messages {
   flex: 1;

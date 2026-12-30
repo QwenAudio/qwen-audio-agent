@@ -1903,6 +1903,7 @@ test('input state separates client mute, host suspension and deactivation', asyn
 const audioProvider = { key: 'dashscope', model: () => 'qwen-audio-3.1-realtime-plus' }
 
 async function desktopIsolationHarness(t, {
+  createAsr,
   enabled = false,
   fast = ({ steps }) => steps.length ? { op: 'check' } : { op: 'click', x: 6, y: 8 },
   report = () => ({ op: 'report', outcome: 'completed', text: 'verified' }),
@@ -1918,14 +1919,14 @@ async function desktopIsolationHarness(t, {
   const h = harness(t, {
     realtimeProviderRegistry: { resolve: () => audioProvider },
     createInteraction: createSkydiveInteractionFactory({
-      port, enabled, env: {},
+      port, enabled, createAsr, env: {},
       createModel: () => async request => {
         if (request.periodic) return { op: 'progress' }
         return request.role === 'slow' ? report() : fast(request)
       },
     }),
   })
-  const mode = enabled => port.emit('message', { data: { type: 'computer-mode', enabled } })
+  const mode = (enabled, silent = false) => port.emit('message', { data: { type: 'computer-mode', enabled, silent } })
   const f = await h.connect({}, { descriptor: { type: 'desktop', instanceId: 'desktop' } })
   return { h, f, mode, actions }
 }
@@ -2493,4 +2494,72 @@ test('switching to external input interrupts a pending typed turn and releases i
   requests[0].resolve({ cancelled: true })
   await tick()
   assert.equal(speechAccepted(h, f, 'voice-after-external-input'), true)
+})
+
+test('silent Skydive sends PCM only to ASR, forwards speech directly and restores conversation', async t => {
+  const audio = [], goals = []
+  let callbacks, closed = false
+  const { h, f, mode, actions } = await desktopIsolationHarness(t, {
+    enabled: true,
+    createAsr(options) {
+      callbacks = options
+      return { append: data => audio.push(data), close() { closed = true } }
+    },
+    fast({ history, silent }) {
+      goals.push({ history, silent })
+      return { op: 'check' }
+    },
+  })
+  mode(true, true)
+  assert.equal(f.ready, false)
+  h.send({ type: Input.AUDIO_APPEND, audio: 'pcm' })
+  assert.deepEqual(audio, ['pcm'])
+  assert.deepEqual(f.audio, [])
+  callbacks.onReady()
+  callbacks.onText('click settings', 'b')
+  await until(() => actions.includes('stop'))
+  assert.equal(goals[0].silent, true)
+  assert.deepEqual(goals[0].history.map(item => item.user), ['click settings'])
+  assert.deepEqual(f.deliveries, [])
+  h.send({ type: Input.TEXT_MESSAGE, text: 'open folder' })
+  await until(() => actions.filter(op => op === 'stop').length === 2)
+  assert.equal(h.frontends.length, 1)
+  assert.deepEqual(f.inputs, [])
+  mode(true, false)
+  assert.equal(closed, true)
+  await until(() => h.frontends.length === 2 && h.frontends[1].ready)
+  h.send({ type: Input.AUDIO_APPEND, audio: 'normal' })
+  assert.deepEqual(h.frontends[1].audio, ['normal'])
+  h.send({ type: Input.TEXT_MESSAGE, text: 'next' })
+  await until(() => goals.length === 3)
+  assert.equal(goals[2].silent, false)
+  assert.deepEqual(goals[2].history.map(item => item.user), ['click settings', 'open folder', 'next'])
+})
+
+test('silent Skydive forwards repeated instructions and progress queries during work', async t => {
+  let feed
+  const goals = []
+  const { h, mode, actions } = await desktopIsolationHarness(t, {
+    enabled: true,
+    createAsr({ onText }) { feed = onText; return { append() {}, close() {} } },
+    fast({ history }) {
+      goals.push(history.at(-1).user)
+      return goals.length < 3 ? new Promise(() => {}) : { op: 'check' }
+    },
+  })
+  mode(true, true)
+  h.send({ type: Input.AUDIO_APPEND, audio: 'pcm' })
+  feed('点一下', 'a')
+  await until(() => goals.length === 1)
+  feed('点一下', 'b')
+  await until(() => goals.length === 2)
+  feed('进度如何', 'c')
+  await until(() => actions.includes('stop'))
+  assert.deepEqual(goals, ['点一下', '点一下', '进度如何'])
+  assert.equal(actions.filter(op => op === 'start').length, 1)
+  mode(true, false)
+  mode(true, true)
+  feed('late', 'd')
+  await tick()
+  assert.equal(actions.filter(op => op === 'start').length, 1)
 })

@@ -181,7 +181,7 @@ export function pixelHost({ screen, desktopCapturer, systemPreferences, globalSh
       if (active) throw Error('Desktop already in use')
       if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') throw Error((input.owner || 'Electron') + ' 缺少屏幕录制权限')
       if (!globalShortcut.register(shortcut, () => { stop(); onEmergency?.() })) throw Error('Emergency stop shortcut unavailable')
-      active = { child, id }
+      active = { child, id, viewRevision: 0 }
       onActivity?.(true)
       child.once?.('exit',stop)
       tray.setTitle(' ● 操作中')
@@ -197,11 +197,21 @@ export function pixelHost({ screen, desktopCapturer, systemPreferences, globalSh
     if (action.op === 'frame') {
       const frame = await captureObservation(desktopCapturer,primary,()=>screen.getCursorScreenPoint())
       if (active !== session) throw Error('Session changed')
-      session.view = {width:frame.width,height:frame.height,w:size.width,h:size.height,display}
-      return frame
+      // Timer captures can replace the mapping while a model is still
+      // deciding. Only invalidate earlier predictions if the mapping changed.
+      const previous = session.view
+      if (!previous || display !== previous.display || size.width !== previous.w || size.height !== previous.h
+        || frame.width !== previous.width || frame.height !== previous.height) {
+        session.viewRevision++
+        session.view = {width:frame.width,height:frame.height,w:size.width,h:size.height,display}
+      }
+      return { ...frame, viewRevision: session.viewRevision }
     }
     const view = session.view
-    if (!view || display!==view.display || size.width!==view.w || size.height!==view.h) throw Error('Wait for updated display')
+    if (!view || display !== view.display || size.width !== view.w || size.height !== view.h
+      || (action.viewRevision != null && action.viewRevision !== session.viewRevision)) {
+      throw Error('Wait for updated display')
+    }
     return input.execute(action,view)
   }
   return {

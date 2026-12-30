@@ -376,7 +376,8 @@ export class SkydiveAgent {
         try {
           // Native input already sent cannot be taken back. Serialize those
           // actions, but cut short an interruptible model-requested wait.
-          const result = await this.stream.action(action, action.op === 'wait' ? roundSignal : signal)
+          const command = frame.viewRevision == null ? action : { ...action, viewRevision: frame.viewRevision }
+          const result = await this.stream.action(command, action.op === 'wait' ? roundSignal : signal)
           if (overlayActions.has(action.op)) {
             if (result?.rendered !== true) throw Error('Missing overlay receipt')
             const { count, boxes, callouts, strokes } = result

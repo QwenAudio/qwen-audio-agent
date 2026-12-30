@@ -38,7 +38,11 @@ Use `PageUp` / `PageDown` to browse history and `Ctrl-C` to exit at any time.
 
 ## Text and Attachment Input
 
-In addition to voice, the TUI accepts text, images, and regular files:
+With a voice-only model such as Doubao Seed Realtime 1.0, both terminals still
+accept commands such as `/help`, `/approve` and `/reject`. They explain the input
+limit locally and skip reading or sending chat attachments.
+
+When the model supports text input, the TUI also accepts text, images, and regular files.
 
 - Type directly in the bottom composer and press Enter to send.
 - Paste a local file path to immediately show an image as `[Image N]` or a
@@ -46,10 +50,13 @@ In addition to voice, the TUI accepts text, images, and regular files:
 - An `@file-path` in the text is sent as an attachment.
 - Enter `/mute` to mute or restore the microphone, or `/help` for all commands.
 
-A staged attachment can accompany either composer text or the next voice turn.
-Deleting its anchor from the composer also removes the staged attachment.
+Press Enter to submit staged attachments with the draft. Speaking leaves them in the
+composer. Deleting an anchor removes its staged attachment.
 
-TUI reads and uploads attachments; the Gateway does not need access to your local path. Each attachment is limited to 8 MB, with a 12 MB total per turn. The frontend receives a reference and can pass the original content to the backend. Pasting an image does not give an audio-only model vision. See [Conversation & Attachments](../guides/conversation.md).
+The terminal reads attachments locally and uploads them to the Gateway. Send up to
+15 attachments, with an 8 MB limit per file and 12 MB in total. The frontend receives
+a reference and can pass the original content to the backend. See
+[Conversation & Attachments](../guides/conversation.md) for details on model support.
 
 ## macOS
 

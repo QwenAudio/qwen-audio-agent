@@ -1,5 +1,6 @@
 import { GatewayClientEvent } from '../../shared/protocol/realtime-events.mjs'
 import { clientInputCapabilities } from '../../shared/client-input-capabilities.mjs'
+import { voiceOnlyInput } from './terminal-input.mjs'
 
 const AUDIO_MODES = new Set(['half', 'full'])
 
@@ -157,6 +158,7 @@ export async function readTuiHealth(baseUrl, {
 export function realtimeModelStatusText(health = {}) {
   const profile = health.realtimeModelProfile
   const label = profile?.label || health.realtimeLabel || health.realtimeModel || 'Legacy Realtime'
+  if (voiceOnlyInput(health)) return `Realtime：${label} · 仅支持语音输入`
   const visual = profile?.transportCapabilities?.imageInput === true
     ? '已支持图片输入'
     : '视觉输入：未支持'
@@ -197,7 +199,7 @@ export function audioModeForPlatform(
   }
 }
 
-export function helpText(mode = audioModeForPlatform()) {
+export function helpText(mode = audioModeForPlatform(), health) {
   const description = mode.audioBackend === 'coreaudio'
     ? '语音模式：请直接说话；使用 macOS CoreAudio 全双工回声消除，可用语音打断回复。'
     : mode.fullDuplex
@@ -205,8 +207,12 @@ export function helpText(mode = audioModeForPlatform()) {
       : '语音模式：回复播放完毕后可继续说话；使用 /interrupt 可手动打断播放。'
   return [
     description,
-    '输入区常驻：直接输入文字并回车；粘贴文件路径会自动作为附件。',
-    '文字中使用 @文件路径，可同时提交指令和附件。',
+    ...(voiceOnlyInput(health)
+      ? ['当前模型仅支持语音输入，仍可使用下列命令。']
+      : [
+          '输入区常驻：直接输入文字并回车；粘贴文件路径会自动作为附件。',
+          '文字中使用 @文件路径，可同时提交指令和附件。',
+        ]),
     '命令：',
     ...(mode.manualInterrupt ? ['  /interrupt       手动打断当前回复'] : []),
     '  /mute           静音 / 恢复麦克风',

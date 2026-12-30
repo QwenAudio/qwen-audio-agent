@@ -17,6 +17,8 @@
 - [X-Omni 示例](docs/scenarios/x-omni.zh.md) 现在要求通过 `QWEN_AUDIO_REALTIME_MODEL` 显式指定视觉模型。
 - 构建依赖 `tar` 升级到 8.2.3，并增加 `node-gyp` 解压兼容性测试。
 
+- 语音 TUI 和文本终端会提示豆包 Seed Realtime 1.0 等模型仅支持语音输入，保留命令操作，避免读取和发送不支持的附件。终端在发送前校验附件总量，发送失败时不再把输入显示成已发送。
+
 ## 2.3.0
 
 ### 新增功能

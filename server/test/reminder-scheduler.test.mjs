@@ -243,3 +243,64 @@ test('keeps the original local time after a DST gap instead of drifting', async 
   assert.equal(manager.tasks.get(secondNext.id).recurrenceStartAt, firstAt)
   scheduler.close()
 })
+
+for (const phase of ['queued', 'running']) {
+  test(`catching up a ${phase} reminder does not fork its recurring series`, async t => {
+    const now = Date.parse('2026-01-01T10:00:00Z')
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now })
+    let saved
+    const original = new TaskManager({ store: {
+      load: () => [], save: records => { saved = structuredClone(records) },
+    } })
+    const blocker = Promise.withResolvers()
+    const held = phase === 'queued' && original.create({
+      ownerId: 'owner', objective: 'hold the only slot', runner: () => blocker.promise,
+    })
+    await Promise.resolve()
+    const due = createScheduledTask(original, { at: now - 1_000, recurrence: 'daily' })
+    const before = new ReminderScheduler({ taskManager: original })
+    before.fire()
+    before.close()
+    const checkpoint = saved
+    assert.equal(checkpoint.find(task => task.id === due.id).status, phase)
+    const next = checkpoint.find(task => task.status === 'scheduled')
+    blocker.resolve({ content: 'done' })
+    if (held) await original.wait(held.id)
+    await original.wait(due.id)
+
+    const restored = new TaskManager({ store: { load: () => checkpoint, save() {} } })
+    const after = new ReminderScheduler({ taskManager: restored })
+    t.after(() => after.close())
+    after.start()
+    t.mock.timers.tick(1)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(restored.get(due.id).status, 'completed', 'the missed reminder must still be delivered')
+    const series = () => restored.list().filter(task => task.seriesId === due.seriesId)
+    const upcoming = () => series().filter(task => task.status === 'scheduled')
+    assert.deepEqual(upcoming().map(task => task.id), [next.id])
+
+    t.mock.timers.tick(next.schedule.at - Date.now())
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(series().filter(task => task.status === 'completed').length, 2)
+    assert.deepEqual(upcoming().map(task => task.schedule.at), [next.schedule.at + 86_400_000])
+  })
+}
+
+test('catch-up respects cancellation of a later occurrence and ignores another owner’s series', async t => {
+  const now = Date.parse('2026-01-01T10:00:00Z')
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now })
+  const manager = new TaskManager()
+  const due = createScheduledTask(manager, { at: now - 1_000, recurrence: 'daily' })
+  const next = manager.createScheduled({
+    ...due, schedule: { ...due.schedule, at: due.schedule.at + 86_400_000 },
+  })
+  await manager.cancel(next.id, { ownerId: 'owner' })
+  const other = manager.createScheduled({ ...due, ownerId: 'other' })
+  const scheduler = new ReminderScheduler({ taskManager: manager })
+  t.after(() => scheduler.close())
+  scheduler.fire()
+  await Promise.all([manager.wait(due.id), manager.wait(other.id)])
+  const upcoming = manager.list().filter(task => task.status === 'scheduled')
+  assert.deepEqual(upcoming.map(task => task.ownerId), ['other'])
+  assert.equal(manager.get(next.id).status, 'cancelled')
+})

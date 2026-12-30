@@ -234,6 +234,17 @@ const pixelHost = await loadSkydiveHost({
 })
 const computerAvailable = Boolean(pixelHost)
 let computerGeneration = 0
+let computerSilent = false
+function setComputerSilent(value) {
+  if (computerShortcutState() !== true || typeof value !== 'boolean') throw Error('Skydive is inactive')
+  computerSilent = value
+  embeddedGateway.child.postMessage({
+    type: 'computer-mode', enabled: true, silent: value, generation: computerGeneration,
+  })
+  logger.info('computer_use.silent', { enabled: value })
+  refreshComputerShortcuts()
+  return value
+}
 const backendSelection = createDesktopSelection(initialSettings.agentProtocol)
 function computerShortcutState() {
   if (!computerAvailable || !embeddedGateway?.child) return null
@@ -245,7 +256,7 @@ function refreshComputerShortcuts() {
   const mode = computerShortcutState()
   for (const win of [mainWindow, settingsWindow]) {
     if (win && !win.isDestroyed()) {
-      win.webContents.send('qwen-audio-agent:computer-mode-changed', mode)
+      win.webContents.send('qwen-audio-agent:computer-mode-changed', mode, computerSilent)
     }
   }
 }
@@ -304,6 +315,7 @@ function selectDesktopBackend(id, reason) {
   backendSelection.select(id)
   if (!changed) return
   if (!enabled) {
+    computerSilent = false
     pixels?.close('mode_off')
     pixels = undefined
   }
@@ -317,6 +329,7 @@ function selectDesktopBackend(id, reason) {
       if (host === pixels && status === 'not-determined') return host.permission(true)
     })
   }
+  updateDesktopTaskSurface(desktopTaskCount)
   refreshComputerShortcuts()
 }
 let gatewayAccessToken = String(
@@ -502,7 +515,7 @@ async function startLocalGateway(origin, accessToken = gatewayAccessToken) {
     })
     embeddedGateway.onGatewayMessage = message => {
       if (message?.type === 'computer-mode-query' && computerAvailable) {
-        embeddedGateway?.child?.postMessage({ type: 'computer-mode', enabled: backendSelection.computer, generation: computerGeneration })
+        embeddedGateway?.child?.postMessage({ type: 'computer-mode', enabled: backendSelection.computer, silent: computerSilent, generation: computerGeneration })
         return
       }
       if (message?.type === 'pixel-request' && computerAvailable && embeddedGateway?.child) {
@@ -843,6 +856,11 @@ function createTray() {
       click: item => switchComputerMode(item.checked),
     }] : []),
     ...(backendSelection.computer && pixels ? [{
+      label: desktopText('静默模式'),
+      type: 'checkbox',
+      checked: computerSilent,
+      click: item => setComputerSilent(item.checked),
+    }, {
       label: desktopText('清除屏幕绘画和标注'),
       click: () => void pixels?.clearMarks().catch(() => dialog.showErrorBox('Computer Use', desktopText('清除标注失败'))),
     }] : []),
@@ -1012,7 +1030,7 @@ const orbShell = bindOrbShell({
   },
   onQuit: () => app.quit(),
   onDragEnd: () => {
-    if (desktopPreviewInset > 0) desktopPreviewOrigin = currentDesktopOrbBounds(mainWindow.getBounds())
+    if (desktopPreviewBounds) desktopPreviewOrigin = currentDesktopOrbBounds(mainWindow.getBounds())
     updateDesktopTaskSurface(desktopTaskCount)
     // Task cards and the preview can offset the surface from the orb itself.
     const orbBounds = desktopPreviewOrigin || currentDesktopOrbBounds(mainWindow.getBounds())
@@ -1133,7 +1151,9 @@ function setDesktopSurfaceMode(requestedMode) {
     taskCount: desktopTaskCount,
     placement: desktopTaskPlacement,
     workArea: anchorWorkArea,
+    silentRow: backendSelection.computer,
   })
+  desktopPreviewInset = layout.previewInset || 0
   desktopTaskPlacement = layout.placement
   desktopOrbOffsetX = layout.orbOffsetX
   sendDesktopTaskPlacement()
@@ -1142,7 +1162,7 @@ function setDesktopSurfaceMode(requestedMode) {
   return desktopSurfaceMode
 }
 
-function updateDesktopTaskSurface(value, previewOpen = desktopPreviewInset > 0, restoreOrb = null) {
+function updateDesktopTaskSurface(value, previewOpen = Boolean(desktopPreviewBounds), restoreOrb = null) {
   if (!mainWindow || mainWindow.isDestroyed()) return
   const taskCount = Math.min(100, Math.max(0, Math.floor(Number(value) || 0)))
   if (desktopSurfaceMode === 'panel') {
@@ -1162,6 +1182,7 @@ function updateDesktopTaskSurface(value, previewOpen = desktopPreviewInset > 0, 
     orbOffsetX: desktopOrbOffsetX,
     workArea,
     previewOpen,
+    silentRow: backendSelection.computer,
     currentPreviewInset: restoreOrb ? 0 : desktopPreviewInset,
   })
   desktopTaskCount = taskCount
@@ -1238,6 +1259,11 @@ ipcMain.on('qwen-audio-agent:open-external', async (event, value) => {
     message: desktopText('即将在浏览器中打开：{url}', { url: target.href }),
   })
   if (response === 0) void shell.openExternal(target.href)
+})
+
+ipcMain.handle('qwen-audio-agent:orb-computer-silent', (event, value) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) throw Error('Unauthorized')
+  return value === undefined ? computerSilent : setComputerSilent(value)
 })
 
 ipcMain.handle('qwen-audio-agent:orb-computer-mode-read', event => {

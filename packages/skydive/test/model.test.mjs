@@ -53,3 +53,19 @@ test('ambiguous or malformed decisions fail once without exposing the response',
     assert.equal(requests, 1)
   }
 })
+
+test('periodic recheck uses the same slow model with thinking disabled', async () => {
+  const bodies = []
+  const model = createComputerModel({
+    base: 'https://example.test/v1', key: 'test', fastModel: 'fast', slowModel: 'slow',
+    request: async (_, init) => {
+      bodies.push(JSON.parse(init.body))
+      return Response.json({ choices: [{ message: { content: '{"op":"progress"}' } }] })
+    },
+  })
+  const req = { role: 'slow', periodic: true, messages: [], signal: new AbortController().signal }
+  await model(req)
+  await model({ ...req, recheck: { proposal: { op: 'plan', text: 'previous' } } })
+  assert.deepEqual(bodies.map(b => [b.model, b.enable_thinking]), [['slow', true], ['slow', false]])
+  assert.match(bodies[1].messages[0].content, /recheck.proposal/)
+})

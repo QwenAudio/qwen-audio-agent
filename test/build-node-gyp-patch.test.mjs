@@ -32,7 +32,7 @@ async function directory(t) {
   return path
 }
 
-async function dependencyFixture(t, { version = '12.4.0', tarVersion = '8.0.5', source = originalSource, dev = true } = {}) {
+async function dependencyFixture(t, { version = '12.4.0', tarVersion = '8.2.3', source = originalSource, dev = true } = {}) {
   const root = await directory(t)
   const write = async (path, content) => {
     const target = join(root, path)

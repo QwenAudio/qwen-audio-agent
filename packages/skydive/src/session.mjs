@@ -71,7 +71,11 @@ export class ComputerSession {
     if (this.#images.size > this.limit) this.#images.delete(this.#images.keys().next().value)
   }
 
-  snapshot(request) {
+  get latestObservationIndex() {
+    return [...this.#images.keys()].at(-1)
+  }
+
+  snapshot(request, since) {
     // Build an immutable request view. A slow request may still be reading
     // its images while more actions and observations arrive.
     const messages = []
@@ -82,12 +86,21 @@ export class ComputerSession {
       else parts.push({ type: 'text', text })
       if (image) parts.push({ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + image.data } })
     }
-    this.#events.forEach(({ role, text }, index) => {
-      if (role === 'assistant') messages.push({ role, content: text })
-      else append(text, this.#images.get(index))
-    })
+    const frames = []
+    for (let i = since ?? 0; i < this.#events.length; i++) {
+      const { role, text } = this.#events[i]
+      if (role === 'assistant') {
+        // A focused review carries the original proposal explicitly. Do not
+        // replay it or earlier, superseded quick replies as assistant turns.
+        if (since === undefined) messages.push({ role, content: text })
+        continue
+      }
+      const image = this.#images.get(i)
+      if (image) frames.push(image)
+      append(text, image)
+    }
     append(JSON.stringify(request))
-    return { messages, frames: [...this.#images.values()] }
+    return { messages, frames }
   }
 
   clear() {

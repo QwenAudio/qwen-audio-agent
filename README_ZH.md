@@ -109,6 +109,7 @@ https://github.com/user-attachments/assets/5f6c77c6-0729-4af5-a30d-2e4196254c8f
 | [StepAudio 3 Realtime](docs/voice-frontends/stepfun.zh.md) | 云端 | StepFun API Key | 全双工语音、工具调用 |
 | [Speech-to-Speech](docs/voice-frontends/speech-to-speech.zh.md) | 自行部署 | 启动服务并填写地址 | 由服务端配置 STT / LLM / TTS |
 | [MiniCPM-o 4.5](docs/voice-frontends/minicpm-o.zh.md) | 本地或云端 | 提供兼容服务地址 | 实时视频输入、不支持工具调用 |
+| [MiniCPM-o 5.5](docs/voice-frontends/minicpm-o.zh.md) | 云端 | 面壁智能 API Key | 全双工语音、原生工具调用 |
 
 前台连接统一使用供应商、模型、API Key、服务地址和音色配置；模型支持列表与协议参数
 由框架维护。详见[语音前台配置](docs/configuration/frontend.zh.md)。

@@ -85,6 +85,7 @@ function harness({
   context = createContext({
     ...surfaceLayout,
     mainWindow: window,
+    backendSelection: { computer: false },
     desktopSurfaceMode: 'orb',
     desktopOrbAnchor: null,
     desktopPanelBounds: null,
@@ -310,4 +311,18 @@ test('missing either remembered position falls back to the current panel anchor'
     desktop.collapse()
     assert.deepEqual(desktop.orb(), { x: 268, y: 120, ...ORB })
   }
+})
+
+test('enabling Skydive in the panel reserves the silent row below the original orb', () => {
+  const desktop = harness()
+  const original = desktop.orb()
+  desktop.expand()
+  desktop.context.backendSelection.computer = true
+  desktop.collapse()
+  assert.deepEqual(desktop.orb(), original)
+  assert.equal(desktop.bounds().height, original.height + 40)
+  desktop.expand()
+  desktop.context.backendSelection.computer = false
+  desktop.collapse()
+  assert.deepEqual(desktop.bounds(), original)
 })

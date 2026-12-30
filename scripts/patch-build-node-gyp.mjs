@@ -42,7 +42,7 @@ export function patchBuildNodeGyp(root) {
   const nodeGypRequire = createRequire(manifestPath)
   const nodeGyp = nodeGypRequire('./package.json')
   const tar = nodeGypRequire('tar/package.json')
-  if (nodeGyp.version !== '12.4.0' || tar.version !== '8.0.5') {
+  if (nodeGyp.version !== '12.4.0' || tar.version !== '8.2.3') {
     throw new Error('Build archive dependencies changed; review/remove the temporary node-gyp tar 8 patch before building.')
   }
   const path = realpathSync(join(dirname(manifestPath), 'lib/install.js'))

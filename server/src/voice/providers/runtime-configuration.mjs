@@ -1,6 +1,6 @@
 import { config } from '../../core/config.mjs'
 import { realtimeModelCatalog, resolveRealtimeModelProfile } from '../../../../shared/realtime-model-catalog.mjs'
-import { REALTIME_PROVIDERS } from '../../../../shared/realtime-provider-definitions.mjs'
+import { REALTIME_PROVIDERS, realtimeRequiredConfiguration } from '../../../../shared/realtime-provider-definitions.mjs'
 
 // Only the selected adapter owns connection settings. Inactive adapters expose
 // catalog defaults for registry validation, never another provider's credentials.
@@ -27,7 +27,7 @@ export function providerRuntimeConfiguration(adapter, { provider = adapter } = {
     get endpoint() { return active() ? config.realtimeEndpoint : '' },
     get credential() { return active() ? config.realtimeCredential : '' },
     get configured() {
-      return active() && Boolean(definition.requiredConfiguration.field === 'realtimeUrl'
+      return active() && Boolean(realtimeRequiredConfiguration(definition, profile()).field === 'realtimeUrl'
         ? this.endpoint : this.credential)
     },
   }

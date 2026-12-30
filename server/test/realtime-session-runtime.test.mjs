@@ -2515,7 +2515,10 @@ test('silent Skydive sends PCM only to ASR, forwards speech directly and restore
   h.send({ type: Input.AUDIO_APPEND, audio: 'pcm' })
   assert.deepEqual(audio, ['pcm'])
   assert.deepEqual(f.audio, [])
-  callbacks.onReady()
+  callbacks.onReady({ model: 'test-asr', provider: 'test-input', inputSampleRate: 24000 })
+  assert.deepEqual(h.events.findLast(e => e.type === 'voice.ready'), {
+    type: 'voice.ready', provider: 'test-input', inputSampleRate: 24000,
+  })
   callbacks.onText('click settings', 'b')
   await until(() => actions.includes('stop'))
   assert.equal(goals[0].silent, true)
@@ -2561,5 +2564,71 @@ test('silent Skydive forwards repeated instructions and progress queries during 
   mode(true, true)
   feed('late', 'd')
   await tick()
+  assert.equal(actions.filter(op => op === 'start').length, 1)
+})
+
+test('silent input keeps ownership through mute and reconnect and rejects retired streams', async t => {
+  const streams = [], audio = []
+  const { h, mode, actions } = await desktopIsolationHarness(t, {
+    enabled: true,
+    createAsr(callbacks) {
+      const stream = { ...callbacks, closed: false }
+      streams.push(stream)
+      return { append: packet => audio.push(packet), close() { stream.closed = true } }
+    },
+  })
+  mode(true, true)
+  const sendAudio = audio => h.send({ type: Input.AUDIO_APPEND, audio })
+  sendAudio('first')
+  h.send({ type: Input.INPUT_MUTE })
+  assert.equal(streams[0].closed, true)
+  sendAudio('muted')
+  h.send({ type: Input.INPUT_UNMUTE })
+  sendAudio('second')
+  h.send({ type: Input.CONNECT, inputEnabled: true, outputEnabled: true }, {
+    descriptor: { type: 'desktop', instanceId: 'desktop' },
+  })
+  await tick()
+  assert.equal(streams[1].closed, true)
+  sendAudio('third')
+  assert.equal(streams.length, 3)
+  assert.deepEqual(audio, ['first', 'second', 'third'])
+  assert.equal(h.frontends.length, 1)
+  const before = h.events.length
+  for (const stream of streams.slice(0, 2)) {
+    stream.onReady({ provider: 'old', model: 'old', inputSampleRate: 8000 })
+    stream.onText('late instruction', 'late')
+    stream.onError(new Error('retired'))
+  }
+  await tick()
+  assert.deepEqual(h.events.slice(before), [])
+  assert.deepEqual(actions, [])
+  mode(false)
+  assert.equal(streams[2].closed, true)
+  await until(() => h.frontends.length === 2 && h.frontends[1].ready)
+  sendAudio('normal')
+  assert.deepEqual(h.frontends[1].audio, ['normal'])
+})
+
+test('switching the input route does not retire a running desktop task', async t => {
+  const pending = Promise.withResolvers()
+  let signal
+  const { h, mode, actions } = await desktopIsolationHarness(t, {
+    enabled: true,
+    fast(request) {
+      signal = request.signal
+      return pending.promise
+    },
+  })
+  h.send({ type: Input.TEXT_MESSAGE, text: 'keep working' })
+  await until(() => signal)
+  mode(true, true)
+  await tick()
+  assert.equal(signal.aborted, false)
+  mode(true, false)
+  await until(() => h.frontends.length === 2 && h.frontends[1].ready)
+  assert.equal(signal.aborted, false)
+  pending.resolve({ op: 'done', text: 'finished' })
+  await until(() => actions.includes('stop'))
   assert.equal(actions.filter(op => op === 'start').length, 1)
 })

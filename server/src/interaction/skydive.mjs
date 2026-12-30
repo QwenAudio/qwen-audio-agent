@@ -97,15 +97,16 @@ function userFacingUpdate({ phase, reason, summary, text }) {
 // Only a turn admitted by this interaction may submit or amend a task.
 // Disabling, muting or changing the connection invalidates its late ASR events.
 export class SkydiveInteraction {
-  silent = false
+  inputRoute = null
+  get silent() { return this.inputRoute !== null }
   active = false
   silentToolName = delegatedTool.function.name
   lastUpdate = null
   generation = 0
   constructor({ ownerId, sessionId, conversations, createModel, createHost, retire, logger,
-    createAsr, onAsrReady, canSubmit, appendContext, modeChanged, requestSpeech, onError, onSettled }) {
+    createAsr, onInputReady, canSubmit, appendContext, modeChanged, requestSpeech, onError, onSettled }) {
     Object.assign(this, { ownerId, sessionId, conversations, createModel, createHost, retire, logger,
-      createAsr, onAsrReady, canSubmit, appendContext, modeChanged, requestSpeech, onError, onSettled })
+      createAsr, onInputReady, canSubmit, appendContext, modeChanged, requestSpeech, onError, onSettled })
   }
 
   get running() { return this.agent?.running === true }
@@ -117,23 +118,28 @@ export class SkydiveInteraction {
     if (enabled !== this.active || changed) this.pause(reason)
     else this.resetSpeech()
     this.active = enabled
-    this.silent = silent
+    this.inputRoute = silent ? { appendAudio: audio => this.#appendSilentAudio(audio) } : null
     if (reason !== 'connect') this.modeChanged({ routeChanged })
   }
 
   resetSpeech() {
-    this.asr?.close()
+    const previous = this.asr
     this.asr = null
+    previous?.close()
     this.turn = null
     this.lastUpdate = null
   }
 
-  appendSilentAudio(audio) {
+  #appendSilentAudio(audio) {
     if (!this.silent || !this.canSubmit(true)) return
     if (!this.asr) {
       const stream = this.createAsr({
-        onReady: () => { if (stream === this.asr) this.onAsrReady?.() },
-        onError: this.onError,
+        onReady: ({ model, provider, inputSampleRate }) => {
+          if (stream !== this.asr) return
+          this.logger.info('computer_use.silent_asr_ready', { model })
+          this.onInputReady?.({ provider, inputSampleRate })
+        },
+        onError: error => { if (stream === this.asr) this.onError(error) },
         onText: (text, turnId) => {
           if (stream !== this.asr || !this.silent || !this.canSubmit(true) || !text?.trim()) return
           this.logger.info('computer_use.transcript', {
@@ -149,6 +155,8 @@ export class SkydiveInteraction {
   }
 
   pause(reason) {
+    // Releasing the conversational provider is intentional when ASR takes over.
+    if (reason === 'provider_disconnected' && this.silent) return
     this.resetSpeech()
     this.generation++
     const previous = this.agent
@@ -159,6 +167,7 @@ export class SkydiveInteraction {
   close(reason) {
     this.detach?.()
     this.active = false
+    this.inputRoute = null
     this.pause(reason)
   }
 

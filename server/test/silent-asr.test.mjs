@@ -16,8 +16,12 @@ test('ASR uses the selected workspace, buffers until ready and forwards only uni
     terminate() { this.emit('close') }
   }
   const asr = silentAsr({
-    Socket, provider: { url: () => 'wss://example.test/realtime?model=chat', headers: () => ({}) },
-    onText: text => heard.push(text), onReady() {}, onError: assert.fail,
+    Socket, provider: { key: 'dashscope', url: () => 'wss://example.test/realtime?model=chat', headers: () => ({}) },
+    onText: text => heard.push(text), onError: assert.fail,
+    onReady(info) {
+      assert.deepEqual(info, { provider: 'dashscope', model: 'qwen3-asr-flash-realtime',
+        inputSampleRate: sent[0].session.sample_rate })
+    },
   })
   asr.append('first')
   socket.emit('open')

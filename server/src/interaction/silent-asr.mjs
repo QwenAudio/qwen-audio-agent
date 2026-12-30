@@ -1,9 +1,12 @@
 import WebSocket from 'ws'
 
+const model = 'qwen3-asr-flash-realtime'
+const inputSampleRate = 16000
+
 // Use the selected DashScope workspace. Never fall back to a speaking model.
 export function silentAsr({ provider, onText, onReady, onError, Socket = WebSocket }) {
   const url = new URL(provider.url())
-  url.searchParams.set('model', 'qwen3-asr-flash-realtime')
+  url.searchParams.set('model', model)
   let socket, timer, ready = false, retryAt = 0
   const pending = []
   const completed = new Set()
@@ -29,7 +32,7 @@ export function silentAsr({ provider, onText, onReady, onError, Socket = WebSock
     ws.on('open', () => {
       if (socket !== ws) return
       ws.send(JSON.stringify({ type: 'session.update', session: {
-        modalities: ['text'], input_audio_format: 'pcm', sample_rate: 16000,
+        modalities: ['text'], input_audio_format: 'pcm', sample_rate: inputSampleRate,
         input_audio_transcription: {},
         turn_detection: { type: 'server_vad', threshold: 0.3, silence_duration_ms: 500 },
       } }))
@@ -43,7 +46,7 @@ export function silentAsr({ provider, onText, onReady, onError, Socket = WebSock
         clearTimeout(timer)
         ready = true
         for (const packet of pending.splice(0)) ws.send(packet)
-        onReady()
+        onReady({ provider: provider.key, inputSampleRate, model })
       }
       if (event.type !== 'conversation.item.input_audio_transcription.completed') return
       const text = event.transcript?.trim()

@@ -177,7 +177,6 @@ export function createRealtimeSessionRuntime({
     getFrontend: () => realtimeSession?.frontend,
     isDeliveryBlocked: delivery => (
       closed
-      || interaction?.silent
       || inputCollecting
       || !realtimeSession?.ready
       || (delivery.mode !== 'context' && (sleeping || waking || !outputEnabled))
@@ -267,7 +266,7 @@ export function createRealtimeSessionRuntime({
     getSessionOptions: () => ({
       ...(sessionOutputVoice ? { voice: sessionOutputVoice } : {}),
     }),
-    shouldReconnect: () => !interaction?.silent && (inputEnabled || outputEnabled),
+    shouldReconnect: () => inputEnabled || outputEnabled,
     onEvent: event => handleEvent(event),
     onDiagnostic: diagnostic => {
       const { event, ...fields } = diagnostic
@@ -322,7 +321,7 @@ export function createRealtimeSessionRuntime({
       }
     },
     onDisconnected: () => {
-      if (!interaction?.silent) interaction?.pause('provider_disconnected')
+      interaction?.pause('provider_disconnected')
       nativeDelegations?.detach()
       pendingProviderInputs.clear()
       for (const listener of realtimeEventListeners) listener({ type: 'session.disconnected' })
@@ -375,9 +374,21 @@ export function createRealtimeSessionRuntime({
   visualInput = new VisualInputBuffer({
     onFrame: image => realtimeSession.appendImage(image),
   })
-  // The host chooses the interaction for this connection. The shared voice
-  // runtime retains ownership of playback, transport and ordinary task delivery.
-  const ensureConversation = () => interaction?.silent ? Promise.resolve() : realtimeSession.ensure()
+  // An interaction can own input instead of the conversational frontend.
+  // The host still enforces access, mute and sleep before routing any audio.
+  const ensureConversation = () => interaction?.inputRoute ? Promise.resolve() : realtimeSession.ensure()
+  const submitInput = event => inputs.submit(event, { localOnly: Boolean(interaction?.inputRoute) })
+  const switchInputRoute = () => {
+    turns.endSpeech()
+    turns.advanceBoundary()
+    emit({ type: GatewayServerEvent.PLAYBACK_CLEAR, reason: 'input_route_changed' })
+    if (interaction?.inputRoute) {
+      realtimeSession.cancelResponse()
+      realtimeSession.close({ notifyDisconnected: true })
+    } else if (!sleeping && (inputEnabled || outputEnabled)) {
+      ensureConversation().catch(reportFrontendError)
+    }
+  }
   const connectInteraction = () => {
     if (!createInteraction) return
     interaction = createInteraction({
@@ -390,24 +401,13 @@ export function createRealtimeSessionRuntime({
       appendContext: text => agentDeliveries.deliver({
         mode: 'context', origin: 'agent', text, presentation: { contextTiming: 'immediate' },
       }),
-      onAsrReady: () => {
-        connectionLogger.info('computer_use.silent_asr_ready', { model: 'qwen3-asr-flash-realtime' })
-        emit({ type: GatewayServerEvent.VOICE_READY, inputSampleRate: 16000, provider: 'dashscope' })
+      onInputReady: ({ provider, inputSampleRate }) => {
+        emit({ type: GatewayServerEvent.VOICE_READY, provider, inputSampleRate })
       },
       modeChanged: ({ routeChanged } = {}) => {
         if (closed) return
         clearVisualInput()
-        if (routeChanged) {
-          turns.endSpeech()
-          turns.advanceBoundary()
-          emit({ type: GatewayServerEvent.PLAYBACK_CLEAR, reason: 'computer_mode_changed' })
-          if (interaction?.silent) {
-            realtimeSession.cancelResponse()
-            realtimeSession.close({ notifyDisconnected: true })
-            return
-          }
-          if (!sleeping && (inputEnabled || outputEnabled)) ensureConversation().catch(reportFrontendError)
-        }
+        if (routeChanged) switchInputRoute()
         realtimeSession.updateAgentContext(getAgentContext())
         if (!interaction?.active) {
           taskCoordinator.announcePendingPermissions()
@@ -424,6 +424,7 @@ export function createRealtimeSessionRuntime({
       onError: error => emit({ type: GatewayServerEvent.ERROR, message: error.message }),
       onSettled: () => sleepController?.recordActivity(),
     })
+    if (interaction?.inputRoute) realtimeSession.close()
   }
   const applyInputSuspension = status => {
     if (closed) return
@@ -700,7 +701,7 @@ export function createRealtimeSessionRuntime({
     getFrontend: () => realtimeSession.frontend,
     ensureFrontend: ensureConversation,
     submitUserInput: async (parts, context) => {
-      if (interaction?.silent) return
+      if (interaction?.inputRoute) return
       const frontend = realtimeSession.frontend
       if (!frontend?.capabilities?.nativeDelegation || frontend.capabilities.automaticUserResponses) {
         return frontend.sendUserInput(parts, context)
@@ -755,7 +756,7 @@ export function createRealtimeSessionRuntime({
   taskCoordinator.start()
 
   const handleEvent = event => {
-    if (closed || interaction?.silent) return
+    if (closed) return
     if (event.type === 'input_audio_buffer.speech_started') {
       pendingProviderInputs.set(event.item_id, { events: [event], suppressed: externalInput, ended: false })
     } else if (inputs.handles(event)) {
@@ -1187,7 +1188,6 @@ export function createRealtimeSessionRuntime({
         }
       }
       if (!nonVoiceClient) connectInteraction()
-      if (interaction?.silent) realtimeSession.close()
       const capabilities = clientVoiceCapabilities({
         voiceEnabled: event.voiceEnabled,
         inputEnabled: event.inputEnabled,
@@ -1325,10 +1325,7 @@ export function createRealtimeSessionRuntime({
       ) {
         return
       }
-      if (interaction?.silent) {
-        interaction.appendSilentAudio(event.audio)
-        return
-      }
+      if (interaction?.inputRoute) return interaction.inputRoute.appendAudio(event.audio)
       realtimeSession.appendAudio(event.audio)
       observeSessionAudio({
         type: 'chunk',
@@ -1371,7 +1368,7 @@ export function createRealtimeSessionRuntime({
         return
       }
       sleepController.recordActivity()
-      inputs.submit(event, { localOnly: interaction?.silent })
+      submitInput(event)
     } else if (event.type === GatewayClientEvent.INTERRUPT) {
       sleepController.recordActivity()
       turns.advanceBoundary()
@@ -1518,7 +1515,7 @@ export function createRealtimeSessionRuntime({
       if (closed || sleeping || waking) throw new Error('Frontend session is unavailable')
       if (inputCollecting) throw new Error('External input is not ready')
       sleepController.recordActivity()
-      inputs.submit({ parts }, { localOnly: interaction?.silent })
+      submitInput({ parts })
     },
     setAssistantProfile(profile) {
       if (closed) return

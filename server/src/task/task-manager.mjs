@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { TaskScheduler } from './task-scheduler.mjs'
 import { TaskDomainEvent } from './task-events.mjs'
@@ -51,6 +51,14 @@ export function taskExecutionContext(task, { onEvent, signal }) {
     onEvent,
     signal,
   })
+}
+
+// The journal may still have a scheduled revision after the compact store
+// has accepted a cancellation. Identify the lifetime without retaining its data.
+function scheduleIdentity(task) {
+  return createHash('sha256').update(JSON.stringify([
+    task.id, task.ownerId, task.sessionId || 'main', task.kind, task.createdAt,
+  ])).digest('base64url')
 }
 
 export class TaskManager {
@@ -280,6 +288,12 @@ export class TaskManager {
       // Short IDs can be reused. An older lifetime is not a revision of the
       // current task, even if its journal has a larger local sequence number.
       if (Number(existing?.createdAt) > Number(snapshot.createdAt)) continue
+      if (taskRecoveryAction(snapshot) === TaskRecoveryAction.RESCHEDULE) {
+        const identity = scheduleIdentity(snapshot)
+        if (existing && isTaskTerminal(existing.status) && scheduleIdentity(existing) === identity) continue
+        const retired = this.repository.retiredSchedules.get(id)
+        if (retired && (retired.createdAt > snapshot.createdAt || retired.identity === identity)) continue
+      }
       // A journal event is the durable revision. Remove the compact snapshot
       // projection before replaying it so a terminal Journal state can repair
       // a stale/failed tasks.json state after a crash.
@@ -1089,6 +1103,20 @@ export class TaskManager {
     return this.notifications.reclaimExpired(now, { persist })
   }
 
+  #retireTask(task) {
+    // Keep at most one fingerprint per reusable short ID, even if the journal
+    // stays unavailable through several restarts. Never keep the task body.
+    if (task.kind === 'scheduled_task' || task.kind === 'reminder') {
+      const retired = this.repository.retiredSchedules.get(task.id)
+      if (!retired || retired.createdAt < task.createdAt) {
+        this.repository.retiredSchedules.set(task.id, {
+          createdAt: task.createdAt, identity: scheduleIdentity(task),
+        })
+      }
+    }
+    this.tasks.delete(task.id)
+  }
+
   prune() {
     const now = Date.now()
     let changed = this.reclaimExpiredNotificationClaims(now, { persist: false }) > 0
@@ -1103,7 +1131,7 @@ export class TaskManager {
         ? this.pendingNotificationTtlMs
         : this.terminalTtlMs
       if (age > ttl) {
-        this.tasks.delete(task.id)
+        this.#retireTask(task)
         changed = true
         continue
       }
@@ -1117,7 +1145,7 @@ export class TaskManager {
         .sort((a, b) => b.createdAt - a.createdAt)
         .slice(this.maxTerminalTasksPerOwner)
         .forEach(task => {
-          this.tasks.delete(task.id)
+          this.#retireTask(task)
           changed = true
         })
     }

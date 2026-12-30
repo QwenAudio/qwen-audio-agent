@@ -82,6 +82,7 @@ export class TaskStore {
       this.quarantine('任务状态文件格式无效')
       return []
     }
+    this.retiredSchedules = parsed.retiredSchedules
     this.nextTaskNumber = Number.isInteger(parsed.nextTaskNumber)
       ? parsed.nextTaskNumber
       : Number.isInteger(parsed.nextJobNumber)
@@ -90,7 +91,7 @@ export class TaskStore {
     return parsed.tasks.filter(task => task && typeof task === 'object')
   }
 
-  save(tasks, { nextTaskNumber = this.nextTaskNumber } = {}) {
+  save(tasks, { nextTaskNumber = this.nextTaskNumber, retiredSchedules } = {}) {
     if (!this.filePath || this.persistenceDisabled) return
     this.nextTaskNumber = nextTaskNumber
     clearTimeout(this.deferredTimer)
@@ -105,6 +106,7 @@ export class TaskStore {
         `${JSON.stringify({
           version: VERSION,
           nextTaskNumber,
+          retiredSchedules,
           tasks,
         }, null, 2)}\n`,
         { encoding: 'utf8', mode: 0o600 },
@@ -116,12 +118,13 @@ export class TaskStore {
     }
   }
 
-  saveDeferred(tasks, { nextTaskNumber = this.nextTaskNumber } = {}) {
+  saveDeferred(tasks, { nextTaskNumber = this.nextTaskNumber, retiredSchedules } = {}) {
     if (!this.filePath || this.persistenceDisabled) return
     this.nextTaskNumber = nextTaskNumber
     this.deferredContent = `${JSON.stringify({
       version: VERSION,
       nextTaskNumber,
+      retiredSchedules,
       tasks,
     }, null, 2)}\n`
     clearTimeout(this.deferredTimer)

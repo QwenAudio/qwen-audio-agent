@@ -20,6 +20,7 @@ export class TaskRepository {
     this.serialize = serialize
     this.records = new Map()
     this.nextTaskNumber = 1
+    this.retiredSchedules = new Map()
   }
 
   load() {
@@ -27,6 +28,12 @@ export class TaskRepository {
     this.nextTaskNumber = normalizedTaskNumber(
       this.store?.nextTaskNumber ?? this.store?.nextJobNumber,
     )
+    this.retiredSchedules.clear()
+    for (const [id, entry] of Object.entries(this.store?.retiredSchedules || {})) {
+      if (!/^task_[1-9]\d{0,4}$/u.test(id) || !Number.isFinite(entry?.createdAt)) continue
+      if (typeof entry.identity !== 'string' || !/^[\w-]{43}$/u.test(entry.identity)) continue
+      this.retiredSchedules.set(id, { createdAt: entry.createdAt, identity: entry.identity })
+    }
     return saved
   }
 
@@ -58,16 +65,20 @@ export class TaskRepository {
   }
 
   save() {
-    this.store?.save(this.#serializedRecords(), {
-      nextTaskNumber: this.nextTaskNumber,
-    })
+    this.store?.save(this.#serializedRecords(), this.#state())
   }
 
   saveDeferred() {
     const tasks = this.#serializedRecords()
-    const state = { nextTaskNumber: this.nextTaskNumber }
+    const state = this.#state()
     if (this.store?.saveDeferred) this.store.saveDeferred(tasks, state)
     else this.store?.save(tasks, state)
+  }
+
+  #state() {
+    const state = { nextTaskNumber: this.nextTaskNumber }
+    if (this.retiredSchedules.size) state.retiredSchedules = Object.fromEntries(this.retiredSchedules)
+    return state
   }
 
   #serializedRecords() {

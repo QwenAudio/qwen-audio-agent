@@ -69,7 +69,7 @@ export class SkydiveAgent {
       throw new TypeError('SkydiveAgent requires host.call, infer and onError')
     }
     Object.assign(this, { host, infer, reviewAfterMs, isSilent, publish, onError, logger, conversation, active })
-    this.stream = new PixelStream(host, null, error => {
+    this.stream = new PixelStream(host, () => {}, error => {
       this.cancel('capture_error')
       if (!this.closed && this.active()) this.publish({ phase: 'failed' })
       onError(error)
@@ -355,7 +355,14 @@ export class SkydiveAgent {
         if (!intervention) {
           try {
             const startedAt = performance.now()
-            decision = await predict(role, frame, revision, captureStart, roundSignal)
+            if (role === 'fast' && Number.isInteger(this.reviewAfterMs)) {
+              this.stream.pollUntil = startedAt + this.reviewAfterMs
+            }
+            try {
+              decision = await predict(role, frame, revision, captureStart, roundSignal)
+            } finally {
+              this.stream.pollUntil = Infinity
+            }
             const ageMs = elapsed(startedAt)
             if (role === 'fast' && actions.has(decision?.op) && decision.op !== 'wait'
               && ageMs >= this.reviewAfterMs && !roundSignal.aborted) {

@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 export class PixelStream {
   active = false
+  pollUntil = Infinity
   latestFrame = null
   epoch = 0
   constructor(host, wake, onError) { Object.assign(this,{host,wake,onError}) }
@@ -14,7 +15,7 @@ export class PixelStream {
     await this.capture('start')
     if (!this.active) throw Error('Unable to capture the primary display')
     this.timer = setInterval(() => {
-      if (this.wake || !this.latestFrame) this.capture('timer')
+      if (performance.now() < this.pollUntil) this.capture('timer')
     }, 250)
   }
   async stop() {
@@ -54,7 +55,7 @@ export class PixelStream {
           const frame = await this.host.call({op:'frame'})
           if (epoch!==this.epoch) return
           if (!this.next) this.latestFrame = {...frame,reason}
-          if (reason==='timer') this.wake?.()
+          if (reason==='timer') this.wake()
           reason = this.next
         } while (reason && this.active)
         // A monitor can use this capture without consuming the fast lane's frame.

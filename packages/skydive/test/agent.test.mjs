@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  SkydiveAgent, PixelStream, DesktopConversationStore, createComputerModel, validateAction,
+  SkydiveAgent, DesktopConversationStore, createComputerModel, validateAction,
 } from '../src/index.mjs'
 
 const completed = { op: 'report', outcome: 'completed', text: 'verified' }
@@ -28,30 +28,36 @@ function withMonitor(t, infer) {
   return { c, calls, deliveries, errors }
 }
 
-test('the agent keeps one pending sample and refreshes after an action', async t => {
+test('a pending preflight replaces timer samples until the first decision completes', async t => {
   t.mock.timers.enable({ apis: ['setInterval'] })
-  const seen = []
-  const { c, calls, errors } = setup(t, async ({ frame }) => {
-    seen.push(frame.time)
-    if (seen.length === 1) {
-      t.mock.timers.tick(250)
-      await Promise.resolve()
-      t.mock.timers.tick(500)
-    }
-    return seen.length === 1 ? click : { op: 'done', text: 'finished' }
+  const calls = []
+  const agent = new SkydiveAgent({
+    reviewAfterMs: 0, onError: assert.fail,
+    host: { async call({ op }) {
+      calls.push(op)
+      return { ...frame, time: calls.length }
+    } },
+    async infer({ periodic, preflight }) {
+      if (periodic) return { op: 'progress' }
+      if (preflight) {
+        t.mock.timers.tick(250)
+        return { op: 'done', text: 'already done' }
+      }
+      t.mock.timers.tick(1000)
+      return click
+    },
   })
-  await c.submit('click once')
-  assert.deepEqual(errors, [])
-  assert.deepEqual(calls, ['start', 'frame', 'frame', 'click', 'frame', 'stop'])
-  assert.deepEqual(seen, [2, 5])
+  t.after(() => agent.close())
+  await agent.submit('check the target')
+  assert.deepEqual(calls, ['start', 'frame', 'frame', 'frame', 'stop'])
 })
 
-test('a failed sample during a decision stops the pending click', async t => {
+for (const failure of [2, 3]) test(`capture failure on sample ${failure} stops the pending click`, async t => {
   t.mock.timers.enable({ apis: ['setInterval'] })
   const ops = [], errors = []
   const host = { async call({ op }) {
     ops.push(op)
-    if (op === 'frame' && ops.length > 2) throw Error('capture unavailable')
+    if (op === 'frame' && ops.length === failure + 1) throw Error('capture unavailable')
     return frame
   } }
   const c = new SkydiveAgent({
@@ -59,27 +65,15 @@ test('a failed sample during a decision stops the pending click', async t => {
     async infer({ periodic }) {
       if (periodic) return { op: 'progress' }
       t.mock.timers.tick(250)
-      return click
+      await Promise.resolve()
+      t.mock.timers.tick(250)
+      return ops.includes('click') ? { op: 'done', text: 'finished' } : click
     },
   })
   t.after(() => c.close())
   await c.submit('click once')
   assert.deepEqual(errors, ['capture unavailable'])
   assert.ok(!ops.includes('click'))
-})
-
-test('a pixel stream with a listener still polls until stopped', async t => {
-  t.mock.timers.enable({ apis: ['setInterval'] })
-  let wakes = 0
-  const stream = new PixelStream({ async call() { return frame } }, () => wakes++, assert.fail)
-  await stream.start()
-  await stream.drain()
-  t.mock.timers.tick(250)
-  const [sample] = await stream.drain()
-  await stream.stop()
-  t.mock.timers.tick(250)
-  assert.equal(sample.reason, 'timer')
-  assert.equal(wakes, 1)
 })
 
 test('an explicit checkpoint lets the slow model replan and report', async t => {

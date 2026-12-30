@@ -77,6 +77,28 @@ test('a client-owned input handler receives registered input after the visible u
   assert.equal(h.calls.some(([name]) => name === 'sendUserInput'), false)
 })
 
+test('a local-only turn releases speech and ignores an earlier typed request failing late', async t => {
+  const pending = Promise.withResolvers()
+  const submitUserInput = t.mock.fn(() => pending.promise)
+  const { runtime, calls, events, records, speechStarts } = harness({ submitUserInput })
+  runtime.submit({ text: '发送到语音前台' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(submitUserInput.mock.callCount(), 1)
+
+  runtime.submit({ text: '仅交给本地处理' }, { localOnly: true })
+  assert.equal(records.at(-1).content, '仅交给本地处理')
+  assert.equal(events.at(-1).state, 'idle')
+  const count = events.length
+  pending.reject(new Error('late failure'))
+  await new Promise(resolve => setImmediate(resolve))
+
+  assert.equal(submitUserInput.mock.callCount(), 1)
+  assert.equal(events.length, count)
+  assert.equal(calls.some(([name]) => name === 'reportFrontendError'), false)
+  runtime.handleProviderEvent({ type: 'input_audio_buffer.speech_started', item_id: 'after-local' })
+  assert.equal(speechStarts.length, 1)
+})
+
 test('handles only provider input lifecycle events', () => {
   const { runtime } = harness()
 

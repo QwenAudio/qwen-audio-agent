@@ -42,17 +42,18 @@ see [WebRTC integration](../gateway-webrtc-client.md).
 
 ## Model configuration
 
-The default Qwen model is `qwen3.5-omni-plus-realtime`; Flash can also be selected
+X-Omni requires an explicit visual model in `QWEN_AUDIO_REALTIME_MODEL`.
+The template sets `qwen3.5-omni-plus-realtime`; Flash can also be selected
 with `QWEN_AUDIO_REALTIME_MODEL=qwen3.5-omni-flash-realtime`.
 
 For a separately deployed [MiniCPM-o service](../voice-frontends/minicpm-o.md),
 replace the frontend configuration in `.env.local` with:
 
 ```dotenv
-QWEN_AUDIO_REALTIME_PROVIDER=minicpm-o
+QWEN_AUDIO_REALTIME_PROVIDER=modelbest
+QWEN_AUDIO_REALTIME_MODEL=openbmb/MiniCPM-o-4_5
 QWEN_AUDIO_REALTIME_URL=ws://127.0.0.1:8006/v1/realtime?mode=video
 QWEN_AUDIO_REALTIME_API_KEY=
-QWEN_AUDIO_REALTIME_MODEL=
 QWEN_AUDIO_REALTIME_VOICE=
 AGENT_PROTOCOL=none
 ```
@@ -60,7 +61,7 @@ AGENT_PROTOCOL=none
 Use the endpoint of your deployment and set `QWEN_AUDIO_REALTIME_API_KEY` if it requires a Bearer token.
 No DashScope key is required. The client uses continuous frames with voice
 input; typed input, on-demand inspection, observation, and backend tool calls
-are unavailable through the current MiniCPM-o interface. Unsupported controls
+are unavailable through the MiniCPM-o 4.5 adapter. Unsupported controls
 are disabled rather than simulated.
 
 Other Omni services require an appropriate Realtime Provider adapter. Visual

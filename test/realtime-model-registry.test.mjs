@@ -35,6 +35,8 @@ const visualCapabilities = { ...audioCapabilities, imageInput: true, videoInput:
 const audioTransport = { textInput: true, audioInput: true, imageInput: false, imageBufferInput: false }
 const visualTransport = { ...audioTransport, imageBufferInput: true }
 const adapterEndpoints = {
+  'minicpm-o': 'ws://127.0.0.1:8006/v1/realtime?mode=audio',
+  'minicpm-o-55': 'wss://api.modelbest.cn/v1/realtime?model=MiniCPM-o-5.5&mode=audio',
   'openai-live': 'wss://api.openai.com/v1/live/sessions',
   'openai-realtime': 'wss://api.openai.com/v1/realtime',
   'doubao-seed-realtime': 'wss://openspeech.bytedance.com/api/v3/realtime',
@@ -75,6 +77,10 @@ test('preserves every built-in ID, label, family, voice, capability and order', 
       [DEFAULT_DOUBAO_SEEDUPLEX_REALTIME_MODEL, 'Doubao Seeduplex 3.0 Realtime', 'doubao-seeduplex', 'doubao-seeduplex', DEFAULT_DOUBAO_SEEDUPLEX_REALTIME_VOICE, 'server_vad', false],
       [DOUBAO_SEED_REALTIME_MODEL, 'Doubao Seed Realtime 1.0', 'doubao-seed-realtime', 'doubao-seed-realtime', DEFAULT_DOUBAO_SEEDUPLEX_REALTIME_VOICE, null, false, false],
     ]],
+    ['modelbest', 'QWEN_AUDIO_REALTIME_MODEL', 'openbmb/MiniCPM-o-4_5', [
+      ['openbmb/MiniCPM-o-4_5', 'MiniCPM-o 4.5', 'minicpm-o', 'minicpm-o', null, null, true, false],
+      ['MiniCPM-o-5.5', 'MiniCPM-o 5.5', 'minicpm-o-55', 'minicpm-o-55', null, null, false, false],
+    ]],
   ]
   assert.equal(DEFAULT_DASHSCOPE_REALTIME_MODEL, 'qwen-audio-3.1-realtime-plus')
   assert.equal(DEFAULT_DASHSCOPE_REALTIME_VOICE, 'longanqian_v3.1')
@@ -86,17 +92,18 @@ test('preserves every built-in ID, label, family, voice, capability and order', 
     assert.deepEqual(catalog.profiles.map(profile => profile.id), models.map(([id]) => id))
     for (const [id, label, api, family, voice, vad, visual, textInput = true] of models) {
       const profile = resolveRealtimeModelProfile(id, provider)
-      const adapter = ['openai', 'google', 'volcengine'].includes(provider) || api === 'live' ? family : provider
+      const adapter = ['openai', 'google', 'volcengine', 'modelbest'].includes(provider) || api === 'live' ? family : provider
       assert.deepEqual(profile, {
         id, label, api, family, adapter,
         endpoint: adapterEndpoints[adapter] ?? null,
         sessionDefaults: { voice, turnDetection: vad ? { type: vad } : null },
         modelCapabilities: {
-          ...(visual ? visualCapabilities : audioCapabilities), textInput, functionCalling: api !== 'live',
+          ...(visual ? visualCapabilities : audioCapabilities), textInput, functionCalling: !['live', 'minicpm-o'].includes(api),
         },
         transportCapabilities: { ...(visual ? visualTransport : audioTransport), textInput },
         sessionConstraints: api === 'omni' ? { unsupportedVoices: ['Cherry'] }
-          : api === 'omni-v2' || family === 'dashscope-live' ? { workspaceEndpoint: true } : {},
+          : api === 'omni-v2' || family === 'dashscope-live' ? { workspaceEndpoint: true }
+            : api === 'minicpm-o-55' ? { requiresApiKey: true, isolateCredentials: true } : {},
       })
     }
   }
@@ -155,7 +162,7 @@ test('provider declarations and catalogs are immutable and consistent', () => {
 })
 
 test('unknown models remain display-only without name-based API inference', () => {
-  for (const provider of ['dashscope', 'stepfun', 'openai', 'google', 'volcengine', 'no-provider']) {
+  for (const provider of ['dashscope', 'stepfun', 'openai', 'google', 'volcengine', 'modelbest', 'no-provider']) {
     const profile = resolveRealtimeModelProfile('qwen3.8-omni-future', provider)
     assert.equal(profile.id, 'qwen3.8-omni-future')
     assert.equal(profile.label, profile.id)
@@ -182,6 +189,7 @@ test('shared catalog only aggregates provider-owned model declarations', async (
     ['openai', 'openaiModels'],
     ['google', 'googleLiveModels'],
     ['volcengine', 'volcengineModels'],
+    ['modelbest', 'modelbestModels'],
   ]
   for (const [provider, exportName] of modules) {
     const owned = await import('../shared/realtime-models/' + provider + '.mjs')

@@ -260,7 +260,8 @@ test('a corrected final steers the in-flight run, a duplicate or old final canno
     assert.equal(speech[0].current(), false)
     await tick()
     assert.deepEqual(inputs, ['open', 'open Edge'])
-    assert.deepEqual(actions, ['start', 'frame', 'frame', 'frame', 'stop'])
+    // Initial frame, corrected instruction, asynchronous review refresh and explicit check.
+    assert.deepEqual(actions, ['start', 'frame', 'frame', 'frame', 'frame', 'stop'])
     assert.equal(speech.length, 1)
   } finally {
     interaction.close('disconnect')

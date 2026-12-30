@@ -76,6 +76,8 @@ const translations = {
   '取消等待语音': 'Cancel waiting for voice',
   '开启麦克风': 'Enable microphone',
   '设置': 'Settings',
+  '不播报。每句转写将直接发送给后台模型，后台可查看主屏并操作电脑': 'No speech output. All final transcripts go directly to the backend, which can view and control the desktop.',
+  '静默模式': 'Silent mode',
   'Skydive 后台': 'Skydive backend',
   '切换到 Skydive 后台（主屏截图和转写将发送给后台模型，允许键鼠操作）': 'Switch to Skydive (send screen and transcripts to backend and allow mouse and keyboard input)',
   '关闭 Skydive 并切回原后台': 'Turn off Skydive and return to the previous backend',

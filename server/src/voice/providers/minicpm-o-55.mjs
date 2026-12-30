@@ -1,4 +1,4 @@
-import { buildFrontendInstructions, frontendTools } from '../../frontend/frontend-tools.mjs'
+import { buildFrontendInstructions, frontendTools, permissionRequestText } from '../../frontend/frontend-tools.mjs'
 import { createModelBestProvider } from './modelbest.mjs'
 import { createMiniCpm55Protocol } from './minicpm-o-55-protocol.mjs'
 
@@ -8,6 +8,8 @@ export const miniCpm55Provider = createModelBestProvider({
   capabilities: {
     conversationItems: true,
     automaticToolResponses: true,
+    clientResponses: true,
+    responseMetadataCorrelation: true,
     acknowledgesConversationItems: false,
     restoreConversationContext: false,
     contextOnlyItems: false,
@@ -17,4 +19,7 @@ export const miniCpm55Provider = createModelBestProvider({
     instructions: buildFrontendInstructions(agentContext),
     tools: frontendTools(agentContext),
   }),
+  // FC duplex carries context and the request to speak in a single event.
+  buildResultInjection: content => ({ response: { content } }),
+  buildPermissionInjection: permission => ({ response: { content: permissionRequestText(permission) } }),
 })

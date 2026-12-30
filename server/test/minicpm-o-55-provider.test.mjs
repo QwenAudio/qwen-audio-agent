@@ -26,6 +26,81 @@ function connected() {
   return p
 }
 
+function announcementFrontend(t) {
+  const sent = []
+  const frontend = new RealtimeFrontend({ provider: configure(t) })
+  frontend.ws = { readyState: 1, send: raw => sent.push(JSON.parse(raw)), close() {} }
+  frontend.ready = true
+  frontend.protocol.normalizeIncoming({ type: 'session.created' })
+  t.after(() => frontend.close())
+  const receive = (type, fields = {}) => frontend.handleProviderEvent({ type: 'response.' + type, ...fields })
+  const unit = id => receive('unit.started', { standalone_events: id ? [{ event_id: id }] : [] })
+  const speak = () => receive('spoken.delta', { audio: Buffer.alloc(16).toString('base64') })[0]
+  const end = () => {
+    receive('spoken.end', { reason: 'turn_eos' })
+    unit()
+  }
+  return { frontend, sent, receive, unit, speak, end }
+}
+
+test('FC announces results after the matching Unit receipt, independently of tool calls and existing speech', async t => {
+  const { frontend, sent, receive, unit, speak, end } = announcementFrontend(t)
+  const context = { turnId: 'turn', taskIds: ['job1', 'job2'] }
+  speak()
+  const result = frontend.injectDelivery('工作完成', 'announcement', context)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(sent.length, 0)
+  end()
+  await new Promise(resolve => setImmediate(resolve))
+  const id = sent[0].event_id
+  assert.ok(id)
+  assert.deepEqual(sent, [{ type: 'input.standalone_event', event_id: id, content: '工作完成' }])
+  unit('another-event')
+  assert.equal(speak().__voiceOrigin, 'model')
+  end()
+  unit(id)
+  const call = receive('tool_call.done', { tool_call_id: 'new', call: { name: 'lookup', arguments: {} } })
+  assert.equal(call[0].__voiceOrigin, 'model')
+  assert.equal(frontend.pendingResponses.length, 1)
+  const voice = speak()
+  assert.equal(voice.__voiceOrigin, 'announcement')
+  assert.deepEqual(voice.__voiceContext, context)
+  end()
+  assert.equal((await result).responseId, voice.response_id)
+  assert.equal(speak().__voiceOrigin, 'model')
+})
+
+test('FC cancels or expires a silent event without assigning a late receipt to a retry', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { frontend, sent, receive, unit, speak, end } = announcementFrontend(t)
+  const turn = () => new Promise(resolve => setImmediate(resolve))
+  const notify = () => frontend.injectDelivery('结果', 'announcement', { taskId: 'job' })
+  assert.equal((await frontend.ensureResponse()).skipped, true)
+  assert.equal((await frontend.injectDelivery('静默消息', 'gateway', {}, { route: 'context' })).unsupported, true)
+  await assert.rejects(frontend.sendUserText('文字输入'), /不支持/)
+  assert.equal((await frontend.injectDelivery('过期结果', 'announcement', {}, { shouldRespond: () => false })).skipped, true)
+  assert.equal(sent.length, 0)
+  const first = notify()
+  await turn()
+  unit(sent[0].event_id)
+  receive('spoken.end', { reason: 'listen' })
+  unit()
+  assert.equal(speak().__voiceOrigin, 'model')
+  end()
+  t.mock.timers.tick(frontend.responseStartTimeoutMs)
+  assert.equal((await first).timedOut, true)
+  const retry = notify()
+  await turn()
+  assert.notEqual(sent[1].event_id, sent[0].event_id)
+  unit(sent[0].event_id)
+  assert.equal(speak().__voiceOrigin, 'model')
+  end()
+  frontend.cancel()
+  assert.equal((await retry).cancelled, true)
+  unit(sent[1].event_id)
+  assert.equal(speak().__voiceOrigin, 'model')
+})
+
 test('the selected model binds FC duplex independently of the connection URL', t => {
   const provider = configure(t)
   assert.equal(provider.isConfigured(), false)
@@ -162,7 +237,7 @@ test('FC handshake precedes queue notifications and a function output resumes th
   const init = await next()
   assert.equal(init.type, 'session.init')
   assert.equal(init.payload.fc_duplex, true)
-  assert.ok(init.payload.system.tools.length)
+  assert.ok(init.payload.system.tools.some(tool => tool.function.name === 'respond_permission'))
   send({ type: 'session.queue_done' })
   send({ type: 'session.created', session_id: 'mock' })
   await ready

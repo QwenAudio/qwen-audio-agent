@@ -2299,6 +2299,41 @@ test('queries delegated status directly from the Gateway ledger', async () => {
   await manager.wait(delegated.id)
 })
 
+test('distinct permission requests without user turn IDs do not share receipts', async t => {
+  const calls = []
+  const kit = await permissionHarness({
+    respondPermission: async (id, decision) => {
+      calls.push([id, decision])
+      kit.onPermission({ id, status: decision === 'reject' ? 'denied' : 'approved', summary: '查看目录' })
+    },
+  })
+  t.after(() => kit.finish())
+  withTurns(kit, {})
+  const first = call('first', 'respond_permission', { decision: 'reject' })
+  await kit.handler.handle(first)
+  assert.equal(kit.outputs.at(-1)[1].permission_id, 'auth-one')
+  kit.onPermission({ id: 'auth-two', status: 'pending', summary: '查看另一个目录' })
+  await kit.handler.handle(first)
+  await kit.handler.handle(call('second', 'respond_permission', { decision: 'task' }))
+  assert.equal(kit.outputs.at(-1)[1].permission_id, 'auth-two')
+  assert.deepEqual(calls, [['auth-one', 'reject'], ['auth-two', 'once']])
+})
+
+test('malformed decisions and explicit invalid IDs cannot grant a pending request', async t => {
+  const calls = []
+  const kit = await permissionHarness({ respondPermission: async (...args) => calls.push(args) })
+  t.after(() => kit.finish())
+  for (const [index, args] of [
+    {}, { decision: 'once' }, { decision: ['always'] },
+    { decision: 'task', permission_id: null }, { decision: 'task', permission_id: ' ' },
+  ].entries()) {
+    await kit.handler.handle(call('invalid-' + index, 'respond_permission', args))
+    assert.equal(kit.outputs.at(-1)[1].error_code, 'invalid_permission_response')
+  }
+  assert.equal(calls.length, 0)
+  assert.equal(kit.manager.get(kit.task.id).authorization.status, 'pending')
+})
+
 test('allows the current task without enabling session-wide automatic approval', async () => {
   const calls = []
   const answer = '你按刚才说的处理就成'
@@ -2344,14 +2379,14 @@ test('allows the current task without enabling session-wide automatic approval',
   assert.equal(isCurrent(), false, 'do not speak a delayed authorization receipt after work completes')
 })
 
-test('a sole permission needs only a natural decision, not permission_id or task_id', async t => {
+test('a sole permission accepts the model decision without a transcript or request ID', async t => {
   for (const decision of ['task', 'always', 'reject']) {
     await t.test(decision, async () => {
       const calls = []
       const kit = await permissionHarness({
-        answer: decision === 'reject' ? '先别做了' : '嗯，就按这个办',
         respondPermission: async (id, value) => calls.push([id, value]),
       })
+      kit.transcripts.transcript = () => assert.fail('permission must not wait for ASR')
       // Recovery path: this handler did not receive the original permission event.
       assert.equal(kit.handler.taskOperations.permissions.size, 0)
       await kit.handler.handle({
@@ -2382,8 +2417,7 @@ test('duplicate confirmations cannot expand a task grant to a session grant', as
   })
   await decide('first', { decision: 'task' })
   assert.equal(kit.manager.get(kit.task.id).authorization, null)
-  // Tool is no longer advertised, but an already-generated duplicate call can
-  // still read its receipt without enabling a new authorization.
+  // A duplicate call can still read the receipt after the request was resolved.
   await decide('same-id', { permission_id: 'auth-one', decision: 'always' })
   assert.equal(kit.outputs.at(-1)[1].status, 'already_submitted')
   assert.equal(kit.outputs.at(-1)[1].decision, 'task')
@@ -2431,69 +2465,6 @@ test('concurrent permissions require an ID and route even when the task card sho
   await kit.finish()
 })
 
-test('an ID-less response cannot switch requests while waiting for the transcript', async () => {
-  const calls = []
-  const kit = await permissionHarness({
-    answer: '可以', respondPermission: async (...args) => calls.push(args),
-  })
-  let finishTranscript
-  kit.transcripts.transcript = () => new Promise(resolve => { finishTranscript = resolve })
-  const execution = kit.handler.handle({
-    call_id: 'consent-race', name: 'respond_permission', arguments: '{"decision":"task"}',
-  })
-  await new Promise(resolve => setImmediate(resolve))
-  kit.onPermission({ id: 'auth-one', status: 'cancelled', summary: '查看文件' })
-  kit.onPermission({ id: 'auth-new', status: 'pending', summary: '修改文件' })
-  finishTranscript('可以')
-  await execution
-  assert.equal(kit.outputs.at(-1)[1].error_code, 'permission_not_pending')
-  assert.equal(calls.length, 0)
-  await kit.finish()
-})
-
-for (const transition of ['unchanged turn', 'newer denial', 'explicit stop']) {
-  test(`permission transcript wait: ${transition}`, async t => {
-    const submissions = []
-    const permissionPolicy = new PermissionPolicy()
-    const kit = await permissionHarness({
-      answer: '可以',
-      permissionPolicy,
-      respondPermission: async (id, decision) => { submissions.push([id, decision]) },
-    })
-    t.after(() => kit.finish())
-    const transcripts = new TurnTranscripts({ waitMs: 1000 })
-    t.after(() => transcripts.close())
-    kit.handler.transcripts = transcripts
-    const turns = new RealtimeTurnState()
-    const earlier = turns.beginManual('turn-one').context
-    kit.handler.getTurnId = () => turns.committedTurnId
-    kit.handler.getTurnGeneration = () => turns.committedTurnGeneration
-    const execution = kit.handler.handle({
-      call_id: 'delayed-permission', name: 'respond_permission',
-      arguments: '{"decision":"task"}',
-    }, earlier)
-    await new Promise(resolve => setImmediate(resolve))
-    assert.equal(submissions.length, 0, 'the decision waits for the user transcript')
-    assert.equal(transcripts.waiters.has('turn-one'), true)
-    if (transition === 'newer denial') {
-      turns.beginManual('turn-two')
-      transcripts.record('turn-two', '不，先别做了')
-    } else if (transition === 'explicit stop') {
-      turns.advanceBoundary()
-    }
-    transcripts.record('turn-one', '可以')
-    await execution
-    await new Promise(resolve => setImmediate(resolve))
-    const superseded = transition !== 'unchanged turn'
-    assert.deepEqual(submissions, superseded ? [] : [['auth-one', 'once']])
-    assert.equal(kit.outputs.at(-1)[1].status, superseded ? 'superseded' : 'submitted')
-    if (superseded) {
-      assert.equal(kit.manager.get(kit.task.id).authorization.status, 'pending')
-      assert.equal(permissionPolicy.shouldAutoAllow('owner', 'voice', kit.task.id), false)
-    }
-  })
-}
-
 test('another user confirmation reuses the sole in-flight permission receipt', async () => {
   const calls = []
   let finishDelivery
@@ -2532,8 +2503,7 @@ test('foreign owner or session permissions cannot be resolved through the tracke
         await kit.handler.handle({
           call_id: JSON.stringify(args), name: 'respond_permission', arguments: JSON.stringify(args),
         })
-        // Foreign requests do not even expose the permission tool now that
-        // capability discovery and execution use the same scoped operations.
+        // A visible tool cannot act on another owner's or session's request.
         assert.equal(kit.outputs.at(-1)[1].error_code, 'tool_unavailable')
       }
       assert.equal(calls.length, 0)
@@ -3254,47 +3224,32 @@ function withTurns(kit, capabilities) {
   return turns
 }
 
-for (const transition of ['unchanged turn', 'newer denial', 'explicit stop']) {
-  test(`full-duplex permission wait: ${transition}`, async t => {
-    const capabilities = { concurrentVoicePlayback: true }
-    const submissions = []
-    const kit = await permissionHarness({
-      answer: '可以',
-      respondPermission: async (id, decision) => { submissions.push([id, decision]) },
+for (const concurrentVoicePlayback of [true, false]) {
+  for (const transition of ['unchanged turn', 'newer turn', 'explicit stop']) {
+    test(`permission call after ${transition} (full duplex: ${concurrentVoicePlayback})`, async t => {
+      const submissions = []
+      const permissionPolicy = new PermissionPolicy()
+      const kit = await permissionHarness({
+        permissionPolicy,
+        respondPermission: async (id, decision) => { submissions.push([id, decision]) },
+      })
+      t.after(() => kit.finish())
+      const turns = withTurns(kit, { concurrentVoicePlayback })
+      const earlier = turns.beginManual('turn-one').context
+      turns.noteRequest('auth-one')
+      kit.handler.answersRequest = (turnId, requestId) => turns.beganAfterRequest(turnId, requestId)
+      if (transition === 'newer turn') turns.beginManual('turn-two')
+      if (transition === 'explicit stop') turns.advanceBoundary()
+      await kit.handler.handle(call('approval', 'respond_permission', { decision: 'task' }), earlier)
+      const superseded = transition !== 'unchanged turn'
+      assert.deepEqual(submissions, superseded ? [] : [['auth-one', 'once']])
+      assert.equal(kit.outputs.at(-1)[1].status, superseded ? 'superseded' : 'submitted')
+      if (superseded) {
+        assert.equal(kit.manager.get(kit.task.id).authorization.status, 'pending')
+        assert.equal(permissionPolicy.shouldAutoAllow('owner', 'voice', kit.task.id), false)
+      }
     })
-    t.after(() => kit.finish())
-    const transcripts = new TurnTranscripts({ waitMs: 1000 })
-    t.after(() => transcripts.close())
-    kit.handler.transcripts = transcripts
-    const turns = withTurns(kit, capabilities)
-    turns.noteRequest('auth-one')
-    const earlier = turns.beginManual('turn-one').context
-    kit.handler.answersRequest = (turnId, requestId) => (
-      turns.beganAfterRequest(turnId, requestId)
-    )
-    const execution = kit.handler.handle({
-      call_id: 'delayed-permission', name: 'respond_permission',
-      arguments: '{"decision":"task"}',
-    }, earlier)
-    await new Promise(resolve => setImmediate(resolve))
-    assert.equal(submissions.length, 0, 'the decision waits for the user transcript')
-    assert.equal(transcripts.waiters.has('turn-one'), true)
-    if (transition === 'newer denial') {
-      turns.beginManual('turn-two')
-      transcripts.record('turn-two', '不，先别做了')
-    } else if (transition === 'explicit stop') {
-      turns.advanceBoundary()
-    }
-    transcripts.record('turn-one', '可以')
-    await execution
-    await new Promise(resolve => setImmediate(resolve))
-    const superseded = transition !== 'unchanged turn'
-    assert.deepEqual(submissions, superseded ? [] : [['auth-one', 'once']])
-    assert.equal(kit.outputs.at(-1)[1].status, superseded ? 'superseded' : 'submitted')
-    if (superseded) {
-      assert.equal(kit.manager.get(kit.task.id).authorization.status, 'pending')
-    }
-  })
+  }
 }
 
 const call = (callId, name, args = {}) => ({ call_id: callId, name, arguments: JSON.stringify(args) })

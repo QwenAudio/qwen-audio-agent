@@ -28,7 +28,7 @@ createGatewayApplication({
 - `url()`、`headers()`、`model()` 可从宿主配置闭包读取服务地址、令牌和模型；Gateway 不要求为业务 Provider 增加环境变量。
 - `createProtocol()` 每条 Realtime 连接调用一次，适合生成连接级 ID 和隔离状态。
 - `createProtocol({ emit, send })` 还会收到两个钩子：`emit(event)` 注入一条经 `normalizeIncoming()` 的合成服务端事件，例如在输出静默后收掉当前语音段；`send(payload, options)` 经 `encodeOutgoing()` 发出协议自己的事件，以 `{ correlate: false }` 发出的 `response.create` 不关联等待中的 Gateway 请求。
-- `concurrentVoicePlayback` 声明全双工服务：语音输出与后端工作并行，是否回复某一轮由模型决定，没有得到回复的轮次会被释放，不报错。只代表播放的合成 response 标 `__voicePlayback: true`，模型自发的发言再标 `__voiceAutomatic: true`；它们不阻挡 Gateway 请求，要求说话的请求只由播放 response 回复。用户打断调用可选的 `interruptPlayback()`，用户是开口打断时带 `{ speech: true }`，其他取消以 `{ stop: true }` 调用它，它可以返回一帧由运行时发出。用户后续的轮次只对 `respond_permission` 与 `update_agent_task` 顶掉更早的工具调用，更早轮次的 `cancel_agent_task` 也取消不到后来轮次发起的工作；权限请求和后台追问只能由 Gateway 询问之后开始的轮次回答。播报在其 response 完成时确认送达。默认关闭。
+- `concurrentVoicePlayback` 声明全双工服务：语音输出与后端工作并行，是否回复某一轮由模型决定，没有得到回复的轮次会被释放，不报错。只代表播放的合成 response 标 `__voicePlayback: true`，模型自发的发言再标 `__voiceAutomatic: true`；它们不阻挡 Gateway 请求，要求说话的请求只由播放 response 回复。用户打断调用可选的 `interruptPlayback()`，用户是开口打断时带 `{ speech: true }`，其他取消以 `{ stop: true }` 调用它，它可以返回一帧由运行时发出。用户后续的轮次只对 `respond_permission` 与 `update_agent_task` 顶掉更早的工具调用，更早轮次的 `cancel_agent_task` 也取消不到后来轮次发起的工作。后台追问要求用户在 Gateway 提问后开始新一轮输入。权限请求直接采用 `respond_permission` 的 `decision`，无需转写或确认用户开始了新一轮输入。播报在其 response 完成时确认送达。默认关闭。
 - `interruptionPlaysOut` 声明模型在用户打断时把已经生成的语音说完。插话、文字输入和 `interrupt` 都不清空播放；`voice.ready` 带上 `interruptionPlaysOut: true`，客户端在 `listening` 和自己发起打断时继续播放。默认关闭。
 - `pacedOutputAudio` 声明输出音频按播放速度到达、没有提前量。`voice.ready` 带上 `pacedOutputAudio: true`，客户端连本机 Gateway 时也先缓冲再播放，和连远程 Gateway 时一样。默认关闭。
 - `inputMuteOnSleep` 允许客户端休眠时使用协议静音并保留连接。运行时合并休眠、麦克风静音和输入占用状态，重连时在缓冲音频之前恢复静音；静音回执及合成音频时钟由 Provider 管理。默认关闭，目前仅 Qwen Live 启用。
@@ -37,6 +37,7 @@ createGatewayApplication({
 - `connectionMessages()` 在 WebSocket 打开后、`session.update` 之前发送原始握手帧。
 - 其余事件通过 `encodeOutgoing()` 与 `normalizeIncoming()` 转换，Gateway 的工具调用、任务和客户端协议保持不变。
 - 不支持临时回复指令的协议可实现 `responseInstructionsItem(response)`，将内部回复指令转为普通对话项。Gateway 等待确认后调用 `responseCreate(response)`，后者负责去掉上游不支持的参数。此时 `perResponseInstructions` 为 `false`，指令会进入会话历史。
+- 如果协议将内容和播报请求合在同一条消息中，`buildResultInjection` 和 `buildPermissionInjection` 可以只返回 `{ response }`。无法触发回复时，`responseCreate` 返回 `false`，让 Gateway 跳过本次请求。若前一条消息已自动触发回复，返回 `null`，让 Gateway 等待该回复。
 - 默认通过本轮指令引导权限播报。`permissionGuidanceInEnvelope: true` 将引导放进权限消息的 `response_guidance`。启用时，Provider 的 `buildResultInjection(content, { origin })` 在 `origin === 'permission'` 时应保留协议需要的回复触发参数，不要套用任务完成提示。当前仅 DashScope Realtime 启用。
 - `conversationItemCreate(item, { contextOnly })` 区分上下文投递和用户交互输入。对于消息项，`contextOnly: true` 必须写入上下文且不触发回复，不能只缓存到下一次 `responseCreate`；用户主动发送文本或文件时，Gateway 传入 `false`。工具回执仍遵循供应商原生的续答语义。
 - `automaticUserResponses: true` 表示真实用户消息项会触发原生回复，无需 `response.create`（Qwen Live），默认关闭；不意味着可以把上下文更新作为用户请求发送。

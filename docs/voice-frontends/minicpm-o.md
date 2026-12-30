@@ -21,14 +21,23 @@ The default connects to [ModelBest mainland China](https://platform.modelbest.cn
 For the international site set `QWEN_AUDIO_REALTIME_URL` to
 `wss://api.modelbest.ai/v1/realtime?model=MiniCPM-o-5.5&mode=audio`.
 A trusted compatible proxy also works. There is no automatic retry across regions.
-The configured service receives microphone audio, instructions, enabled tool definitions
-and tool results. Review permissions and costs before connecting.
+The configured service receives microphone audio, instructions, enabled tool definitions,
+tool results and background results queued for announcement. Review permissions and costs before connecting.
 
-The Gateway returns each result with its original call ID. The service consumes results
-on the next audio Unit. While muted, the Gateway sends one second of silence every
-second so the model can process results and finish speaking. This integration supports
-audio and native tool calls. It does not enable video, typed input, user transcription,
-context restoration or proactive announcements.
+The Gateway returns each tool result via `input.tool_result` with the original call ID.
+After acknowledging an asynchronous task, it sends the final result separately via
+`input.standalone_event`. Compatible proxies must echo the `event_id` in the
+`standalone_events` array of `response.unit.started`. The Gateway marks the notification
+as delivered when the voice client confirms that playback of the associated reply has started.
+While the microphone is muted, the Gateway sends one second of silence every second
+so the model can process results and finish speaking. MiniCPM-o 5.5 carries the content
+and speech request in one event and does not support silent context insertion.
+The current protocol provides assistant text in `response.spoken.delta` and
+`response.spoken.end` but omits user transcripts. With a configured backend,
+the initial tool list includes `respond_permission`. The Gateway accepts the
+model's `decision` for a valid pending request without a transcript. You can
+also answer using the client's permission card.
+Video, typed input and context restoration remain unsupported.
 
 ## MiniCPM-o 4.5
 

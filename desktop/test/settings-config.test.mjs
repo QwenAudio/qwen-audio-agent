@@ -582,7 +582,7 @@ test('reads and updates the MiniCPM-o desktop configuration', () => {
     '',
   ].join('\n'))
 
-  assert.equal(settings.realtimeProvider, 'minicpm-o')
+  assert.equal(settings.realtimeProvider, 'modelbest')
   assert.equal(
     settings.realtimeUrl,
     'ws://127.0.0.1:9000/v1/realtime?mode=audio',
@@ -591,7 +591,7 @@ test('reads and updates the MiniCPM-o desktop configuration', () => {
   assert.equal(realtimeSettingsConfigured(settings), true)
 
   const content = updateSettingsContent('', settings)
-  assert.match(content, /QWEN_AUDIO_REALTIME_PROVIDER=minicpm-o/)
+  assert.match(content, /QWEN_AUDIO_REALTIME_PROVIDER=modelbest/)
   assert.match(
     content,
     /QWEN_AUDIO_REALTIME_URL="ws:\/\/127\.0\.0\.1:9000\/v1\/realtime\?mode=audio"/,
@@ -860,4 +860,24 @@ test('settings reject unrepresentable dotenv values rather than corrupting them'
   for (const nodePath of ["/a'\"`b", 'a\nb', 'a\rb', 'a\0b']) {
     assert.throws(() => updateSettingsContent('', { nodePath }), /无法保存/)
   }
+})
+
+test('saved ModelBest model-only switches clear previous routing and credentials', () => {
+  const local = [
+    'QWEN_AUDIO_REALTIME_PROVIDER=minicpm-o',
+    'MINICPM_O_REALTIME_URL=ws://localhost:8006/video?mode=video',
+    'MINICPM_O_AUTH_TOKEN=local-token',
+  ].join('\n')
+  assert.equal(parseSettings(local).realtimeApiKey, 'local-token')
+  const cloud = updateSettingsContent(local, { realtimeModel: 'MiniCPM-o-5.5' })
+  assert.equal(parseSettings(cloud).realtimeApiKey, '')
+  assert.equal(parseSettings(cloud).realtimeUrl, 'wss://api.modelbest.cn/v1/realtime?model=MiniCPM-o-5.5&mode=audio')
+  assert.equal(realtimeSettingsConfigured(parseSettings(cloud)), false)
+  const proxy = updateSettingsContent(cloud, { realtimeUrl: 'wss://proxy.example/audio', realtimeApiKey: 'cloud-token' })
+  assert.equal(parseSettings(proxy).realtimeUrl, 'wss://proxy.example/audio')
+  assert.equal(realtimeSettingsConfigured(parseSettings(proxy)), true)
+  const restored = parseSettings(updateSettingsContent(proxy, { realtimeModel: 'openbmb/MiniCPM-o-4_5' }))
+  assert.equal(restored.realtimeApiKey, '')
+  assert.equal(restored.realtimeUrl, 'ws://127.0.0.1:8006/v1/realtime?mode=audio')
+  assert.equal(realtimeSettingsConfigured(restored), true)
 })

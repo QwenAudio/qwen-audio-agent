@@ -66,6 +66,8 @@ async function service(t, key) {
         } else if (doubao) {
           if (seed) this.send({ type: 'response.created', question_id: id })
           this.send({ type: 'response.output_text.delta', response_id: id, delta: 'reply' })
+        } else if (key === 'minicpm-o-55') {
+          this.send({ type: 'response.spoken.delta', steps: [{ kind: 'text', text: 'reply' }] })
         } else if (key === 'minicpm-o') {
           this.send({ type: 'response.output.delta', response_id: id, kind: 'text', text: 'reply' })
         } else {
@@ -89,6 +91,11 @@ async function service(t, key) {
           // The service falls quiet; the adapter closes its playback segment.
           // There is no response.done / response.completed on this wire.
           return
+        } else if (key === 'minicpm-o-55') {
+          this.send({ type: 'response.spoken.end', reason: 'turn_eos', full_text: 'reply' })
+          this.send({ type: 'response.unit.committed' })
+          this.send({ type: 'response.spoken.delta', audio: PCM_REPLY })
+          if (response.metadata?.standalone) this.send({ type: 'response.unit.started' })
         } else if (status === 'cancelled' && doubao) {
           this.send({ type: 'response.canceled', response_id: response.id })
         } else if (status === 'cancelled' && key === 'stepfun') {
@@ -101,6 +108,8 @@ async function service(t, key) {
         const call = { call_id: 'call_contract', name: 'lookup', arguments: '{"q":"test"}' }
         if (key === 'google-live') {
           this.send({ toolCall: { functionCalls: [{ id: call.call_id, name: call.name, args: { q: 'test' } }] } })
+        } else if (key === 'minicpm-o-55') {
+          this.send({ type: 'response.tool_call.done', tool_call_id: call.call_id, call })
         } else {
           this.active = { id: `response_${++this.replies}` }
           if (key !== 'doubao-seeduplex') this.send({ type: 'response.created', response: this.active })
@@ -117,7 +126,18 @@ async function service(t, key) {
       peer.messages.push(message)
       if (message.setup) peer.send({ setupComplete: {} })
       else if (message.type === 'session.init') peer.send({ type: 'session.created', session_id: 'native' })
-      else if (message.type === 'session.start') {
+      else if (key === 'minicpm-o-55' && message.type === 'input.tool_result') {
+        peer.pendingTool = message.tool_call_id
+      } else if (key === 'minicpm-o-55' && message.type === 'input.standalone_event') {
+        peer.send({ type: 'response.unit.started', standalone_events: [{ event_id: message.event_id }] })
+        peer.start({ standalone: true })
+      } else if (key === 'minicpm-o-55' && message.type === 'input.append') {
+        peer.send({ type: 'response.unit.started' })
+        if (peer.pendingTool) {
+          peer.pendingTool = null
+          peer.start()
+        }
+      } else if (message.type === 'session.start') {
         // Client mode acknowledges startup and context appends, not playback.
         peer.send({ type: 'session.started', client_event_id: message.event_id, session: { id: 'live_native' } })
       } else if (['session.instructions.append', 'session.thinking.append', 'session.commentary.append'].includes(message.type)) {
@@ -158,7 +178,7 @@ async function service(t, key) {
       }
     })
     if (key === 'minicpm-o') peer.send({ type: 'session.queue_done' })
-    else if (!doubao && !['google-live', 'openai-live'].includes(key)) peer.send({ type: 'session.created', session: {} })
+    else if (!doubao && !['google-live', 'openai-live', 'minicpm-o-55'].includes(key)) peer.send({ type: 'session.created', session: {} })
   })
   if (key === 'dashscope-live') {
     // The provider validates its selected connection before opening the mocked
@@ -218,7 +238,8 @@ for (const { key, model, provider } of cases) {
     t.after(() => Object.assign(config, previous))
     const nativeDelegation = defaultRealtimeProviderRegistry.resolve(key).capabilities?.nativeDelegation === true
     const seed = key === 'doubao-seed-realtime'
-    const startTurn = (frontend, text) => seed ? frontend.speak(text) : frontend.sendUserText(text)
+    const startTurn = (frontend, text) => seed || frontend.modelCapabilities?.textInput === false
+      ? frontend.speak(text) : frontend.sendUserText(text)
 
     if (seed) {
       for (const announceIntoContext of [true, false]) {
@@ -420,12 +441,26 @@ for (const { key, model, provider } of cases) {
       peer.toolCall()
       await waitFor(() => events.some(event => event.type === 'response.function_call_arguments.done') && !frontend.activeResponses.size)
       const call = events.find(event => event.type === 'response.function_call_arguments.done')
-      assert.equal(call.call_id, 'call_contract')
+      if (key === 'minicpm-o-55') assert.equal(call.call_id, frontend.connectionId + ':call_contract')
+      else assert.equal(call.call_id, 'call_contract')
       assert.equal(call.name, 'lookup')
       assert.deepEqual(JSON.parse(call.arguments), { q: 'test' })
       const before = peer.replies
       const result = await frontend.sendFunctionOutput(call.call_id, { value: 42 })
       await flush()
+      if (key === 'minicpm-o-55') {
+        assert.equal(peer.replies, before)
+        assert.equal(peer.messages.filter(m => m.type === 'input.tool_result').length, 1)
+        assert.equal(peer.pendingTool, 'call_contract')
+        frontend.setInputMuted(true)
+        await waitFor(() => peer.replies === 1 && events.some(e => e.type === 'response.audio.delta'))
+        assert.equal(frontend.activeResponses.size, 1)
+        await waitFor(() => !frontend.activeResponses.size)
+        frontend.setInputMuted(false)
+        await flush()
+        assert.equal(events.filter(e => e.type === 'response.audio_transcript.done').length, 1)
+        assert.equal(peer.messages.some(m => m.type === 'response.create'), false)
+      }
       if (frontend.capabilities.automaticToolResponses) {
         assert.deepEqual(result, { delivered: true, automatic: true })
       } else assert.equal(result.completed, true)
@@ -472,7 +507,7 @@ for (const { key, model, provider } of cases) {
         assert.equal(frontend.pendingResponses.length, 0)
         return
       }
-      if (!frontend.capabilities.conversationItems) {
+      if (!frontend.capabilities.conversationItems || !frontend.capabilities.clientResponses) {
         assert.equal((await frontend.injectPermission(permission)).unsupported, true)
         return
       }
@@ -512,6 +547,11 @@ for (const { key, model, provider } of cases) {
           assert.equal(Object.hasOwn(response, 'instructions'), false)
         } else {
           assert.doesNotMatch(envelope, /response_guidance=/)
+          if (key === 'minicpm-o-55') {
+            assert.equal(messages[0].type, 'input.standalone_event')
+            assert.ok(messages[0].event_id)
+            assert.ok(messages[0].content.includes(permissionResponseInstructions))
+          }
           if (key === 'doubao-seeduplex') {
             const commits = peer.messages.filter(message => message.type === 'speech_text_buffer.commit')
             assert.deepEqual(commits.map(message => message.text), [permissionResponseInstructions])
@@ -534,6 +574,7 @@ for (const { key, model, provider } of cases) {
         assert.equal((await frontend.ensureResponse()).unsupported, true)
         assert.equal((await frontend.speak('hello')).unsupported, true)
         peer.start()
+        if (key === 'minicpm-o-55') frontend.appendAudio(Buffer.alloc(32000).toString('base64'))
         await waitFor(() => events.some(event => event.type === 'response.done'))
         frontend.cancel()
         assert.equal(frontend.pendingResponses.length, 0)
@@ -545,7 +586,7 @@ for (const { key, model, provider } of cases) {
       const pending = startTurn(frontend, 'hello')
       await waitFor(() => frontend.activeResponses.size === 1)
       frontend.cancel()
-      if (seed) peer.finish('cancelled')
+      if (seed || key === 'minicpm-o-55') peer.finish('cancelled')
       assert.equal((await pending).cancelled, true)
       await flush()
       assert.equal(frontend.activeResponses.size, 0)
@@ -590,6 +631,7 @@ for (const { key, model, provider } of cases) {
         return
       }
       frontend.cancel({ reason: 'user_interruption' })
+      if (key === 'minicpm-o-55') peer.finish()
       peer.autoComplete = true
       if (fullDuplex) {
         // The backend response keeps running and the request waiting on it completes with it.
@@ -600,7 +642,7 @@ for (const { key, model, provider } of cases) {
       assert.equal((await pending)[fullDuplex ? 'completed' : 'cancelled'], true)
       await flush()
       assert.equal(frontend.activeResponses.size, 0)
-      assert.equal((await frontend.sendUserText('next turn')).completed, true)
+      assert.equal((await startTurn(frontend, 'next turn')).completed, true)
       assert.equal(frontend.ready, true)
     })
 
@@ -676,10 +718,23 @@ for (const { key, model, provider } of cases) {
       t.after(() => runtime.close())
       await runtime.ensure()
       const stale = runtime.frontend
+      const calls = () => events.filter(event => event.type === 'response.function_call_arguments.done')
+      if (key === 'minicpm-o-55') {
+        connections[0].toolCall()
+        await waitFor(() => calls().length === 1)
+        stale.setInputMuted(true)
+      }
       connections[0].socket.terminate()
       await waitFor(() => reconnected === 1 && runtime.ready)
       assert.equal(connections.length, 2)
       assert.notEqual(runtime.frontend, stale)
+      if (key === 'minicpm-o-55') {
+        connections[1].toolCall()
+        await waitFor(() => calls().length === 2)
+        assert.notEqual(calls()[0].call_id, calls()[1].call_id)
+        await assert.rejects(async () => runtime.frontend.sendFunctionOutput(calls()[0].call_id, {}), /连接已关闭/)
+        assert.deepEqual(connections[1].messages.map(m => m.type), ['session.init'])
+      }
       const before = events.length
       stale.onEvent({ type: 'error', error: { message: 'stale connection' } })
       assert.equal(events.length, before)

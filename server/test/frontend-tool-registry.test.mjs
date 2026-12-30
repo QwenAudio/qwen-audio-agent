@@ -26,6 +26,7 @@ const DEFAULT_TOOL_NAMES = [
   'get_agent_task_status',
   'get_current_time',
   'notes',
+  'respond_permission',
 ]
 
 function names(tools) {
@@ -199,19 +200,14 @@ test('appends namespaced dynamic tools without changing the static registry', ()
   )
 })
 
-test('exposes the unified permission response only for a real request capability', () => {
-  assert.equal(
-    names(frontendTools()).includes(RESPOND_PERMISSION_TOOL_NAME),
-    false,
-  )
-  assert.deepEqual(
-    names(frontendTools({
-      frontend: {
-        capabilities: [PERMISSION_RESPONSE_CAPABILITY],
-      },
-    })),
-    [...DEFAULT_TOOL_NAMES, RESPOND_PERMISSION_TOOL_NAME],
-  )
+test('permission requests leave model tools stable without granting execution capability', () => {
+  const frontend = buildFrontendToolContext()
+  const pending = buildFrontendToolContext({ permissionPending: true })
+  assert.equal(frontendTools({ frontend }), TOOLS)
+  assert.equal(frontendTools({ frontend: pending }), TOOLS)
+  assert.equal(frontend.capabilities.includes(PERMISSION_RESPONSE_CAPABILITY), false)
+  const disabled = buildFrontendToolContext({ disabledTools: [RESPOND_PERMISSION_TOOL_NAME] })
+  assert.equal(names(frontendTools({ frontend: disabled })).includes(RESPOND_PERMISSION_TOOL_NAME), false)
 })
 
 test('removes the separate backend input tool and its obsolete exports and capability', () => {
@@ -245,7 +241,9 @@ test('pending input retains update without an available backend but never enable
     backendAvailability: { snapshot: () => ({ configured: false }) },
     inputPending: true,
   })
-  assert.deepEqual(names(frontendTools({ frontend })), DEFAULT_TOOL_NAMES.filter(name => name !== 'spawn_thinking'))
+  assert.deepEqual(names(frontendTools({ frontend })), DEFAULT_TOOL_NAMES.filter(name => (
+    !['spawn_thinking', 'respond_permission'].includes(name)
+  )))
   assert.deepEqual(frontend.capabilities, [])
   const disabled = buildFrontendToolContext({
     backendAvailability: { snapshot: () => ({ configured: false }) },
@@ -300,17 +298,14 @@ test('hides explicitly disabled optional tools after capability checks', () => {
   )))
 })
 
-test('gates the backend permission response tool behind its capability', () => {
+test('dispatch still requires a real permission capability', () => {
   assert.equal(
     frontendToolRegistry.isEnabled(RESPOND_PERMISSION_TOOL_NAME),
     false,
   )
-  assert.deepEqual(
-    names(frontendTools({
-      frontend: { capabilities: [PERMISSION_RESPONSE_CAPABILITY] },
-    })),
-    [...DEFAULT_TOOL_NAMES, RESPOND_PERMISSION_TOOL_NAME],
-  )
+  assert.equal(frontendToolRegistry.isEnabled(RESPOND_PERMISSION_TOOL_NAME, {
+    frontend: { capabilities: [PERMISSION_RESPONSE_CAPABILITY] },
+  }), true)
 })
 
 test('frontend-only mode retains reminder controls but not backend execution', () => {
@@ -318,7 +313,9 @@ test('frontend-only mode retains reminder controls but not backend execution', (
     backendAvailability: { snapshot: () => ({ configured: false }) },
   }) }
   const tools = frontendTools(context)
-  assert.deepEqual(names(tools), DEFAULT_TOOL_NAMES.filter(name => !['spawn_thinking', 'update_agent_task'].includes(name)))
+  assert.deepEqual(names(tools), DEFAULT_TOOL_NAMES.filter(name => (
+    !['spawn_thinking', 'update_agent_task', 'respond_permission'].includes(name)
+  )))
   const schedule = tools.find(tool => tool.function.name === 'schedule_reminder')
   assert.deepEqual(schedule.function.parameters.properties.type.enum, ['reminder'])
   // Filtering one session must not mutate another session's schemas.
@@ -388,11 +385,7 @@ test('exposes the knowledge tool only with the frontend knowledge capability', (
   assert.equal(frontendToolRegistry.isEnabled(KNOWLEDGE_TOOL_NAME), false)
   assert.deepEqual(
     names(frontendTools({ frontend: { capabilities: ['knowledge'] } })),
-    [
-      ...DEFAULT_TOOL_NAMES.slice(0, 7),
-      KNOWLEDGE_TOOL_NAME,
-      ...DEFAULT_TOOL_NAMES.slice(7),
-    ],
+    [...DEFAULT_TOOL_NAMES, KNOWLEDGE_TOOL_NAME],
   )
   assert.deepEqual(
     frontendToolRegistry.get(KNOWLEDGE_TOOL_NAME).policy,

@@ -120,7 +120,7 @@ test('generates and reuses a private stable local identity secret', () => {
   )
   assert.match(
     configContent,
-    /speech-to-speech.*minicpm-o/,
+    /speech-to-speech.*modelbest/,
   )
   assert.doesNotMatch(configContent, /S2S_REALTIME_URL=/)
   assertPrivateMode(result.configPath)

@@ -20,11 +20,17 @@ QWEN_AUDIO_REALTIME_VOICE=
 使用国际站时将 `QWEN_AUDIO_REALTIME_URL` 设为
 `wss://api.modelbest.ai/v1/realtime?model=MiniCPM-o-5.5&mode=audio`。
 也可使用可信的兼容代理地址。连接失败时不会自动跨站重试。
-麦克风音频、系统指令、已启用工具的定义和工具结果都会发送到所配置的服务。使用前请核对权限和费用。
+麦克风音频、系统指令、已启用工具的定义、工具结果和待播报的后台任务结果都会发送到所配置的服务。使用前请核对权限和费用。
 
-Gateway 按原调用编号回传工具结果，服务在下一个音频单元消费结果。
-麦克风静音期间，每秒发送一个全零音频单元，以便模型继续处理回执并完成播报。
-本次仅支持语音和原生工具调用，未启用视频、文字输入、用户转写、历史上下文恢复或主动播报。
+Gateway 通过 `input.tool_result` 按原调用编号回传工具结果。异步任务受理后，Gateway 默认通过
+`input.standalone_event` 单独投递最终结果。兼容代理需要在 `response.unit.started` 的
+`standalone_events` 中回显 `event_id`。语音客户端确认开始播放对应的回复后，任务通知才会标记为已送达。
+只静音麦克风时，Gateway 每秒发送一个全零音频单元，让模型继续处理结果并完成播报。
+MiniCPM-o 5.5 将内容和播报请求合在同一个事件中，不支持单独静默写入上下文。
+当前协议的 `response.spoken.delta` 和 `response.spoken.end` 提供助手的回复文字，未提供用户语音转写。
+配置后台后，前台在会话初始化时会收到 `respond_permission` 工具。Gateway 校验待确认请求后
+直接采用模型给出的 `decision`，无需用户语音转写。你也可以使用客户端权限卡片确认。
+暂不支持视频、文字输入或历史上下文恢复。
 
 ## MiniCPM-o 4.5
 

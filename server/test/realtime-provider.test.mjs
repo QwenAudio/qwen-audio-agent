@@ -37,6 +37,7 @@ const FRONTEND_TOOL_NAMES = [
   'get_agent_task_status',
   'get_current_time',
   'notes',
+  'respond_permission',
 ]
 
 beforeEach(() => {
@@ -532,13 +533,7 @@ test('fails closed instead of ambiguously correlating two pending starts', async
 
 test('configures default Audio 3.1 with Smart Turn v2 and no acoustic VAD tuning', () => {
   const session = REALTIME_PROVIDERS.qwen.buildSession({ configured: false })
-  const permissionSession = REALTIME_PROVIDERS.qwen.buildSession({
-    configured: false,
-    agentContext: {
-      frontend: { capabilities: ['permission.respond'] },
-    },
-  })
-  const permissionTool = permissionSession.tools.find(tool => (
+  const permissionTool = session.tools.find(tool => (
     tool.function.name === 'respond_permission'
   ))
 

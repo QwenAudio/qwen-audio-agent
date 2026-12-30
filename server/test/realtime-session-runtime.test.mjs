@@ -1161,9 +1161,11 @@ test('a tool continuation ending without a response releases the permission anno
   await until(() => f.deliveries.some(delivery => delivery.origin === 'permission'))
 })
 
-test('pending permission tool exposure and input-busy retry use the production coordinator', async t => {
+test('permission delivery and resolution keep the initial tool set even on input-busy retry', async t => {
   const h = harness(t)
   const f = await h.connect()
+  assert.ok(frontendTools(f.initialContext).some(tool => tool.function.name === 'respond_permission'))
+  const initialUpdates = f.updates.length
   const task = h.request('read file')
   await until(() => h.runs.has(task.id))
   h.runs.get(task.id).onEvent({ type: 'backend.permission.requested', permission: {
@@ -1183,12 +1185,13 @@ test('pending permission tool exposure and input-busy retry use the production c
   ].join('\n'))
   assert.equal(permissionDelivery.settings.instructions, permissionResponseInstructions)
   assert.equal(permissionDelivery.settings.contextTiming, 'immediate')
-  assert.ok(f.updates.at(-1).context.frontend.capabilities.includes('permission.respond'))
+  assert.equal(f.updates.length, initialUpdates)
   assert.doesNotThrow(() => f.emit({ type: 'error', __voiceOrigin: 'permission', error: { message: 'input busy' } }))
   assert.equal(h.manager.get(task.id).authorization.status, 'pending')
   assert.ok(!h.events.some(event => event.type === 'error'))
   h.runs.get(task.id).onEvent({ type: 'backend.permission.resolved', permission: { id: 'auth_1', status: 'approved' } })
   assert.equal(h.manager.get(task.id).authorization, null)
+  assert.equal(f.updates.length, initialUpdates)
 })
 
 // A real frontend on a fake socket, so shouldCreate is checked as in production.
@@ -1306,8 +1309,7 @@ async function answerableTask(t, { fullDuplex = true } = {}) {
     raise: () => backend.onEvent({ type: 'backend.permission.requested',
       permission: { id: 'auth_late', status: 'pending', summary: 'write a file' } }),
     ask: () => { permission.raise(); return asked('permission') },
-    answer: (response, userAnswer) => call(response, 'respond_permission', { decision: userAnswer ? 'task' : 'reject' }),
-    userAnswer: '同意', refused: 'permission_not_answered', accepted: 'submitted',
+    answer: (response, decision) => call(response, 'respond_permission', { decision }),
   }
   const input = {
     raise: () => backend.onEvent({ type: 'backend.input.requested', input: { id: 'ask-file', prompt: '写到哪个文件？' } }),
@@ -1322,74 +1324,81 @@ async function answerableTask(t, { fullDuplex = true } = {}) {
   return { h, f, task, requested, asked, permission, input, reply }
 }
 
-for (const [kind, request] of [['permission', 'a permission request'], ['input', 'a backend question']]) {
-  for (const fullDuplex of [true, false]) {
-    test(`a turn that began before ${request} ${fullDuplex ? 'cannot answer it on a full-duplex frontend, even after a stop' : 'is not refused by the full-duplex rule on other frontends'}`, async t => {
-      const { h, f, task, reply, [kind]: pending } = await answerableTask(t, { fullDuplex })
-      // The user talks on about something else; the backend asks afterwards.
-      speak(f, 'talk-on', '顺便说说今天几号')
-      reply('reply')
-      await pending.ask()
-      if (kind === 'input') {
-        assert.match(f.deliveries.find(delivery => delivery.origin === 'backend-input')?.settings.instructions, /update_agent_task/u)
-      }
-      const early = await pending.answer('early')
-      if (!fullDuplex) {
-        assert.equal(early.status, pending.accepted)
-        return
-      }
-      assert.equal(early.error_code, pending.refused)
-      if (kind === 'permission') assert.equal(h.manager.get(task.id).authorization.status, 'pending')
-      // After a stop the model's next response still carries the earlier turn.
-      h.send({ type: Input.INTERRUPT })
-      assert.equal((await pending.answer('after-stop')).error_code, pending.refused)
-      speak(f, 'answer', pending.userAnswer)
-      assert.equal((await pending.answer('later', pending.userAnswer)).status, pending.accepted)
-    })
-  }
+for (const fullDuplex of [true, false]) {
+  test(`the model can answer a permission without ASR or a user turn (full duplex: ${fullDuplex})`, async t => {
+    const { permission } = await answerableTask(t, { fullDuplex })
+    await permission.ask()
+    const receipt = await permission.answer('approval', 'task')
+    assert.equal(receipt.status, 'submitted')
+    assert.equal(receipt.permission_id, 'auth_late')
+  })
+
+  test(`only structured questions require a later turn on full-duplex frontends (full duplex: ${fullDuplex})`, async t => {
+    const { h, f, reply, input } = await answerableTask(t, { fullDuplex })
+    speak(f, 'talk-on', '顺便说说今天几号')
+    reply('reply')
+    await input.ask()
+    assert.match(f.deliveries.find(delivery => delivery.origin === 'backend-input')?.settings.instructions, /update_agent_task/u)
+    const early = await input.answer('early')
+    if (!fullDuplex) {
+      assert.equal(early.status, input.accepted)
+      return
+    }
+    assert.equal(early.error_code, input.refused)
+    h.send({ type: Input.INTERRUPT })
+    assert.equal((await input.answer('after-stop')).error_code, input.refused)
+    speak(f, 'answer', input.userAnswer)
+    assert.equal((await input.answer('later', input.userAnswer)).status, input.accepted)
+  })
 }
 
-test('no turn begun before the Gateway asks can answer a request', async t => {
-  const { f, reply, asked, permission, input } = await answerableTask(t)
-  // The requests arrive while a user turn awaits its reply; the user speaks again before the Gateway asks.
+test('a full-duplex permission does not require a turn after the prompt', async t => {
+  const { f, reply, permission } = await answerableTask(t)
   speak(f, 'question', '帮我写个文件')
-  permission.raise()
+  reply('reply')
+  await permission.ask()
+  assert.equal((await permission.answer('answer', 'reject')).status, 'submitted')
+})
+
+test('only a turn begun after the Gateway asks can answer a structured question', async t => {
+  const { f, reply, asked, input } = await answerableTask(t)
+  // The user speaks again before the Gateway asks the backend question.
+  speak(f, 'question', '帮我写个文件')
   input.raise()
   speak(f, 'meanwhile', '顺便说说今天几号')
-  assert.equal((await permission.answer('permission', '同意')).error_code, 'permission_not_answered')
   assert.equal((await input.answer('input')).error_code, 'input_not_answered')
   assert.equal(f.deliveries.length, 0, 'the Gateway has not asked yet')
   reply('reply')
-  await asked('permission')
-  assert.equal((await permission.answer('early')).error_code, 'permission_not_answered')
-  speak(f, 'answer', '同意')
-  assert.equal((await permission.answer('later', '同意')).status, 'submitted')
+  await asked('backend-input')
+  assert.equal((await input.answer('early')).error_code, 'input_not_answered')
+  speak(f, 'answer', input.userAnswer)
+  assert.equal((await input.answer('later', input.userAnswer)).status, 'accepted')
 })
 
 test('a turn begun while the question waits to be sent cannot answer it', async t => {
-  const { f, asked, permission } = await answerableTask(t)
+  const { f, asked, input } = await answerableTask(t)
   // The question is queued behind earlier output; the user talks on meanwhile.
   const inject = f.injectDelivery.bind(f)
   let send
   f.injectDelivery = (...args) => new Promise(resolve => { send = () => resolve(inject(...args)) })
-  permission.raise()
+  input.raise()
   await until(() => send)
   speak(f, 'meanwhile', '顺便说说今天几号')
   send()
-  await asked('permission')
-  assert.equal((await permission.answer('early')).error_code, 'permission_not_answered')
-  speak(f, 'answer', '同意')
-  assert.equal((await permission.answer('later', '同意')).status, 'submitted')
+  await asked('backend-input')
+  assert.equal((await input.answer('early')).error_code, 'input_not_answered')
+  speak(f, 'answer', input.userAnswer)
+  assert.equal((await input.answer('later', input.userAnswer)).status, 'accepted')
 })
 
 test('a question that did not go out leaves no turn able to answer it', async t => {
-  const { f, permission } = await answerableTask(t)
+  const { f, input } = await answerableTask(t)
   let attempts = 0
   f.injectDelivery = async () => { attempts += 1; return { completed: false } }
-  permission.raise()
+  input.raise()
   await until(() => attempts)
-  speak(f, 'unasked', '同意')
-  assert.equal((await permission.answer('early', '同意')).error_code, 'permission_not_answered')
+  speak(f, 'unasked', input.userAnswer)
+  assert.equal((await input.answer('early', input.userAnswer)).error_code, 'input_not_answered')
 })
 
 test('a spoken answer to a permission raised mid-utterance still gets the fallback response request on other frontends', async t => {

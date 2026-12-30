@@ -23,6 +23,7 @@ export function createMiniCpm55Protocol({ connectionId = randomUUID(), send } = 
   let index = 0
   let ready = false
   let speech
+  let spokenRequestId = ''
   let silenceTimer
 
   function inputUnit(audio) {
@@ -41,6 +42,7 @@ export function createMiniCpm55Protocol({ connectionId = randomUUID(), send } = 
     inputUnmute()
     ready = false
     speech = null
+    spokenRequestId = ''
     filled = 0
     calls.clear()
   }
@@ -87,7 +89,10 @@ export function createMiniCpm55Protocol({ connectionId = randomUUID(), send } = 
     const events = []
     if (!speech) {
       speech = { id: 'resp_' + randomUUID(), text: '' }
-      events.push(startResponse(speech.id))
+      const started = startResponse(speech.id)
+      if (spokenRequestId) started.__voiceRequestId = spokenRequestId
+      spokenRequestId = ''
+      events.push(started)
     }
     if (text) {
       speech.text += text
@@ -129,6 +134,9 @@ export function createMiniCpm55Protocol({ connectionId = randomUUID(), send } = 
         }
         return null
       case 'response.unit.started': {
+        // Only the Unit echoes the request ID. Carry it onto the start of
+        // speech in this Unit, never onto tool calls or a later user turn.
+        spokenRequestId = event.standalone_events?.at(-1)?.event_id || ''
         if (speech?.final === undefined) return null
         const { id, final } = speech
         speech = null
@@ -163,6 +171,14 @@ export function createMiniCpm55Protocol({ connectionId = randomUUID(), send } = 
       silenceTimer.unref?.()
     },
     inputUnmute,
+    responseCreate(response) {
+      const content = [response?.instructions, response?.content].filter(Boolean).join('\n')
+      return content ? { type: 'response.create', response: { content } } : false
+    },
+    correlateResponseCreate: ({ response }, requestId) => ({
+      type: 'input.standalone_event', event_id: requestId, content: response.content,
+    }),
+    responseCorrelationId: event => event.__voiceRequestId || '',
     conversationItemCreate(item) {
       if (item.type !== 'function_call_output') return null
       if (!item.call_id.startsWith(prefix)) throw new Error('MiniCPM-o 工具调用所属连接已关闭')
@@ -172,7 +188,6 @@ export function createMiniCpm55Protocol({ connectionId = randomUUID(), send } = 
     },
     imageAppend: () => null,
     sessionUpdate: () => null,
-    responseCreate: () => null,
     responseCancel: () => null,
     sessionClose() {
       reset()

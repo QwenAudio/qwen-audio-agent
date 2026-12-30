@@ -237,7 +237,13 @@ export function createRealtimeSessionRuntime({
       }),
       getFrontend: () => realtimeSession?.frontend,
       deliveryRuntime: agentDeliveries,
-      updateContext: () => realtimeSession.updateAgentContext(getAgentContext()),
+      updateContext: () => {
+        // Connected backends already advertise both reply tools. Without a
+        // configured backend, only an outstanding request can expose them.
+        if (backendAvailability?.snapshot()?.configured === false) {
+          realtimeSession.updateAgentContext(getAgentContext())
+        }
+      },
       cancelPermission: id => presentationRuntime.cancelPermission(id),
       taskAnnouncementFactory,
       config,
@@ -505,7 +511,7 @@ export function createRealtimeSessionRuntime({
         })
       })
     : () => {}
-  // Full duplex: only a turn that began after the Gateway asked answers a request.
+  // Only structured backend input requires a later turn on full-duplex frontends.
   const answersRequest = (turnId, requestId) => (
     !realtimeSession.frontend?.capabilities?.concurrentVoicePlayback
     || turns.beganAfterRequest(turnId, requestId)

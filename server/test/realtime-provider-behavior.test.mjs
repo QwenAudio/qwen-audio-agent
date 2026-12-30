@@ -95,6 +95,7 @@ async function service(t, key) {
           this.send({ type: 'response.spoken.end', reason: 'turn_eos', full_text: 'reply' })
           this.send({ type: 'response.unit.committed' })
           this.send({ type: 'response.spoken.delta', audio: PCM_REPLY })
+          if (response.metadata?.standalone) this.send({ type: 'response.unit.started' })
         } else if (status === 'cancelled' && doubao) {
           this.send({ type: 'response.canceled', response_id: response.id })
         } else if (status === 'cancelled' && key === 'stepfun') {
@@ -127,6 +128,9 @@ async function service(t, key) {
       else if (message.type === 'session.init') peer.send({ type: 'session.created', session_id: 'native' })
       else if (key === 'minicpm-o-55' && message.type === 'input.tool_result') {
         peer.pendingTool = message.tool_call_id
+      } else if (key === 'minicpm-o-55' && message.type === 'input.standalone_event') {
+        peer.send({ type: 'response.unit.started', standalone_events: [{ event_id: message.event_id }] })
+        peer.start({ standalone: true })
       } else if (key === 'minicpm-o-55' && message.type === 'input.append') {
         peer.send({ type: 'response.unit.started' })
         if (peer.pendingTool) {
@@ -234,7 +238,8 @@ for (const { key, model, provider } of cases) {
     t.after(() => Object.assign(config, previous))
     const nativeDelegation = defaultRealtimeProviderRegistry.resolve(key).capabilities?.nativeDelegation === true
     const seed = key === 'doubao-seed-realtime'
-    const startTurn = (frontend, text) => seed ? frontend.speak(text) : frontend.sendUserText(text)
+    const startTurn = (frontend, text) => seed || frontend.modelCapabilities?.textInput === false
+      ? frontend.speak(text) : frontend.sendUserText(text)
 
     if (seed) {
       for (const announceIntoContext of [true, false]) {
@@ -542,6 +547,11 @@ for (const { key, model, provider } of cases) {
           assert.equal(Object.hasOwn(response, 'instructions'), false)
         } else {
           assert.doesNotMatch(envelope, /response_guidance=/)
+          if (key === 'minicpm-o-55') {
+            assert.equal(messages[0].type, 'input.standalone_event')
+            assert.ok(messages[0].event_id)
+            assert.ok(messages[0].content.includes(permissionResponseInstructions))
+          }
           if (key === 'doubao-seeduplex') {
             const commits = peer.messages.filter(message => message.type === 'speech_text_buffer.commit')
             assert.deepEqual(commits.map(message => message.text), [permissionResponseInstructions])
@@ -576,7 +586,7 @@ for (const { key, model, provider } of cases) {
       const pending = startTurn(frontend, 'hello')
       await waitFor(() => frontend.activeResponses.size === 1)
       frontend.cancel()
-      if (seed) peer.finish('cancelled')
+      if (seed || key === 'minicpm-o-55') peer.finish('cancelled')
       assert.equal((await pending).cancelled, true)
       await flush()
       assert.equal(frontend.activeResponses.size, 0)
@@ -621,6 +631,7 @@ for (const { key, model, provider } of cases) {
         return
       }
       frontend.cancel({ reason: 'user_interruption' })
+      if (key === 'minicpm-o-55') peer.finish()
       peer.autoComplete = true
       if (fullDuplex) {
         // The backend response keeps running and the request waiting on it completes with it.
@@ -631,7 +642,7 @@ for (const { key, model, provider } of cases) {
       assert.equal((await pending)[fullDuplex ? 'completed' : 'cancelled'], true)
       await flush()
       assert.equal(frontend.activeResponses.size, 0)
-      assert.equal((await frontend.sendUserText('next turn')).completed, true)
+      assert.equal((await startTurn(frontend, 'next turn')).completed, true)
       assert.equal(frontend.ready, true)
     })
 

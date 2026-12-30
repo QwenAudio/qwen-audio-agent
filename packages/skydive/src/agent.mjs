@@ -69,7 +69,7 @@ export class SkydiveAgent {
       throw new TypeError('SkydiveAgent requires host.call, infer and onError')
     }
     Object.assign(this, { host, infer, reviewAfterMs, isSilent, publish, onError, logger, conversation, active })
-    this.stream = new PixelStream(host, () => {}, error => {
+    this.stream = new PixelStream(host, null, error => {
       this.cancel('capture_error')
       if (!this.closed && this.active()) this.publish({ phase: 'failed' })
       onError(error)

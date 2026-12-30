@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  SkydiveAgent, DesktopConversationStore, createComputerModel, validateAction,
+  SkydiveAgent, PixelStream, DesktopConversationStore, createComputerModel, validateAction,
 } from '../src/index.mjs'
 
 const completed = { op: 'report', outcome: 'completed', text: 'verified' }
@@ -27,6 +27,34 @@ function withMonitor(t, infer) {
   t.after(() => c.close())
   return { c, calls, deliveries, errors }
 }
+
+test('the agent skips idle screenshots and observes the result of each action', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const seen = []
+  const { c, calls, errors } = setup(t, ({ frame }) => {
+    seen.push(frame.time)
+    t.mock.timers.tick(500)
+    return seen.length === 1 ? click : { op: 'done', text: 'finished' }
+  })
+  await c.submit('click once')
+  assert.deepEqual(errors, [])
+  assert.deepEqual(calls, ['start', 'frame', 'click', 'frame', 'stop'])
+  assert.deepEqual(seen, [2, 4])
+})
+
+test('a pixel stream with a listener still polls until stopped', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  let wakes = 0
+  const stream = new PixelStream({ async call() { return frame } }, () => wakes++, assert.fail)
+  await stream.start()
+  await stream.drain()
+  t.mock.timers.tick(250)
+  const [sample] = await stream.drain()
+  await stream.stop()
+  t.mock.timers.tick(250)
+  assert.equal(sample.reason, 'timer')
+  assert.equal(wakes, 1)
+})
 
 test('an explicit checkpoint lets the slow model replan and report', async t => {
   const roles = [], times = []

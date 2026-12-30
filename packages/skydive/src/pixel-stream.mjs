@@ -13,7 +13,7 @@ export class PixelStream {
     this.active = true
     await this.capture('start')
     if (!this.active) throw Error('Unable to capture the primary display')
-    this.timer = setInterval(()=>this.capture('timer'),250)
+    if (this.wake) this.timer = setInterval(()=>this.capture('timer'),250)
   }
   async stop() {
     clearInterval(this.timer)
@@ -52,7 +52,7 @@ export class PixelStream {
           const frame = await this.host.call({op:'frame'})
           if (epoch!==this.epoch) return
           if (!this.next) this.latestFrame = {...frame,reason}
-          if (reason==='timer') this.wake()
+          if (reason==='timer') this.wake?.()
           reason = this.next
         } while (reason && this.active)
         // A monitor can use this capture without consuming the fast lane's frame.

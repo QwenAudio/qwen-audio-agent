@@ -1,7 +1,17 @@
-import {
-  RECENT_CONVERSATION_MESSAGE_LIMIT,
-  recentConversationMessages,
-} from '../../shared/conversation-history.mjs'
+import { RECENT_CONVERSATION_MESSAGE_LIMIT } from '../../shared/conversation-history.mjs'
+import { GatewayVoiceMessageSchema } from '../../shared/protocol/gateway-events.mjs'
+
+function recentTimelineItems(items) {
+  let messages = RECENT_CONVERSATION_MESSAGE_LIMIT
+  let calls = 64
+  const kept = []
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]
+    const remaining = item.role === 'tool' ? calls-- : messages--
+    if (remaining > 0) kept.push(item)
+  }
+  return kept.reverse()
+}
 
 export function normalizeTranscript(content) {
   return String(content || '').replace(/\s+/g, ' ').trim()
@@ -19,7 +29,7 @@ function turnTimestamp(turnId) {
 
 export function insertByTurn(items, message) {
   if (!message.turnId) {
-    return recentConversationMessages([...items, message])
+    return recentTimelineItems([...items, message])
   }
   const matching = items
     .map((item, index) => item.turnId === message.turnId ? index : -1)
@@ -42,7 +52,7 @@ export function insertByTurn(items, message) {
   }
   const next = [...items]
   next.splice(insertAt, 0, message)
-  return recentConversationMessages(next)
+  return recentTimelineItems(next)
 }
 
 export function mergeConversationHistory(items, history = []) {
@@ -70,10 +80,41 @@ export function mergeConversationHistory(items, history = []) {
       live: false,
     }]
   })
-  return recentConversationMessages(
-    [...restored, ...items],
-    RECENT_CONVERSATION_MESSAGE_LIMIT,
-  )
+  return recentTimelineItems([...restored, ...items])
+}
+
+export function applyResponseEvent(items, event, fallbackTurnId = '') {
+  if (event.type === 'response.interrupted') {
+    const id = `voice:${event.responseId}`
+    return items.map(item => item.id === id ? { ...item, interrupted: true, live: false } : item)
+  }
+  if (event.type === 'gateway.disconnected') {
+    return items.map(item => item.role === 'tool' && item.status === 'received'
+      ? { ...item, status: 'disconnected' }
+      : item)
+  }
+  if (event.type !== 'tool.call' || !['received', 'completed', 'failed'].includes(event.status)) return items
+  if (!GatewayVoiceMessageSchema.safeParse(event).success) return items
+
+  const id = `tool:${event.callId}`
+  const index = items.findIndex(item => item.id === id)
+  const status = { status: event.status, durationMs: event.durationMs }
+  if (index < 0) {
+    return insertByTurn(items, {
+      id,
+      role: 'tool',
+      turnId: event.turnId || fallbackTurnId,
+      name: event.name,
+      surface: event.surface,
+      ...status,
+    })
+  }
+
+  const call = items[index]
+  if (event.status === 'received' || ['completed', 'failed'].includes(call.status)) return items
+  const next = [...items]
+  next[index] = { ...call, ...status }
+  return next
 }
 
 export function upsertUserTranscript(items, {

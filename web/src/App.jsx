@@ -7,6 +7,7 @@ import {
   useState,
 } from 'react'
 import {
+  applyResponseEvent,
   buildConversationTurns,
   discardUserTranscript,
   mergeConversationHistory,
@@ -14,6 +15,7 @@ import {
   upsertUserTranscript,
 } from './message-order.js'
 import MessageContent from './MessageContent.jsx'
+import ToolActivity from './ToolActivity.jsx'
 import MultimodalComposer from './composer/MultimodalComposer.jsx'
 import VideoCallPanel from './composer/VideoCallPanel.jsx'
 import { desktopClientTools } from './desktop/client-tools.js'
@@ -700,13 +702,9 @@ export default function App() {
     }
     if (event.type === 'transcript.delta' && event.role === 'assistant') updateVoiceMessage(event)
     if (event.type === 'transcript.final' && event.role === 'assistant') updateVoiceMessage(event, true)
-    if (event.type === 'response.interrupted') {
-      const id = `voice:${event.responseId}`
-      setMessages(items => items.map(message => (
-        message.id === id
-          ? { ...message, interrupted: true, live: false }
-          : message
-      )))
+    if (['response.interrupted', 'tool.call', 'gateway.disconnected'].includes(event.type)) {
+      const fallbackTurnId = responseTurnMap.current.get(event.responseId) || currentTurnId.current
+      setMessages(items => applyResponseEvent(items, event, fallbackTurnId))
     }
     if (event.type === 'task.scheduled') {
       const task = event.task
@@ -1523,6 +1521,10 @@ export default function App() {
     {message.interrupted && <small className="interrupted">{t('已打断')}</small>}
   </article>
 
+  const renderEntry = entry => entry.role === 'tool'
+    ? <ToolActivity key={entry.id} call={entry} />
+    : renderMessage(entry)
+
   return <main className={`app${
     desktopOrbMode ? ' desktop-conversation-panel desktop-light-surface' : ''
   }`} data-orb-skin={desktopOrbMode ? activeOrbSkin : undefined}
@@ -1643,9 +1645,9 @@ export default function App() {
           key={turn.id}
           className={`conversation-turn${turn.standalone ? ' standalone' : ''}`}
         >
-          {turn.beforeActivities.map(renderMessage)}
+          {turn.beforeActivities.map(renderEntry)}
           {turn.tasks.map(renderTask)}
-          {turn.afterActivities.map(renderMessage)}
+          {turn.afterActivities.map(renderEntry)}
         </section>)}
       </div>
 

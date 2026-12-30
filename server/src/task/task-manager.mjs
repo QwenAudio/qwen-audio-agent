@@ -996,6 +996,13 @@ export class TaskManager {
     const resolveExecution = task.resolve
     task.recoveryPersistedStatus = null
     transitionTask(task, TaskStatus.CANCELLED)
+    // A cancelled Task can be continued with its original backend context.
+    // Keep the receipts for deduplication, but never submit withdrawn updates.
+    for (const update of task.updates || []) {
+      if (update.status !== 'queued') continue
+      update.status = 'failed'
+      update.error = '任务已取消，追加要求未发送。'
+    }
     task.authorization = null
     task.inputRequest = null
     task.completedAt = Date.now()

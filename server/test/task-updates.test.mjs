@@ -521,3 +521,41 @@ test('restart retains update intent without automatically replaying ambiguous de
   assert.equal(task.updates[0].status, 'failed')
   assert.match(task.updates[0].error, /没有自动重发/u)
 })
+
+test('cancelling a queued continuation does not send its instructions or files on a later update', async t => {
+  const h = setup(t)
+  const a = h.create('A')
+  await tick()
+  h.calls[0].resolve({ content: 'first result', continuation })
+  await h.manager.wait(a.id)
+
+  const b = h.create('hold the only slot')
+  await tick()
+  h.update(a.id, 'withdrawn instruction', {
+    submissionKey: 'old-request',
+    inputParts: [{ type: 'file', filename: 'withdrawn.txt', mime: 'text/plain', url: 'data:text/plain;base64,QQ==' }],
+  })
+  h.update(a.id, 'withdrawn follow-up')
+  await tick()
+  assert.equal(h.manager.get(a.id).status, 'queued')
+  const cancelled = await h.ops.cancel(a.id, context)
+  assert.equal(cancelled.status, 'cancelled')
+  assert.equal(h.calls.length, 2)
+
+  assert.equal(h.update(a.id, 'withdrawn instruction', { submissionKey: 'old-request' }).status, 'duplicate')
+  assert.equal(h.update(a.id, 'only the new instruction').status, 'accepted')
+  h.calls[1].resolve({ content: 'unblocked' })
+  await h.manager.wait(b.id)
+  await tick()
+  assert.equal(h.calls.length, 3)
+  const resumed = h.calls[2]
+  assert.equal(resumed.execution.taskId, a.id)
+  assert.deepEqual(resumed.input.resumeContext, continuation)
+  assert.match(resumed.input.instruction, /only the new instruction/u)
+  assert.doesNotMatch(resumed.input.instruction, /withdrawn/u)
+  assert.deepEqual(resumed.input.inputParts, [])
+  resumed.resolve({ content: 'updated', continuation })
+  const result = await h.manager.wait(a.id)
+  assert.deepEqual(cancelled.updates.map(entry => entry.status), ['failed', 'failed'])
+  assert.deepEqual(result.updates.map(entry => entry.status), ['failed', 'failed', 'delivered'])
+})

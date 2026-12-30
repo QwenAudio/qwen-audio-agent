@@ -369,6 +369,7 @@ export function createPersistentTerminalRenderer({
   let pasteBuffer = null
   let pasteQueue = Promise.resolve()
   const pendingPastes = []
+  let submitAfterPaste = false
   let status = 'Gateway 连接中 · 麦克风准备中'
   let closed = false
   let closeRequested = false
@@ -542,7 +543,13 @@ export function createPersistentTerminalRenderer({
       stdout.write('\u001b[?2004l\u001b[?25h\u001b[?1049l')
     },
   }
-  const submit = value => {
+  const submitDraft = () => {
+    submitAfterPaste = false
+    const value = draft.join('')
+    draft = []
+    cursor = 0
+    scrollOffset = 0
+    redraw()
     lineQueue = lineQueue
       .then(() => onLine(value))
       .catch(error => renderer.print(`[错误] ${error.message}`))
@@ -553,19 +560,29 @@ export function createPersistentTerminalRenderer({
     closeRequested = true
     onClose()
   }
+  const editDraft = (start, removed, characters = []) => {
+    // Moving a path is fine. Editing the path itself invalidates its read,
+    // even if the same text is later typed back into the same position.
+    for (const paste of pendingPastes) {
+      if (start + removed <= paste.start) paste.start += characters.length - removed
+      else if (start < paste.start + paste.length) paste.invalid = true
+    }
+    draft.splice(start, removed, ...characters)
+    submitAfterPaste = false
+  }
   const insert = value => {
     const inserted = Array.from(value)
     const start = cursor
-    draft.splice(cursor, 0, ...inserted)
+    editDraft(cursor, 0, inserted)
     cursor += inserted.length
     return { start, length: inserted.length }
   }
   const resolvePaste = (value, insertion) => {
     pendingPastes.push(insertion)
     pasteQueue = pasteQueue
-      .then(() => onPaste(value))
+      .then(() => closed || insertion.invalid ? null : onPaste(value))
       .then(result => {
-        if (closed) return
+        if (closed || insertion.invalid) return
         const replacement = typeof result === 'string'
           ? result
           : String(result?.text ?? value)
@@ -587,15 +604,21 @@ export function createPersistentTerminalRenderer({
         onChange(draft.join(''))
         redraw()
       })
-      .catch(error => renderer.print(`[附件错误] ${error.message}`))
+      .catch(error => {
+        if (closed || insertion.invalid) return
+        submitAfterPaste = false
+        renderer.print(`[附件错误] ${error.message}`)
+      })
       .finally(() => {
         const index = pendingPastes.indexOf(insertion)
         if (index >= 0) pendingPastes.splice(index, 1)
+        if (submitAfterPaste && !pendingPastes.length && !closed && !closeRequested) submitDraft()
       })
   }
   const handleKeypress = (value, key = {}) => {
     if (closed) return
     if (key.name === 'paste-start') {
+      submitAfterPaste = false
       pasteBuffer = ''
       return
     }
@@ -617,23 +640,21 @@ export function createPersistentTerminalRenderer({
       return
     }
     if (key.name === 'return' || key.name === 'enter') {
-      const submitted = draft.join('')
-      draft = []
-      cursor = 0
-      scrollOffset = 0
-      redraw()
-      submit(submitted)
+      // Keep the draft until all pasted paths have become attachment anchors.
+      // Only the draft the user confirmed may be submitted automatically.
+      if (pendingPastes.length) submitAfterPaste = true
+      else submitDraft()
       return
     }
     let changed = false
     if (key.name === 'backspace') {
       if (cursor > 0) {
-        draft.splice(--cursor, 1)
+        editDraft(--cursor, 1)
         changed = true
       }
     } else if (key.name === 'delete') {
       if (cursor < draft.length) {
-        draft.splice(cursor, 1)
+        editDraft(cursor, 1)
         changed = true
       }
     } else if (key.name === 'left') {

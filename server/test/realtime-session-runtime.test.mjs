@@ -345,6 +345,44 @@ test('external input collection blocks raw audio and manual text, cancels stale 
   assert.deepEqual(f.audio, ['BBBB'])
 })
 
+test('a late subscriber sees the active utterance but not completed Seeduplex turns', async t => {
+  const h = harness(t)
+  const f = await h.connect()
+  const protocol = REALTIME_PROVIDERS['doubao-seeduplex'].createProtocol()
+  const receive = raw => {
+    for (const event of protocol.normalizeIncoming(raw)) f.emit(event)
+  }
+  for (const item_id of ['first', 'second']) {
+    receive({ type: 'conversation.item.input_audio_transcription.started', item_id })
+    receive({ type: 'conversation.item.input_audio_transcription.completed', item_id, text: '你好' })
+    receive({ type: 'response.output_text.delta', response_id: item_id, text: '你好' })
+    receive({ type: 'response.done', response_id: item_id })
+  }
+  receive({ type: 'conversation.item.input_audio_transcription.started', item_id: 'current' })
+  const replayed = []
+  const unsubscribe = h.runtime.onRealtimeEvent(event => replayed.push(event.item_id))
+  unsubscribe()
+  assert.deepEqual(replayed, ['current'])
+})
+
+test('committed external audio suppresses only its late automatic response', async t => {
+  const h = harness(t)
+  const f = await h.connect()
+  h.runtime.setExternalInput(true, { audioInput: true })
+  f.emit({ type: 'input_audio_buffer.speech_started', item_id: 'external' })
+  f.emit({ type: 'input_audio_buffer.committed', item_id: 'external' })
+  h.runtime.setExternalInput(false)
+  const cancelled = f.cancels
+  f.emit({ type: 'response.created', response: { id: 'late' } })
+  f.emit({ type: 'response.audio.delta', response_id: 'late', delta: 'AAAA' })
+  f.emit({ type: 'response.done', response: { id: 'late', status: 'cancelled' } })
+  assert.ok(f.cancels > cancelled)
+  assert.equal(h.events.some(event => event.type === 'audio.delta'), false)
+  f.emit({ type: 'response.created', response: { id: 'next' } })
+  f.emit({ type: 'response.audio.delta', response_id: 'next', delta: 'AAAA' })
+  assert.deepEqual(h.events.filter(event => event.type === 'audio.delta').map(event => event.responseId), ['next'])
+})
+
 test('trusted collection observes native Smart Turn, keeps raw audio flowing and cancels automatic responses before tools', async t => {
   const h = harness(t)
   const f = await h.connect()

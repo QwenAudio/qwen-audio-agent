@@ -770,7 +770,9 @@ export function createRealtimeSessionRuntime({
       if (pending) {
         pending.events = pending.events.filter(previous => previous.type !== event.type)
         pending.events.push(event)
-        if (event.type === 'input_audio_buffer.speech_stopped') {
+        // Some providers (e.g. Seeduplex) end an utterance with a commit
+        // alone. Retain it until the automatic response consumes the input.
+        if (event.type === 'input_audio_buffer.speech_stopped' || event.type === 'input_audio_buffer.committed') {
           pending.ended = true
           if (event.reason === 'turn_invalid') pendingProviderInputs.delete(event.item_id)
         }

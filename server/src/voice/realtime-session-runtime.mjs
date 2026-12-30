@@ -321,6 +321,8 @@ export function createRealtimeSessionRuntime({
       }
     },
     onDisconnected: () => {
+      // A replacement connection cannot start the old typed response.
+      turns.failManualInput(turns.current())
       interaction?.pause('provider_disconnected')
       nativeDelegations?.detach()
       pendingProviderInputs.clear()

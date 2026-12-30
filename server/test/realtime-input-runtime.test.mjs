@@ -34,9 +34,11 @@ function harness({ responseOutcome, submitUserInput, conversationSync } = {}) {
     announcementWindow: {
       beginTurn: turnId => calls.push(['beginTurn', turnId]),
       endSpeech: () => calls.push(['endSpeech']),
+      responseDone: context => calls.push(['responseDone', context]),
     },
     announcements: {
       dismissActive: () => calls.push(['dismissActive']),
+      flush: () => calls.push(['flush']),
     },
     send: event => events.push(event),
     getFrontend: () => frontend,

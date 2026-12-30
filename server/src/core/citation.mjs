@@ -1,11 +1,11 @@
 // A budget is measured in UTF-16 code units, but never split a surrogate pair.
-function cut(value, maxLength) {
+export function truncateUtf16(value, maxLength) {
   const prefix = value.slice(0, maxLength)
   return /[\uD800-\uDBFF]$/.test(prefix) ? prefix.slice(0, -1) : prefix
 }
 
 function cleanText(value, maxLength) {
-  return cut(String(value || '').replace(/\s+/g, ' ').trim(), maxLength)
+  return truncateUtf16(String(value || '').replace(/\s+/g, ' ').trim(), maxLength)
 }
 
 export function normalizePublicUrl(value) {
@@ -78,7 +78,7 @@ export function normalizeSearchResponse(response, { query, limit = 5 } = {}) {
         : {}),
     })
   }
-  const summary = cut(String(response?.summary || '').trim(), 8000)
+  const summary = truncateUtf16(String(response?.summary || '').trim(), 8000)
   return {
     status: 'ok',
     query: cleanText(query, 500),

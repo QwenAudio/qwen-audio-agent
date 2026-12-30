@@ -2,6 +2,7 @@ import { lookup as dnsLookup } from 'node:dns/promises'
 import http from 'node:http'
 import https from 'node:https'
 import { BlockList, isIP, SocketAddress } from 'node:net'
+import { truncateUtf16 } from '../../core/citation.mjs'
 
 const blockedIpv4Addresses = new BlockList()
 for (const [network, prefix] of [
@@ -192,10 +193,10 @@ function decodeEntities(value) {
 
 function htmlTitle(html) {
   const match = html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)
-  return decodeEntities(String(match?.[1] || '').replace(/<[^>]*>/g, ' '))
+  const title = decodeEntities(String(match?.[1] || '').replace(/<[^>]*>/g, ' '))
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 300)
+  return truncateUtf16(title, 300)
 }
 
 function htmlToText(html) {
@@ -268,14 +269,13 @@ export class SafeUrlFetcher {
         )
       }
       const isHtml = ['text/html', 'application/xhtml+xml'].includes(contentType)
-      const content = (isHtml ? htmlToText(response.body) : response.body.trim())
-        .slice(0, this.maxChars)
+      const content = isHtml ? htmlToText(response.body) : response.body.trim()
       return {
         status: 'ok',
         url: url.toString(),
         title: isHtml ? htmlTitle(response.body) || url.hostname : url.hostname,
         media_type: contentType,
-        content,
+        content: truncateUtf16(content, this.maxChars),
       }
     }
     throw new UrlFetchError('too_many_redirects', '网页重定向次数过多。')

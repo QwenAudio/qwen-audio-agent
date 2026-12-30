@@ -17,6 +17,10 @@
 - [X-Omni 示例](docs/scenarios/x-omni.zh.md) 现在要求通过 `QWEN_AUDIO_REALTIME_MODEL` 显式指定视觉模型。
 - 构建依赖 `tar` 升级到 8.2.3，并增加 `node-gyp` 解压兼容性测试。
 
+### 修复与改进
+
+- 修复读取网页时，标题或正文达到长度上限可能把 emoji 或生僻汉字截成乱码的问题。
+
 ## 2.3.0
 
 ### 新增功能

@@ -44,7 +44,7 @@ test('all build consumers resolve the same patched CommonJS tar without an older
   assert.equal(new Set(paths).size, 1, 'desktop, node-gyp and mobile must share the override')
   for (const require of consumers) {
     assert.equal(typeof require('tar').extract, 'function')
-    assert.ok(semver.gte(require('tar/package.json').version, '8.0.5'), 'tar must include the archive security fixes')
+    assert.ok(semver.gte(require('tar/package.json').version, '8.2.3'), 'tar must include the archive security fixes')
   }
   const lock = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8'))
   const versions = Object.entries(lock.packages)
@@ -52,7 +52,7 @@ test('all build consumers resolve the same patched CommonJS tar without an older
     .map(([, metadata]) => metadata.version)
   assert.ok(versions.length > 0)
   assert.equal(new Set(versions).size, 1, 'the lockfile must not retain an older nested tar')
-  assert.ok(versions.every(version => semver.gte(version, '8.0.5')))
+  assert.ok(versions.every(version => semver.gte(version, '8.2.3')))
 })
 
 test('electron-builder extracts a local tool archive and strips its top-level directory', async t => {

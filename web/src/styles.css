@@ -176,9 +176,13 @@
   color: white;
 }
 
+.composer-send:disabled { opacity: 0.55; cursor: not-allowed; }
+
 .composer-attachments {
   display: flex;
   flex-wrap: wrap;
+  max-height: min(26dvh, 180px);
+  overflow-y: auto;
   gap: 7px;
   padding: 2px 2px 9px;
 }

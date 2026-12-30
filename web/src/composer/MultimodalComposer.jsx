@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   MAX_INPUT_FILE_BYTES,
+  MAX_INPUT_PARTS,
+  MAX_INPUT_TOTAL_FILE_BYTES,
   createInputFilePart,
+  inputFileParts,
   inputPartLabel,
   withAttachmentAnchors,
 } from '../../../shared/input-parts.mjs'
@@ -20,6 +23,7 @@ function filePart(file, sourceType = 'file') {
     reader.onload = () => {
       resolve({
         id: crypto.randomUUID(),
+        size: file.size,
         file: {
           mime: file.type || 'application/octet-stream',
           filename: file.name,
@@ -32,6 +36,29 @@ function filePart(file, sourceType = 'file') {
   })
 }
 
+// Reserve one part for the text anchors, even for a files-only message.
+function attachmentError(attachments) {
+  if (attachments.length >= MAX_INPUT_PARTS) {
+    return t('每次最多发送 {count} 个附件，请移除部分附件。', { count: MAX_INPUT_PARTS - 1 })
+  }
+  if (attachments.reduce((bytes, item) => bytes + item.size, 0) > MAX_INPUT_TOTAL_FILE_BYTES) {
+    return t('附件总大小超过 {limit} MB，请移除部分附件。', { limit: MAX_INPUT_TOTAL_FILE_BYTES / 1024 / 1024 })
+  }
+  return ''
+}
+
+function appendAttachments(current, added) {
+  // Removing an earlier image can leave a gap in the ordinals. Use the
+  // same unique references for the visible chips and the submitted files.
+  const files = inputFileParts(withAttachmentAnchors([
+    ...current.map(item => item.part),
+    ...added.map(({ file }, index) => createInputFilePart(file, current.length + index)),
+  ]))
+  return [...current, ...added.map(({ id, size }, index) => ({
+    id, size, part: files[current.length + index],
+  }))]
+}
+
 export default function MultimodalComposer({
   onSend,
   compact = false,
@@ -40,6 +67,7 @@ export default function MultimodalComposer({
   const [attachments, setAttachments] = useState([])
   const [error, setError] = useState('')
   const [photoOpen, setPhotoOpen] = useState(false)
+  const limitError = attachmentError(attachments)
   const picker = useRef(null)
   const draftGeneration = useRef(0)
   useEffect(() => () => { draftGeneration.current += 1 }, [])
@@ -52,10 +80,7 @@ export default function MultimodalComposer({
       const next = await Promise.all(files.map(file => filePart(file, sourceType)))
       if (generation !== draftGeneration.current) return
       setAttachments(current => generation === draftGeneration.current
-        ? [...current, ...next.map((item, index) => ({
-            id: item.id,
-            part: createInputFilePart(item.file, current.length + index),
-          }))]
+        ? appendAttachments(current, next)
         : current)
       setError('')
     } catch (reason) {
@@ -66,6 +91,7 @@ export default function MultimodalComposer({
 
   const submit = event => {
     event.preventDefault()
+    if (limitError) return
     const content = text.trim()
     if (!content && !attachments.length) return
     const parts = withAttachmentAnchors([
@@ -109,10 +135,9 @@ export default function MultimodalComposer({
         if (!isCurrent()) return false
         const id = crypto.randomUUID()
         const filename = `photo-${Date.now()}.jpg`
-        setAttachments(current => isCurrent() ? [...current, {
-          id, part: createInputFilePart({ mime: 'image/jpeg', filename,
-            url: `data:image/jpeg;base64,${image}` }, current.length),
-        }] : current)
+        setAttachments(current => isCurrent() ? appendAttachments(current, [{
+          id, size: blob.size, file: { mime: 'image/jpeg', filename, url: `data:image/jpeg;base64,${image}` },
+        }]) : current)
         setError('')
         return true
       }}
@@ -158,8 +183,8 @@ export default function MultimodalComposer({
           if (event.key === 'Enter' && !event.shiftKey) submit(event)
         }}
       />
-      <button className="composer-send" type="submit">{t('发送')}</button>
+      <button className="composer-send" type="submit" disabled={Boolean(limitError)}>{t('发送')}</button>
     </div>
-    {error && <small className="composer-error" role="alert">{error}</small>}
+    {(limitError || error) && <small className="composer-error" role="alert">{limitError || error}</small>}
   </form>
 }

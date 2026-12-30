@@ -134,7 +134,7 @@ for (const provider of [doubaoSeeduplexProvider, doubaoSeedRealtimeProvider, goo
       await Promise.all(h.operations)
       assert.deepEqual(h.errors, [])
       assert.equal(h.replies(), 1)
-      if (provider === doubaoSeedRealtimeProvider) {
+      if (provider === doubaoSeedRealtimeProvider || provider === doubaoSeeduplexProvider) {
         const outputs = h.received.filter(event => event.type === 'conversation.item.create')
         assert.equal(outputs.length, 1)
         assert.deepEqual(outputs[0].items.map(item => item.call_id), results.map((_, i) => `call_${i}`))

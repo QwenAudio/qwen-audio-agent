@@ -1,4 +1,4 @@
-import { conversationItem, doubaoOutput, doubaoWire, id, textFromItem } from './doubao-protocol.mjs'
+import { conversationItem, createDoubaoToolBatches, doubaoOutput, doubaoWire, id, textFromItem } from './doubao-protocol.mjs'
 
 export function pcmFloat32Base64ToPcm16(value) {
   const input = Buffer.from(String(value || ''), 'base64')
@@ -17,6 +17,7 @@ export function pcmFloat32Base64ToPcm16(value) {
 }
 
 export function createDoubaoSeeduplexProtocol() {
+  const toolBatches = createDoubaoToolBatches()
   let activeResponseId = ''
   let pendingUserText = ''
   let activeAsrItemId = ''
@@ -28,6 +29,7 @@ export function createDoubaoSeeduplexProtocol() {
     const current = activeResponseId || event.response_id || event.response?.id || id('response')
     const events = doubaoOutput(event, current, pcmFloat32Base64ToPcm16)
     if (!events) return event
+    if (event.type === 'response.function_call_arguments.done') toolBatches.expect(events)
     if (!activeResponseId) events.unshift({ type: 'response.created', response: { id: current } })
     activeResponseId = event.type === 'response.done' ? '' : current
     return events
@@ -37,7 +39,10 @@ export function createDoubaoSeeduplexProtocol() {
     ...doubaoWire,
 
     normalizeIncoming(event) {
-      if (event?.type === 'error') return event
+      if (event?.type === 'error') {
+        toolBatches.clear()
+        return event
+      }
       if (event?.type === 'response.canceled') {
         return normalizeResponseEvent({
           ...event,
@@ -110,6 +115,7 @@ export function createDoubaoSeeduplexProtocol() {
         return null
       }
       const normalized = conversationItem(item)
+      if (normalized?.role === 'tool') return toolBatches.output(normalized)
       return normalized ? { type: 'conversation.item.create', items: [normalized] } : null
     },
 
@@ -122,5 +128,9 @@ export function createDoubaoSeeduplexProtocol() {
     responseCancel: () => ({
       type: 'response.cancel',
     }),
+    sessionClose() {
+      toolBatches.clear()
+      return doubaoWire.sessionClose()
+    },
   })
 }

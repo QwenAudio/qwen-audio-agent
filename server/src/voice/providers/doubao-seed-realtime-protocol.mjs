@@ -1,4 +1,4 @@
-import { conversationItem, doubaoOutput, doubaoWire, id } from './doubao-protocol.mjs'
+import { conversationItem, createDoubaoToolBatches, doubaoOutput, doubaoWire, id } from './doubao-protocol.mjs'
 
 const FRAME_MS = 20
 const FRAME_BYTES = 16_000 * 2 * FRAME_MS / 1000
@@ -53,7 +53,7 @@ export function createDoubaoSeedRealtimeProtocol({ send } = {}) {
   const ended = new Set()
   let asrItem = ''
   let muted = false
-  const toolBatches = new Map()
+  const toolBatches = createDoubaoToolBatches()
 
   function finish(event, interrupted = false) {
     const response_id = active.id
@@ -112,12 +112,7 @@ export function createDoubaoSeedRealtimeProtocol({ send } = {}) {
     if (event.type === 'response.canceled') return finish(event, true)
     if (event.type === 'response.done') return finish(event)
     const events = doubaoOutput(event, active.id)
-    if (event.type === 'response.function_call_arguments.done' && events.length > 1) {
-      // The cloud waits for all outputs in one items array. Keep collection
-      // local to this connection; independent batches may finish out of order.
-      const batch = new Map(events.map(call => [call.call_id, null]))
-      for (const callId of batch.keys()) toolBatches.set(callId, batch)
-    }
+    if (event.type === 'response.function_call_arguments.done') toolBatches.expect(events)
     return events
   }
 
@@ -148,14 +143,7 @@ export function createDoubaoSeedRealtimeProtocol({ send } = {}) {
         }
         return { type: 'conversation.item.create', items: [entry, receipt] }
       }
-      const output = { type: 'message', ...entry }
-      const batch = toolBatches.get(output.call_id)
-      if (!batch) return { type: 'conversation.item.create', items: [output] }
-      batch.set(output.call_id, output)
-      const items = [...batch.values()]
-      if (items.includes(null)) return null
-      for (const callId of batch.keys()) toolBatches.delete(callId)
-      return { type: 'conversation.item.create', items }
+      return toolBatches.output({ type: 'message', ...entry })
     },
     // This is literal TTS, never a user query or response instructions.
     responseCreate: response => response?.speechText

@@ -1,8 +1,7 @@
 import { ComputerConversation } from './session.mjs'
 import { randomUUID } from 'node:crypto'
-import { PixelStream } from './pixel-stream.mjs'
+import { overlayActions, PixelStream } from './pixel-stream.mjs'
 
-const overlayActions = new Set(['draw_screen', 'annotate_screen', 'explain_screen', 'clear_annotations'])
 const actions = new Set([...overlayActions, 'click', 'move', 'drag', 'scroll', 'press', 'hotkey', 'text', 'wait'])
 
 export function validateAction(action, frame) {
@@ -190,6 +189,7 @@ export class SkydiveAgent {
         // Some transports finish after cancellation. Do not wait for them
         // or dispatch their stale action/report.
         decision = await Promise.race([cancelled.promise, this.infer({
+          guideOnly: this.stream.guideOnly,
           role, silent: this.isSilent(), periodic, preflight, recheck, frame, frames, messages, memory: { ...memory, actionCount }, history: [...this.history], steps: [...steps], signal: roundSignal, condition, revision,
           onMetrics: usage => {
             for (const [key, value] of Object.entries(usage)) {
@@ -444,6 +444,10 @@ export class SkydiveAgent {
           continue
         }
         const action = validateAction(decision, frame)
+        if (this.stream.guideOnly && action.op !== 'wait' && !overlayActions.has(action.op)) {
+          reason = 'guide_only'
+          return this.publish({ phase: 'paused', task, reason })
+        }
         stage = 'action'
         const actionStart = performance.now()
         let executed = false, receipt

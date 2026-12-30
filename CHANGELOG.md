@@ -6,6 +6,7 @@
 
 - 面壁智能（`modelbest`）新增 MiniCPM-o 5.5 全双工语音和原生工具调用。切换模型时重置地址与密钥。
   保留 MiniCPM-o 4.5 默认地址及视频模式。参见[配置说明](docs/voice-frontends/minicpm-o.zh.md)。
+- macOS [Skydive](docs/desktop/dual-brain.zh.md) 新增「仅指引」模式。助手可标注屏幕并讲解步骤，键盘和鼠标由用户操作。
 
 ### 修复
 

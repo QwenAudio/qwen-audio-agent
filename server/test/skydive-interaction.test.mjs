@@ -97,6 +97,20 @@ function setup(t, { infer, beforeReply, env } = {}) {
   return { connect, actions, updates, speech, settled: settled.promise }
 }
 
+test('a Guide Only pause explains the blocked input without repeating a private action', t => {
+  const { connect, speech, actions } = setup(t)
+  const interaction = connect()
+  try {
+    interaction.publish({ phase: 'paused', reason: 'guide_only', task: 'private task' })
+    assert.equal(speech.length, 1)
+    assert.match(speech[0].text, /仅指引/)
+    assert.doesNotMatch(speech[0].text, /private task/)
+    assert.deepEqual(actions, [])
+  } finally {
+    interaction.close('disconnect')
+  }
+})
+
 test('progress is deduplicated within one run and raw errors stay private', t => {
   const { connect, updates } = setup(t)
   const interaction = connect()

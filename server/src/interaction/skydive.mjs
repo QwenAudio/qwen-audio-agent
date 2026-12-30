@@ -81,6 +81,9 @@ const withoutPunctuation = text => text.replace(/[。！？，,.!?\s]+$/u, '')
 // Select only user-facing facts. Never forward plans, actions, screenshots
 // or raw failure messages from the host or model provider.
 function userFacingUpdate({ phase, reason, summary, text }) {
+  if (phase === 'paused' && reason === 'guide_only') {
+    return { kind: 'needs_input', text: '仅指引模式已阻止键盘或鼠标操作。需要我在屏幕上标出下一步吗？' }
+  }
   if (phase === 'failed') {
     let message = '电脑操作未能完成。'
     if (reason === 'input_permission_denied') message = '桌面应用缺少 macOS 辅助功能权限，无法操作键盘和鼠标。'

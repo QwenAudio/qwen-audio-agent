@@ -71,7 +71,7 @@ import {
   skydiveFrontendAvailable, validateSkydiveSettings,
 } from './backend/desktop-selection.mjs'
 import { loadSkydiveHost } from './backend/skydive-host.mjs'
-import { computerKeys, publicComputerSettings } from '../../shared/computer-settings.mjs'
+import { computerControlMode, computerKeys, publicComputerSettings } from '../../shared/computer-settings.mjs'
 import { createSettingsStore } from './settings-store.mjs'
 import { desktopClientPaths } from './client-paths.mjs'
 import { createDesktopBackendManagement } from './backend/management.mjs'
@@ -260,10 +260,13 @@ function refreshComputerShortcuts() {
     }
   }
 }
+function isGuideOnly() {
+  return computerControlMode(desktopSettingsStore.load()) === 'guide'
+}
 function ensurePixelHost() {
   if (pixels) return
   pixels = pixelHost({
-    screen, desktopCapturer, systemPreferences, globalShortcut,
+    screen, desktopCapturer, systemPreferences, globalShortcut, isGuideOnly,
     onOverlayChange: fields => logger.info('computer_use.overlay_change', fields),
     onEmergency: () => switchComputerMode(false, 'emergency_stop'),
     onActivity: working => {
@@ -271,7 +274,7 @@ function ensurePixelHost() {
         mainWindow.webContents.send('qwen-audio-agent:computer-activity', working)
       }
     },
-    tray: { setTitle: title => tray?.setTitle(title) },
+    tray: { setTitle: title => tray?.setTitle(desktopText(title)) },
     onReady: granted => logger.info('pixel.input_ready', {
       owner: app.isPackaged ? app.getName() : 'Electron',
       granted, screen: systemPreferences.getMediaAccessStatus('screen'),
@@ -323,10 +326,10 @@ function selectDesktopBackend(id, reason) {
   logger.info('computer_use.mode', { enabled, reason })
   // Only a user selection may raise the OS prompt. Startup and ordinary
   // sessions never request input access on behalf of Skydive.
-  if (enabled && app.isPackaged) {
+  if (enabled && app.isPackaged && !isGuideOnly()) {
     const host = pixels
     void host.permission(false).then(status => {
-      if (host === pixels && status === 'not-determined') return host.permission(true)
+      if (host === pixels && status === 'not-determined' && !isGuideOnly()) return host.permission(true)
     })
   }
   updateDesktopTaskSurface(desktopTaskCount)

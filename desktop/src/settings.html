@@ -204,6 +204,13 @@
 
               <div id="computer-settings" hidden>
                 <p class="computer-note">Skydive 会将屏幕截图和任务记录发送到以下服务地址。</p>
+                <div class="setting-row">
+                  <label for="computer-control-mode">操作模式</label>
+                  <select id="computer-control-mode" data-computer-field="computerControlMode">
+                    <option value="control">允许键盘和鼠标操作</option>
+                    <option value="guide">仅指引（只标注和讲解）</option>
+                  </select>
+                </div>
                 <datalist id="computer-models">
                   <option value="deepseek-v4.1-flash-1214"></option>
                   <option value="qwen4-max"></option>

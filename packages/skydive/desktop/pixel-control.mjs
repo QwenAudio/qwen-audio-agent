@@ -1,6 +1,7 @@
 import { inputBridge } from './pixel-bridge.mjs'
 import { existsSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
+import { overlayActions } from '../src/pixel-stream.mjs'
 
 // Development capability checks must not initialize Electron
 // or request input access when the host is running in ordinary voice mode.
@@ -164,7 +165,7 @@ export async function captureObservation(desktopCapturer,{size,id,scaleFactor},c
 }
 
 export function pixelHost({ screen, desktopCapturer, systemPreferences, globalShortcut, tray, onReady, onOverlayChange, onEmergency, onActivity,
-  input = inputBridge(onReady, onOverlayChange) }) {
+  isGuideOnly = () => false, input = inputBridge(onReady, onOverlayChange) }) {
   let active
   const shortcut = 'CommandOrControl+Shift+Escape'
   function stop() {
@@ -179,13 +180,14 @@ export function pixelHost({ screen, desktopCapturer, systemPreferences, globalSh
   async function run(child, id, action) {
     if (action.op === 'start') {
       if (active) throw Error('Desktop already in use')
+      const guideOnly = isGuideOnly()
       if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') throw Error((input.owner || 'Electron') + ' 缺少屏幕录制权限')
       if (!globalShortcut.register(shortcut, () => { stop(); onEmergency?.() })) throw Error('Emergency stop shortcut unavailable')
-      active = { child, id }
+      active = { child, id, guideOnly }
       onActivity?.(true)
       child.once?.('exit',stop)
-      tray.setTitle(' ● 操作中')
-      return
+      tray.setTitle(guideOnly ? ' ● 指引中' : ' ● 操作中')
+      return { guideOnly }
     }
     if (action.op === 'clear_annotations' && !active) return input.execute(action)
     const session = active
@@ -200,6 +202,7 @@ export function pixelHost({ screen, desktopCapturer, systemPreferences, globalSh
       session.view = {width:frame.width,height:frame.height,w:size.width,h:size.height,display}
       return frame
     }
+    if (session.guideOnly && !overlayActions.has(action.op)) throw Error('Guide Only blocks desktop input')
     const view = session.view
     if (!view || display!==view.display || size.width!==view.w || size.height!==view.h) throw Error('Wait for updated display')
     return input.execute(action,view)

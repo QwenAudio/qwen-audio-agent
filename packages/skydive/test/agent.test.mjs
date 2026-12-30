@@ -471,6 +471,40 @@ test('wire requests preserve each brain’s own replies and drop only the oldest
   }
 })
 
+test('Guide Only constrains both models and blocks a follow-up click before dispatch', async t => {
+  const prompts = []
+  const decisions = [
+    { op: 'wait', ms: 0 }, { op: 'explain_screen', x: 1, y: 1, x2: 5, y2: 5, text: 'Save' },
+    { op: 'check' }, click,
+  ]
+  const model = createComputerModel({
+    base: 'https://example.test/v1', key: 'test', fastModel: 'fast', slowModel: 'slow',
+    request: async (_, init) => {
+      const { model, messages } = JSON.parse(init.body)
+      const prompt = messages[0].content
+      prompts.push({ model, prompt })
+      const decision = model === 'fast' ? decisions.shift()
+        : prompt.includes('observing concurrently') ? { op: 'progress' } : completed
+      return Response.json({ choices: [{ message: { content: JSON.stringify(decision) } }] })
+    },
+  })
+  const { c, calls, deliveries, errors } = withMonitor(t, model)
+  const call = c.host.call
+  c.host.call = async action => (await call(action)) ?? (action.op === 'start'
+    ? { guideOnly: true } : { rendered: true, count: 1 })
+  await c.submit('Show me where to save')
+  assert.equal(deliveries.at(-1).reason, 'completed')
+  await c.submit('Click it for me')
+  assert.equal(deliveries.at(-1).reason, 'guide_only')
+  assert.deepEqual(errors, [])
+  assert.deepEqual(calls.filter(op => op !== 'frame'), ['start', 'explain_screen', 'stop', 'start', 'stop'])
+  assert.ok(prompts.some(({ model }) => model === 'slow'))
+  for (const { prompt } of prompts) {
+    assert.match(prompt, /Guide Only/)
+    assert.doesNotMatch(prompt, /"op":"(click|hotkey)"/)
+  }
+})
+
 test('overlay operations dispatch without pointer input and include receipts in both sessions', async t => {
   const path = [
     { op: 'draw_screen', action: 'show', strokes: 'red 3 20,30 40,70' },

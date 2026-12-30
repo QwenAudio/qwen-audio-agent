@@ -1851,6 +1851,97 @@ article.user .message-body .inline-code { background: #5e44c9; color: #f0eaff; }
   article { max-width: 90%; }
 }
 
+/* Keep the Web controls within the 68px bar. The desktop panel and native
+   mobile container have their own compact layouts. */
+.web-header button { min-height: 44px; }
+
+@media (max-width: 1100px) {
+  .web-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: 22px 18px;
+    grid-auto-flow: column;
+    align-content: center;
+    gap: 4px 8px;
+    padding: 0 12px;
+  }
+  .web-header .brand { grid-area: 1 / 1 / 2 / 3; gap: 7px; min-width: 0; font-size: 14px; }
+  .web-header .brand > span:not(.desktop-orb-mark) {
+    flex: 0 0 22px;
+    height: 22px;
+    border-radius: 7px;
+    font-size: 12px;
+  }
+  .web-header .brand small, .web-header .model-status small { display: none; }
+  .web-header .model-status { grid-area: 2 / 1; max-width: none; }
+  .web-header .status { grid-area: 2 / 2; gap: 5px; max-width: clamp(60px, 15vw, 110px); }
+  .web-header .status i, .web-header .backend i { flex: none; }
+  .web-header .status span, .web-header .brand div {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .web-header .backend, .web-header button { grid-row: 1 / -1; }
+  .web-header .backend { max-width: max(84px, 12vw); overflow: hidden; white-space: nowrap; }
+  .web-header button {
+    max-width: clamp(92px, 14vw, 140px);
+    padding: 4px 8px;
+    font-size: 13px;
+    line-height: 1.25;
+    text-wrap: balance;
+  }
+}
+
+@media (max-width: 600px) {
+  .web-header { column-gap: 6px; padding: 0 10px; }
+  .web-header button { max-width: clamp(92px, 27vw, 146px); }
+  .web-header .video-toggle { max-width: clamp(70px, 22vw, 104px); }
+}
+
+/* A full row for text keeps the placeholder and the typed draft readable. */
+@media (max-width: 720px) {
+  .web-header + .workspace .multimodal-composer { width: 100%; margin-bottom: 0; }
+  .web-header + .workspace .composer-row {
+    display: grid;
+    grid-template-columns: 44px 44px minmax(0, 1fr) auto;
+  }
+  .web-header + .workspace .composer-row textarea {
+    grid-area: 1 / 1 / 2 / -1;
+    width: 100%;
+    min-height: 52px;
+    padding: 4px;
+    line-height: 1.375;
+    field-sizing: content;
+    resize: none;
+  }
+  .web-header + .workspace .composer-row button { height: 44px; }
+  .web-header + .workspace .composer-send { grid-column: -2; }
+}
+
+/* Keep the microphone orb and the composer reachable in landscape and
+   when a software keyboard reduces the viewport height. */
+@media (max-height: 560px) {
+  .web-header + .workspace { padding-block: 8px; overflow-y: auto; }
+  .web-header + .workspace .hero :is(p, h1) { display: none; }
+  .web-header + .workspace .hero .orb {
+    display: inline-grid;
+    vertical-align: middle;
+    width: 46px;
+    height: 46px;
+    margin: 0 12px 0 0;
+  }
+  .web-header + .workspace .hero .orb span { width: 18px; height: 18px; }
+  .web-header + .workspace .hero small {
+    display: inline-block;
+    vertical-align: middle;
+    max-width: calc(100% - 64px);
+    margin: 0;
+  }
+  .web-header + .workspace .messages { margin-block: 6px; padding-block: 2px; }
+  .web-header + .workspace .multimodal-composer { flex-shrink: 0; margin-bottom: 0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .orb,
   .orb::before,

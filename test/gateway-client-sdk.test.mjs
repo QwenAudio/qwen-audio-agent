@@ -979,3 +979,301 @@ test('a replacement started by the disconnect callback is not retried again', t 
   assert.equal(client.ready, true)
   assert.equal(timed.sockets.length, 2)
 })
+
+function createReplaySocketClient({ onEvent, onStatus, onRecovery, reconnect = false } = {}) {
+  const sockets = []
+  const client = new GatewayClient({
+    url: 'ws://gateway.test/api/realtime',
+    createSocket: () => {
+      const socket = new FakeSocket()
+      sockets.push(socket)
+      return socket
+    },
+    clientInstanceId: 'sdk-replay-race-test',
+    capabilities: [GatewayClientCapability.SESSION_REPLAY],
+    reconnect,
+    reconnectMinMs: 50,
+    reconnectMaxMs: 50,
+    onEvent,
+    onStatus,
+    onRecovery,
+  })
+  return { client, sockets }
+}
+
+function readyWithReplay(socket, eventId = 'evt_ready') {
+  socket.receive({
+    type: GatewayClientProtocolEvent.SESSION_READY,
+    event_id: eventId,
+    request_event_id: socket.sent[0].event_id,
+    protocol_version: GATEWAY_CLIENT_PROTOCOL_VERSION,
+    session_id: 'main',
+    capabilities: [GatewayClientCapability.SESSION_REPLAY],
+  })
+}
+
+test('buffers live sequenced events during reconnect replay so missed events are not dropped', async t => {
+  const received = []
+  let recoveries = 0
+  let resolveSecondRecovery
+  const secondRecovery = new Promise(resolve => { resolveSecondRecovery = resolve })
+  const { client, sockets } = createReplaySocketClient({
+    reconnect: true,
+    onEvent: (event, metadata) => {
+      received.push({ seq: event.sequence, type: event.type, replayed: Boolean(metadata.replayed) })
+    },
+    onRecovery: recovered => {
+      recoveries += 1
+      if (recoveries === 2) resolveSecondRecovery(recovered)
+    },
+  })
+  t.after(() => client.stop())
+
+  client.start()
+  const first = sockets[0]
+  first.open()
+  readyWithReplay(first, 'evt_ready_1')
+  first.receive({ type: 'task.accepted', event_id: 'evt_1', sequence: 1 })
+  assert.equal(client.lastSequence, 1)
+
+  // Drop connection and wait for reconnect socket
+  first.emit('close', { code: 1006 })
+  await new Promise(resolve => setTimeout(resolve, 70))
+  const second = sockets[1]
+  second.open()
+  readyWithReplay(second, 'evt_ready_2')
+
+  const replayReq = second.sent.find(msg => msg.type === GatewayClientProtocolEvent.SESSION_REPLAY)
+  assert.equal(replayReq.after_sequence, 1)
+
+  // Live/pending sequenced event arrives BEFORE session.replay.result
+  second.receive({ type: 'task.updated', event_id: 'evt_4', sequence: 4 })
+  // Replay response arrives with missed events 2, 3 and overlapping 4
+  second.receive({
+    type: GatewayClientProtocolEvent.SESSION_REPLAY_RESULT,
+    event_id: 'evt_replay_res',
+    request_event_id: replayReq.event_id,
+    events: [
+      { type: 'task.updated', event_id: 'evt_2', sequence: 2 },
+      { type: 'task.permission.requested', event_id: 'evt_3', sequence: 3 },
+      { type: 'task.updated', event_id: 'evt_4', sequence: 4 },
+    ],
+    earliest_sequence: 1,
+    latest_sequence: 4,
+    next_sequence: 4,
+    has_more: false,
+  })
+
+  await secondRecovery
+  assert.deepEqual(received, [
+    { seq: 1, type: 'task.accepted', replayed: false },
+    { seq: 2, type: 'task.updated', replayed: true },
+    { seq: 3, type: 'task.permission.requested', replayed: true },
+    { seq: 4, type: 'task.updated', replayed: true },
+  ])
+  assert.equal(client.lastSequence, 4)
+
+  // Subsequent live events continue dispatching immediately
+  second.receive({ type: 'task.completed', event_id: 'evt_5', sequence: 5 })
+  assert.deepEqual(received.at(-1), { seq: 5, type: 'task.completed', replayed: false })
+})
+
+test('preserves strict ordering across multi-page replay when live events interleave', async t => {
+  const received = []
+  let resolveRecovery
+  const recoveryDone = new Promise(resolve => { resolveRecovery = resolve })
+  const { client, sockets } = createReplaySocketClient({
+    onEvent: (event, metadata) => {
+      received.push({ seq: event.sequence, replayed: Boolean(metadata.replayed) })
+    },
+    onRecovery: recovered => resolveRecovery(recovered),
+  })
+  t.after(() => client.stop())
+
+  client.lastSequence = 1
+  client.start()
+  const socket = sockets[0]
+  socket.open()
+  readyWithReplay(socket, 'evt_ready_mp')
+
+  const page1Req = socket.sent.find(msg => msg.type === GatewayClientProtocolEvent.SESSION_REPLAY)
+  assert.equal(page1Req.after_sequence, 1)
+
+  // Live event 5 arrives while page 1 is in flight
+  socket.receive({ type: 'task.updated', event_id: 'evt_5', sequence: 5 })
+  socket.receive({
+    type: GatewayClientProtocolEvent.SESSION_REPLAY_RESULT,
+    event_id: 'evt_replay_p1',
+    request_event_id: page1Req.event_id,
+    events: [
+      { type: 'task.updated', event_id: 'evt_2', sequence: 2 },
+      { type: 'task.updated', event_id: 'evt_3', sequence: 3 },
+    ],
+    earliest_sequence: 1,
+    latest_sequence: 5,
+    next_sequence: 3,
+    has_more: true,
+  })
+  await new Promise(resolve => setImmediate(resolve))
+
+  const page2Req = socket.sent.filter(msg => msg.type === GatewayClientProtocolEvent.SESSION_REPLAY)[1]
+  assert.equal(page2Req.after_sequence, 3)
+
+  // Live event 6 arrives while page 2 is in flight
+  socket.receive({ type: 'task.completed', event_id: 'evt_6', sequence: 6 })
+  socket.receive({
+    type: GatewayClientProtocolEvent.SESSION_REPLAY_RESULT,
+    event_id: 'evt_replay_p2',
+    request_event_id: page2Req.event_id,
+    events: [
+      { type: 'task.updated', event_id: 'evt_4', sequence: 4 },
+      { type: 'task.updated', event_id: 'evt_5', sequence: 5 },
+    ],
+    earliest_sequence: 1,
+    latest_sequence: 6,
+    next_sequence: 5,
+    has_more: false,
+  })
+
+  await recoveryDone
+  assert.deepEqual(received, [
+    { seq: 2, replayed: true },
+    { seq: 3, replayed: true },
+    { seq: 4, replayed: true },
+    { seq: 5, replayed: true },
+    { seq: 6, replayed: false },
+  ])
+  assert.equal(client.lastSequence, 6)
+})
+
+for (const errorCode of ['sequence_expired', 'replay_unavailable']) {
+  test(`flushes buffered live events when replay fails with ${errorCode}`, async t => {
+    const received = []
+    const statuses = []
+    let resolveDone
+    const done = new Promise(resolve => { resolveDone = resolve })
+    const { client, sockets } = createReplaySocketClient({
+      onEvent: event => received.push(event.sequence),
+      onStatus: status => {
+        statuses.push(status)
+        if (status.state === 'recovery_failed') resolveDone()
+      },
+      onRecovery: () => resolveDone(),
+    })
+    t.after(() => client.stop())
+
+    client.lastSequence = 10
+    client.start()
+    const socket = sockets[0]
+    socket.open()
+    readyWithReplay(socket, `evt_ready_${errorCode}`)
+
+    const replayReq = socket.sent.find(msg => msg.type === GatewayClientProtocolEvent.SESSION_REPLAY)
+    socket.receive({ type: 'task.updated', event_id: 'evt_live_11', sequence: 11 })
+    assert.deepEqual(received, [], 'live event must remain buffered while replay is in flight')
+
+    socket.receive({
+      type: 'error',
+      event_id: 'evt_err',
+      request_event_id: replayReq.event_id,
+      error: { code: errorCode, message: 'replay failed' },
+    })
+
+    await done
+    assert.deepEqual(received, [11])
+    assert.equal(client.lastSequence, 11)
+    socket.receive({ type: 'task.completed', event_id: 'evt_live_12', sequence: 12 })
+    assert.deepEqual(received, [11, 12])
+  })
+}
+
+test('clears buffered live events on mid-replay disconnect and stop without leaking across sockets', async t => {
+  const received = []
+  const { client, sockets } = createReplaySocketClient({
+    reconnect: false,
+    onEvent: event => received.push({ seq: event.sequence, id: event.event_id }),
+  })
+  t.after(() => client.stop())
+
+  client.lastSequence = 1
+  client.start()
+  const first = sockets[0]
+  first.open()
+  readyWithReplay(first, 'evt_ready_disc')
+
+  // Live event buffered during in-flight replay
+  first.receive({ type: 'task.updated', event_id: 'evt_stale_4', sequence: 4 })
+  assert.deepEqual(received, [])
+
+  // Disconnect mid-replay; stale buffered event must NOT flush
+  first.emit('close', { code: 1006 })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(received, [])
+  assert.equal(client.lastSequence, 1)
+
+  // Start fresh connection and stop() mid-replay
+  client.stop()
+  client.start()
+  const second = sockets[1]
+  second.open()
+  readyWithReplay(second, 'evt_ready_stop')
+  second.receive({ type: 'task.updated', event_id: 'evt_stale_5', sequence: 5 })
+  client.stop()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(received, [])
+})
+
+test('overlapping recover() calls on the same socket keep live events buffered until replay completes', async t => {
+  const received = []
+  const { client, sockets } = createReplaySocketClient({
+    onEvent: (event, metadata) => received.push({ seq: event.sequence, replayed: Boolean(metadata.replayed) }),
+  })
+  t.after(() => client.stop())
+
+  client.lastSequence = 1
+  client.start()
+  const socket = sockets[0]
+  socket.open()
+  readyWithReplay(socket, 'evt_ready_overlap')
+
+  // Trigger a second overlapping recover() on the same socket
+  const secondRecover = client.recover()
+  const replayReqs = socket.sent.filter(msg => msg.type === GatewayClientProtocolEvent.SESSION_REPLAY)
+  assert.equal(replayReqs.length, 2)
+
+  socket.receive({ type: 'task.updated', event_id: 'evt_live_4', sequence: 4 })
+  // First replay settles with empty events while second is still in flight
+  socket.receive({
+    type: GatewayClientProtocolEvent.SESSION_REPLAY_RESULT,
+    event_id: 'evt_res_1',
+    request_event_id: replayReqs[0].event_id,
+    events: [],
+    earliest_sequence: 1,
+    latest_sequence: 4,
+    next_sequence: 1,
+    has_more: false,
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  // Live event 4 must STILL be buffered until the second replay completes
+  assert.deepEqual(received, [])
+
+  socket.receive({
+    type: GatewayClientProtocolEvent.SESSION_REPLAY_RESULT,
+    event_id: 'evt_res_2',
+    request_event_id: replayReqs[1].event_id,
+    events: [
+      { type: 'task.updated', event_id: 'evt_2', sequence: 2 },
+      { type: 'task.updated', event_id: 'evt_3', sequence: 3 },
+    ],
+    earliest_sequence: 1,
+    latest_sequence: 4,
+    next_sequence: 3,
+    has_more: false,
+  })
+  await secondRecover
+  assert.deepEqual(received, [
+    { seq: 2, replayed: true },
+    { seq: 3, replayed: true },
+    { seq: 4, replayed: false },
+  ])
+})

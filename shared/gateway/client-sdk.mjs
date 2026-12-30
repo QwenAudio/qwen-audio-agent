@@ -128,6 +128,7 @@ export class GatewayClient {
     this.handshakeTimer = null
     this.pending = new Map()
     this.lastSequence = 0
+    this.activeReplay = null
   }
 
   start() {
@@ -143,6 +144,7 @@ export class GatewayClient {
     clearTimeout(this.reconnectTimer)
     this.reconnectTimer = null
     this.#clearConnectionTimers()
+    this.#clearReplayState()
     this.#rejectPending('client_stopped', 'Gateway Client stopped')
     const socket = this.socket
     this.socket = null
@@ -230,6 +232,7 @@ export class GatewayClient {
   async recover() {
     const recovered = { events: [], tasks: [], messages: [] }
     if (this.supports(GatewayClientCapability.SESSION_REPLAY) && this.lastSequence > 0) {
+      const replay = this.#beginReplay(this.socket)
       try {
         let cursor = this.lastSequence
         let hasMore = true
@@ -238,6 +241,7 @@ export class GatewayClient {
             after_sequence: cursor,
             limit: 200,
           })
+          if (this.stopped || this.socket !== replay.socket) break
           for (const event of page.events || []) this.#dispatch(event, { replayed: true })
           recovered.events.push(...(page.events || []))
           cursor = page.next_sequence
@@ -248,6 +252,8 @@ export class GatewayClient {
           throw error
         }
         this.lastSequence = 0
+      } finally {
+        this.#finishReplay(replay)
       }
     }
     if (this.supports(GatewayClientCapability.TASK_COMMANDS)) {
@@ -331,6 +337,7 @@ export class GatewayClient {
     addSocketListener(socket, 'close', eventOrCode => {
       if (this.socket !== socket) return
       this.#clearConnectionTimers()
+      this.#clearReplayState()
       this.socket = null
       this.ready = false
       this.negotiatedCapabilities = []
@@ -385,6 +392,7 @@ export class GatewayClient {
       code: `${phase}_timeout`,
     })
     this.#clearConnectionTimers()
+    this.#clearReplayState()
     this.socket = null
     this.ready = false
     this.negotiatedCapabilities = []
@@ -436,11 +444,44 @@ export class GatewayClient {
       } else pending.resolve(event)
       return
     }
-    this.#dispatch(
-      event.type === 'error' && event.error && !event.message
-        ? { ...event, message: event.error.message }
-        : event,
-    )
+    const normalized = event.type === 'error' && event.error && !event.message
+      ? { ...event, message: event.error.message }
+      : event
+    if (
+      this.activeReplay
+      && this.activeReplay.socket === this.socket
+      && Number.isInteger(normalized.sequence)
+    ) {
+      this.activeReplay.buffered.push(normalized)
+      return
+    }
+    this.#dispatch(normalized)
+  }
+
+  #beginReplay(socket) {
+    if (this.activeReplay?.socket === socket) {
+      this.activeReplay.depth += 1
+      return this.activeReplay
+    }
+    const replay = { socket, depth: 1, buffered: [] }
+    this.activeReplay = replay
+    return replay
+  }
+
+  #finishReplay(replay) {
+    if (this.activeReplay !== replay) return
+    replay.depth -= 1
+    if (replay.depth > 0) return
+    this.activeReplay = null
+    if (this.stopped || this.socket !== replay.socket) return
+    for (const event of replay.buffered) {
+      if (this.stopped || this.socket !== replay.socket) break
+      this.#dispatch(event)
+    }
+  }
+
+  #clearReplayState() {
+    this.activeReplay = null
   }
 
   #dispatch(event, metadata = {}) {

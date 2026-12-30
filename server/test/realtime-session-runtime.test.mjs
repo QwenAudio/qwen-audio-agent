@@ -9,6 +9,7 @@ import { RealtimeFrontend, REALTIME_PROVIDERS } from '../src/voice/realtime-prov
 import { SessionObservers } from '../src/voice/session-observers.mjs'
 import { InputAssetRegistry } from '../src/voice/input-asset-registry.mjs'
 import { createTaskAnnouncementRuntime } from '../src/voice/announcement/task-announcement-runtime.mjs'
+import { buildRecentConversationContext } from '../src/conversation/frontend-agent-context.mjs'
 import { ConversationSync } from '../src/conversation/conversation-sync.mjs'
 import { TaskManager } from '../src/task/task-manager.mjs'
 import { TaskOperations } from '../src/orchestration/task-operations.mjs'
@@ -288,10 +289,11 @@ test('native automatic text input goes to the frontend and creates work only on 
   await until(() => f.inputs.length === 1)
   assert.equal(f.nativeUpdates.length, 0, 'no null-ID state update on connection')
   assert.equal(h.runs.size, 0, 'text input must not also create a local task')
-  assert.equal(inputPartRef(f.inputs[0].parts[1]), 'input_1')
+  const ref = inputPartRef(f.inputs[0].parts[1])
+  assert.match(ref, /^input_[1-9]\d*$/u)
   const delegate = { type: 'delegation.created', eventId: 'request-1', delegationId: 'cloud-1',
     providerSessionId: 'session-1', input: { objective: '描述附件',
-      instruction: '描述附件\n<input_parts>[{"type":"file","id":"input_1"}]</input_parts>' } }
+      instruction: `描述附件\n<input_parts>[{"type":"file","id":"${ref}"}]</input_parts>` } }
   f.emit(delegate)
   f.emit(delegate)
   await until(() => h.runs.size === 1)
@@ -1836,6 +1838,27 @@ test('content-safety reconnect recovers frontend context without rerunning backe
   assert.equal(h.manager.get(task.id).status, 'running')
   assert.ok(h.events.some(event => event.reason === 'provider_content_safety'))
   assert.ok(h.events.some(event => event.message?.includes('已自动恢复')))
+})
+
+test('restored context offers only live attachments and preserves the original history', async t => {
+  const inputAssets = new InputAssetRegistry()
+  const h = harness(t, { inputAssets })
+  const { ownerId, sessionId } = h
+  const parts = inputAssets.registerParts({ ownerId, sessionId, parts: [
+    { type: 'file', mime: 'text/plain', filename: 'two.txt', url: 'data:text/plain;base64,Yg==' },
+  ] })
+  const inputs = inputAssets.metadataForParts(parts)
+  const old = { ref: 'input_1', type: 'file', filename: 'one.txt', label: '@one.txt' }
+  h.conversationSync.restore({ ownerId, sessionId, messages: [
+    { id: 'u1', role: 'user', source: 'text-user', content: 'earlier file', inputs: [old] },
+    { id: 'u2', role: 'user', source: 'text-user', content: 'current file', inputs },
+  ] })
+  const frontend = await h.connect()
+  const recent = buildRecentConversationContext(frontend.initialContext.recentMessages)
+  assert.match(recent, /earlier file.*已失效.*one\.txt/u)
+  assert.doesNotMatch(recent, /earlier file.*可引用输入/u)
+  assert.ok(recent.includes(`可引用输入：${inputs[0].ref} · @two.txt`))
+  assert.deepEqual(h.conversationSync.list(h)[0].inputs, [old])
 })
 
 test('rejected restoration quarantines only replay context and stops repeated reconnects', async t => {

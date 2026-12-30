@@ -769,14 +769,13 @@ test('an explicit historical attachment reference never borrows a newer turn att
   const h = harness(t)
   const [historical] = h.assets.registerParts({ ...identity, turnId: 'old-turn', parts: [image('history.png', 'YQ==')] })
   const [current] = h.assets.registerParts({ ...identity, turnId: h.turn.turnId, parts: [image('current.png', 'Yg==')] })
-  assert.equal(inputPartRef(historical), 'input_1')
-  assert.equal(inputPartRef(current), 'input_2')
+  assert.notEqual(inputPartRef(historical), inputPartRef(current))
   h.delegate({ input: taskText('Build a local preview', frontendInputProjection([
     { type: 'text', text: 'Describe the earlier image' }, historical,
   ])) })
   await tick()
   const parts = h.runs.get(h.task().id).input.inputParts
-  assert.deepEqual(parts.map(inputPartRef), ['input_1'])
+  assert.deepEqual(parts.map(inputPartRef), [inputPartRef(historical)])
   assert.equal(parts[0].filename, 'history.png')
 })
 
@@ -889,7 +888,7 @@ test('typed attachments use this turn registered refs and cannot overwrite the r
   const input = h.runs.get(task.id).input
   assert.deepEqual(input.inputParts.map(part => part.filename), ['current.png'])
   assert.match(input.instruction, /Describe this image/u)
-  assert.match(input.instruction, /input_2/u)
+  assert.ok(input.instruction.includes(`"${inputPartRef(parts[1])}"`))
 })
 
 test('typed attachment-only input requests clarification instead of inventing a task', async t => {

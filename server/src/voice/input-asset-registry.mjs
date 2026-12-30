@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import {
   inputFileParts,
   inputPartLabel,
@@ -66,7 +66,9 @@ export class InputAssetRegistry {
       state = {
         assets: new Map(),
         byFingerprint: new Map(),
-        nextRef: 1,
+        // Journal metadata outlives this cache. Start each generation in a
+        // fresh numeric range above legacy counters, keeping the input_N format.
+        nextRef: (1n << 64n) + randomBytes(8).readBigUInt64BE(),
         totalBytes: 0,
         lastAccessedAt: Date.now(),
       }
@@ -78,6 +80,11 @@ export class InputAssetRegistry {
 
   peek(ownerId, sessionId) {
     return this.sessions.get(sessionKey(ownerId, sessionId)) || null
+  }
+
+  availableRefs({ ownerId, sessionId }) {
+    this.prune()
+    return new Set(this.peek(ownerId, sessionId)?.assets.keys())
   }
 
   prune(now = Date.now()) {
@@ -137,12 +144,12 @@ export class InputAssetRegistry {
     if (!Array.isArray(refs) || !refs.length) return []
     this.prune()
     const state = this.peek(ownerId, sessionId)
-    if (!state) throw new Error('引用的输入已经失效')
+    if (!state) throw new Error('引用的输入已经失效，请重新提供附件')
     state.lastAccessedAt = Date.now()
     const unique = [...new Set(refs.map(ref => String(ref || '').trim()).filter(Boolean))]
     return unique.map(ref => {
       const asset = state.assets.get(ref)
-      if (!asset) throw new Error(`找不到或无权访问输入引用：${ref}`)
+      if (!asset) throw new Error(`找不到或无权访问输入引用：${ref}，请重新提供附件`)
       asset.lastAccessedAt = Date.now()
       return clonePart(asset.part)
     })

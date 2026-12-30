@@ -114,6 +114,7 @@ const MOCK_BROWSER_APIS = String.raw`
       const message = JSON.parse(raw)
       state.socketMessages += 1
       document.documentElement.dataset.lastSocketMessage = message.type
+      if (['input.mute', 'input.unmute'].includes(message.type)) update('inputControl', message.type)
       if (message.type === 'input.message') {
         if (location.search.includes('send-failure') && !this.failedInput) {
           this.failedInput = true
@@ -299,6 +300,7 @@ const MOCK_BROWSER_APIS = String.raw`
 
   let trackNumber = 0
   let usbConnected = true
+  let usbBusy = false
   const mediaDevices = eventListeners({
     async enumerateDevices() {
       return [
@@ -317,6 +319,7 @@ const MOCK_BROWSER_APIS = String.raw`
       }
       const deviceId = audio.deviceId?.exact || 'internal'
       if (deviceId === 'usb' && !usbConnected) throw new DOMException('Disconnected', 'OverconstrainedError')
+      if (deviceId === 'usb' && usbBusy) throw new DOMException('Busy', 'NotReadableError')
       update('capturedInput', deviceId)
       trackNumber += 1
       const track = eventListeners({
@@ -393,6 +396,7 @@ const MOCK_BROWSER_APIS = String.raw`
     }
   }
   window.browserSmoke = {
+    setUsbBusy(busy) { usbBusy = busy },
     setUsbConnected(connected) {
       usbConnected = connected
       mediaDevices.emit('devicechange')
@@ -1008,6 +1012,13 @@ async function testMicrophonePicker(context, diagnostics) {
   await picker.selectOption({ label: '系统默认' })
   await waitForAttribute(page, 'data-captured-input', id => id === 'internal')
   assert.equal(await page.locator('html').getAttribute('data-track-stops'), '3')
+  await waitForAttribute(page, 'data-input-control', event => event === 'input.unmute')
+  await page.evaluate(() => window.browserSmoke.setUsbBusy(true))
+  await picker.selectOption({ label: 'USB Mic' })
+  await page.getByText('正在切换麦克风', { exact: true }).waitFor()
+  assert.equal(await page.locator('html').getAttribute('data-input-control'), 'input.mute')
+  await picker.selectOption({ label: '系统默认' })
+  await waitForAttribute(page, 'data-input-control', event => event === 'input.unmute')
   assert.equal(await page.locator('html').getAttribute('data-socket-connections'), '1')
   await finishPage(page, diagnostics)
 

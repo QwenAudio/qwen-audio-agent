@@ -293,6 +293,8 @@ export default function useRealtimeVoice({
   )].sort().join(',')
   const enabledRef = useRef(enabled)
   const inputReadyRef = useRef(false)
+  const microphoneDeviceRef = useRef(microphoneDeviceId)
+  const captureRef = useRef(null)
   const outputMutedRef = useRef(outputMuted)
   const mutedPlaybackResponses = useRef(new Set())
   const manualInputPendingRef = useRef(false)
@@ -924,6 +926,11 @@ export default function useRealtimeVoice({
   }, [sessionId])
 
   useEffect(() => {
+    microphoneDeviceRef.current = microphoneDeviceId
+    captureRef.current?.restart('device-selection')
+  }, [microphoneDeviceId])
+
+  useEffect(() => {
     if (!enabled || suspended) {
       inputReadyRef.current = false
       setActiveMicrophone(null)
@@ -982,7 +989,7 @@ export default function useRealtimeVoice({
         if (!context) throw unsupportedInput(t('无法初始化实时语音播放'))
         if (context.state === 'suspended') await context.resume()
         if (!isCurrent()) return
-        const media = await getMicrophoneStream(navigator.mediaDevices, microphoneDeviceId, isCurrent)
+        const media = await getMicrophoneStream(navigator.mediaDevices, microphoneDeviceRef.current, isCurrent)
         if (!isCurrent()) {
           media.getTracks().forEach(track => track.stop())
           return
@@ -1089,6 +1096,7 @@ export default function useRealtimeVoice({
       },
       onFatalError: failInput,
     })
+    captureRef.current = capture
     capture.start()
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible' && !inputReadyRef.current) {
@@ -1102,13 +1110,13 @@ export default function useRealtimeVoice({
       document.removeEventListener('visibilitychange', handleVisibilityChange)
       inputReadyRef.current = false
       setActiveMicrophone(null)
+      captureRef.current = null
       capture.stop()
     }
   }, [
     activateAudio,
     enabled,
     inputOnlyMute,
-    microphoneDeviceId,
     sendSocketEvent,
     sessionId,
     suspended,

@@ -17,6 +17,8 @@
 - [X-Omni 示例](docs/scenarios/x-omni.zh.md) 现在要求通过 `QWEN_AUDIO_REALTIME_MODEL` 显式指定视觉模型。
 - 构建依赖 `tar` 升级到 8.2.3，并增加 `node-gyp` 解压兼容性测试。
 
+- 修复文本 CLI 在 Gateway 握手期间断开却以成功状态退出、连接后断开仍持续等待键盘输入的问题。意外断线会提示错误并返回非零退出码。
+
 ## 2.3.0
 
 ### 新增功能

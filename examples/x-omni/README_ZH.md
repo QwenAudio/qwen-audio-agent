@@ -24,11 +24,12 @@ Qwen3.5 Omni 是默认配置，而非客户端架构的限定。面壁 MiniCPM-o
 | 面壁 MiniCPM-o 4.5 | 使用 `mode=video` 时支持 | 当前公开 Realtime 接口不支持 | 有协议与浏览器自动化测试；实际部署的推理效果需另行验证 |
 | 其他 Omni 服务 | 需要支持图像缓冲输入的 Gateway 适配器 | 需要结构化工具调用、主动触发回复及对应视觉读取器 | 不作已验证声明 |
 
-MiniCPM-o 当前适配接口未提供结构化工具调用与主动触发回复能力，因此示例会禁用
+MiniCPM-o 4.5 适配器未提供结构化工具调用与主动触发回复能力，因此示例会禁用
 文字输入、按需识图和观察控件，不模拟这些能力，也不会自动回退到云端服务。
 详见 [MiniCPM-o 接入指南](../../docs/voice-frontends/minicpm-o.zh.md)。
 
-Qwen 配置支持 `qwen3.5-omni-plus-realtime`（默认）和
+X-Omni 要求通过 `QWEN_AUDIO_REALTIME_MODEL` 显式指定视觉模型。
+Qwen 配置支持 `qwen3.5-omni-plus-realtime`（模板预填）和
 `qwen3.5-omni-flash-realtime`。Flash 使用同一适配器；此处记录的真实服务验证针对 Plus。
 
 ## 快速开始
@@ -87,7 +88,8 @@ WebRTC 已覆盖合成媒体与模拟模型的真实浏览器测试；不代表�
 再将 `.env.local` 中的前台配置替换为：
 
 ```dotenv
-QWEN_AUDIO_REALTIME_PROVIDER=minicpm-o
+QWEN_AUDIO_REALTIME_PROVIDER=modelbest
+QWEN_AUDIO_REALTIME_MODEL=openbmb/MiniCPM-o-4_5
 QWEN_AUDIO_REALTIME_URL=ws://127.0.0.1:8006/v1/realtime?mode=video
 AGENT_PROTOCOL=none
 QWEN_AUDIO_REALTIME_API_KEY=

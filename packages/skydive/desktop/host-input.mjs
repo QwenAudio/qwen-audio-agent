@@ -13,13 +13,11 @@ export function createHostInput({ BrowserWindow, screen, ipcMain, post, onOverla
   let closed = false, epoch = 0, seq = 0
   let work = Promise.resolve()
   let overlay, loading, rendering, expiry
-  let pointerVisible = false, marks = []
+  let marks = []
 
-  const input = createInput(post, event => {
-    if (!overlay.isVisible()) overlay.showInactive()
-    overlay.webContents.send('pointer', event)
-    pointerVisible = true
-  }, () => screen.getCursorScreenPoint(), owner)
+  // Only explicit annotations use the overlay. Native input stays visible
+  // through the system cursor without painting a second cursor into captures.
+  const input = createInput(post, undefined, undefined, owner)
 
   function replaceMarks(next, reason, requestId, source = 'system', durationSeconds = 0) {
     const before = markCounts(marks)
@@ -31,7 +29,7 @@ export function createHostInput({ BrowserWindow, screen, ipcMain, post, onOverla
   }
 
   function hideIfEmpty() {
-    if (!marks.length && !pointerVisible) overlay?.hide()
+    if (!marks.length) overlay?.hide()
   }
 
   function scheduleExpiry() {
@@ -72,7 +70,6 @@ export function createHostInput({ BrowserWindow, screen, ipcMain, post, onOverla
     screen.off('display-metrics-changed', displayChanged)
     ipcMain.off('ink-rendered', rendered)
     clearTimeout(expiry)
-    pointerVisible = false
     rendering?.reject(Error('Overlay closed'))
     loading?.reject(Error('Overlay closed'))
     replaceMarks([], reason)
@@ -145,10 +142,7 @@ export function createHostInput({ BrowserWindow, screen, ipcMain, post, onOverla
     const result = work.then(async () => {
       if (!valid()) throw Error('Session changed')
       if (action.op === 'clear_annotations') return clearMarks('explicit_clear', id, source)
-      if (inkOps.has(action.op) || ['move', 'click', 'drag'].includes(action.op)
-        || (action.op === 'scroll' && (action.x != null || action.y != null))) {
-        await ensureOverlay()
-      }
+      if (inkOps.has(action.op)) await ensureOverlay()
       if (!valid()) throw Error('Session changed')
       const display = screen.getPrimaryDisplay()
       if (!view || display.id !== view.display || display.size.width !== view.w || display.size.height !== view.h) {
@@ -161,14 +155,10 @@ export function createHostInput({ BrowserWindow, screen, ipcMain, post, onOverla
     return result
   }
 
-  function release(keepPointer = false) {
+  function release() {
     epoch++
     rendering?.reject(Error('Session changed'))
     input.release()
-    if (keepPointer || !pointerVisible) return
-    pointerVisible = false
-    overlay.webContents.send('pointer', { kind: 'clear' })
-    hideIfEmpty()
   }
 
   return {
@@ -180,7 +170,7 @@ export function createHostInput({ BrowserWindow, screen, ipcMain, post, onOverla
     close(reason = 'host_closed') {
       if (closed) return
       closed = true
-      try { release(true) } finally { disposeOverlay(reason) }
+      try { release() } finally { disposeOverlay(reason) }
     },
   }
 }

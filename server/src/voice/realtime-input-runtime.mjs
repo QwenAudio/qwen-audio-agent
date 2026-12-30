@@ -283,7 +283,7 @@ export class RealtimeInputRuntime {
     })
   }
 
-  submit(event) {
+  submit(event, { localOnly = false } = {}) {
     if (this.getFrontend()?.modelCapabilities?.textInput === false) {
       this.send({ type: GatewayServerEvent.ERROR, message: '当前模型仅支持语音输入，请使用麦克风。' })
       return
@@ -352,6 +352,11 @@ export class RealtimeInputRuntime {
       content: display,
       turnId: inputTurnId,
     })
+    if (localOnly) {
+      this.turns.finishManualResponse(inputContext)
+      this.send({ type: GatewayServerEvent.VOICE_STATE, state: 'idle', turnId: inputTurnId, origin: 'model' })
+      return
+    }
     this.ensureFrontend()
       .then(() => this.submitUserInput(parts, inputContext))
       .then(outcome => {

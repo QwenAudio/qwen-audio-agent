@@ -12,6 +12,9 @@ const directory = fileURLToPath(new URL('.', import.meta.url))
 
 export async function startXOmni({ port = 18_890, host = '127.0.0.1', envFile = `${directory}.env.local`, transport = 'websocket' } = {}) {
   if (envFile && existsSync(envFile)) process.loadEnvFile(envFile)
+  if (!process.env.QWEN_AUDIO_REALTIME_MODEL?.trim()) {
+    throw new Error('X-Omni requires a visual model. Set QWEN_AUDIO_REALTIME_MODEL in examples/x-omni/.env.local.')
+  }
   // Isolated state: never read/write a running desktop's conversation or config.
   process.env.QWAUDIO_CONFIG_DIR ||= `${directory}.runtime`
   process.env.QWEN_AUDIO_AGENT_RUNTIME_ROOT ||= directory
@@ -19,7 +22,6 @@ export async function startXOmni({ port = 18_890, host = '127.0.0.1', envFile = 
   process.env.QWEN_AUDIO_AGENT_ASSISTANT_PROFILE_PATH ||= fileURLToPath(new URL('../../config/frontend-agent/ASSISTANT.md', import.meta.url))
   process.env.AGENT_PROTOCOL ||= 'none'
   process.env.QWEN_AUDIO_REALTIME_PROVIDER ||= 'dashscope'
-  process.env.QWEN_AUDIO_REALTIME_MODEL ||= 'qwen3.5-omni-plus-realtime'
   // Use the same configured adapter/profile as the Gateway; never assume that
   // every multimodal service implements tool calls or manual text responses.
   const { resolveRealtimeProvider } = await import('../../server/src/voice/providers/registry.mjs')

@@ -237,7 +237,13 @@ export function createRealtimeSessionRuntime({
       }),
       getFrontend: () => realtimeSession?.frontend,
       deliveryRuntime: agentDeliveries,
-      updateContext: () => realtimeSession.updateAgentContext(getAgentContext()),
+      updateContext: () => {
+        // Connected backends already advertise both reply tools. Without a
+        // configured backend, only an outstanding request can expose them.
+        if (backendAvailability?.snapshot()?.configured === false) {
+          realtimeSession.updateAgentContext(getAgentContext())
+        }
+      },
       cancelPermission: id => presentationRuntime.cancelPermission(id),
       taskAnnouncementFactory,
       config,
@@ -374,8 +380,21 @@ export function createRealtimeSessionRuntime({
   visualInput = new VisualInputBuffer({
     onFrame: image => realtimeSession.appendImage(image),
   })
-  // The host chooses the interaction for this connection. The shared voice
-  // runtime retains ownership of playback, transport and ordinary task delivery.
+  // An interaction can own input instead of the conversational frontend.
+  // The host still enforces access, mute and sleep before routing any audio.
+  const ensureConversation = () => interaction?.inputRoute ? Promise.resolve() : realtimeSession.ensure()
+  const submitInput = event => inputs.submit(event, { localOnly: Boolean(interaction?.inputRoute) })
+  const switchInputRoute = () => {
+    turns.endSpeech()
+    turns.advanceBoundary()
+    emit({ type: GatewayServerEvent.PLAYBACK_CLEAR, reason: 'input_route_changed' })
+    if (interaction?.inputRoute) {
+      realtimeSession.cancelResponse()
+      realtimeSession.close({ notifyDisconnected: true })
+    } else if (!sleeping && (inputEnabled || outputEnabled)) {
+      ensureConversation().catch(reportFrontendError)
+    }
+  }
   const connectInteraction = () => {
     if (!createInteraction) return
     interaction = createInteraction({
@@ -388,9 +407,13 @@ export function createRealtimeSessionRuntime({
       appendContext: text => agentDeliveries.deliver({
         mode: 'context', origin: 'agent', text, presentation: { contextTiming: 'immediate' },
       }),
-      modeChanged: () => {
+      onInputReady: ({ provider, inputSampleRate }) => {
+        emit({ type: GatewayServerEvent.VOICE_READY, provider, inputSampleRate })
+      },
+      modeChanged: ({ routeChanged } = {}) => {
         if (closed) return
         clearVisualInput()
+        if (routeChanged) switchInputRoute()
         realtimeSession.updateAgentContext(getAgentContext())
         if (!interaction?.active) {
           taskCoordinator.announcePendingPermissions()
@@ -407,6 +430,7 @@ export function createRealtimeSessionRuntime({
       onError: error => emit({ type: GatewayServerEvent.ERROR, message: error.message }),
       onSettled: () => sleepController?.recordActivity(),
     })
+    if (interaction?.inputRoute) realtimeSession.close()
   }
   const applyInputSuspension = status => {
     if (closed) return
@@ -487,7 +511,7 @@ export function createRealtimeSessionRuntime({
         })
       })
     : () => {}
-  // Full duplex: only a turn that began after the Gateway asked answers a request.
+  // Only structured backend input requires a later turn on full-duplex frontends.
   const answersRequest = (turnId, requestId) => (
     !realtimeSession.frontend?.capabilities?.concurrentVoicePlayback
     || turns.beganAfterRequest(turnId, requestId)
@@ -681,8 +705,9 @@ export function createRealtimeSessionRuntime({
       emit(event)
     },
     getFrontend: () => realtimeSession.frontend,
-    ensureFrontend: () => realtimeSession.ensure(),
+    ensureFrontend: ensureConversation,
     submitUserInput: async (parts, context) => {
+      if (interaction?.inputRoute) return
       const frontend = realtimeSession.frontend
       if (!frontend?.capabilities?.nativeDelegation || frontend.capabilities.automaticUserResponses) {
         return frontend.sendUserInput(parts, context)
@@ -1046,7 +1071,7 @@ export function createRealtimeSessionRuntime({
     presenceController.wake()
     sleepController.wake()
     if (realtimeSession.provider()?.capabilities?.inputMuteOnSleep && (inputEnabled || outputEnabled)) {
-      realtimeSession.ensure().catch(reportFrontendError)
+      ensureConversation().catch(reportFrontendError)
     }
     emit({
       type: GatewayServerEvent.VOICE_SLEEP,
@@ -1112,7 +1137,7 @@ export function createRealtimeSessionRuntime({
       realtimeSession.detach({ clearAudio: false })
     }
     const reconnecting = hasUpstreamSession && (inputEnabled || outputEnabled)
-    if (reconnecting) realtimeSession.ensure().catch(reportFrontendError)
+    if (reconnecting) ensureConversation().catch(reportFrontendError)
     return {
       voice: nextVoice,
       changed: true,
@@ -1253,7 +1278,7 @@ export function createRealtimeSessionRuntime({
           else requestExplicitSleep()
         } else if (inputEnabled || outputEnabled) {
           syncProviderInputMute()
-          realtimeSession.ensure().catch(reportFrontendError)
+          ensureConversation().catch(reportFrontendError)
         }
       }).catch(reportFrontendError)
     } else if (event.type === GatewayClientEvent.UNMUTE) {
@@ -1265,7 +1290,7 @@ export function createRealtimeSessionRuntime({
         activateVoiceClient()
       }
       syncProviderInputMute(false)
-      realtimeSession.ensure()
+      ensureConversation()
         .then(() => {
           taskCoordinator.announcePendingPermissions()
           taskCoordinator.announcePendingInputs()
@@ -1286,7 +1311,7 @@ export function createRealtimeSessionRuntime({
       if (sleeping) {
         return
       }
-      realtimeSession.ensure()
+      ensureConversation()
         .then(() => {
           taskCoordinator.announcePendingPermissions()
           taskCoordinator.announcePendingInputs()
@@ -1306,6 +1331,7 @@ export function createRealtimeSessionRuntime({
       ) {
         return
       }
+      if (interaction?.inputRoute) return interaction.inputRoute.appendAudio(event.audio)
       realtimeSession.appendAudio(event.audio)
       observeSessionAudio({
         type: 'chunk',
@@ -1348,7 +1374,7 @@ export function createRealtimeSessionRuntime({
         return
       }
       sleepController.recordActivity()
-      inputs.submit(event)
+      submitInput(event)
     } else if (event.type === GatewayClientEvent.INTERRUPT) {
       sleepController.recordActivity()
       turns.advanceBoundary()
@@ -1495,7 +1521,7 @@ export function createRealtimeSessionRuntime({
       if (closed || sleeping || waking) throw new Error('Frontend session is unavailable')
       if (inputCollecting) throw new Error('External input is not ready')
       sleepController.recordActivity()
-      inputs.submit({ parts })
+      submitInput({ parts })
     },
     setAssistantProfile(profile) {
       if (closed) return

@@ -90,7 +90,22 @@ export const frontendToolRegistry = new FrontendToolRegistry(
   toolOrder.map(name => entriesByName.get(name)),
 )
 
-export const TOOLS = frontendToolRegistry.definitions()
+// A session may accept tools only at connection time. Advertise the permission
+// schema up front. ToolCallHandler independently checks for a pending request
+// or an existing receipt when it dispatches a call.
+function modelToolDefinitions(context = {}) {
+  const frontend = context.frontend || {}
+  if (frontend.backendConfigured === false) return frontendToolRegistry.definitions(context)
+  return frontendToolRegistry.definitions({
+    ...context,
+    frontend: {
+      ...frontend,
+      capabilities: [...(frontend.capabilities || []), PERMISSION_RESPONSE_CAPABILITY],
+    },
+  })
+}
+
+export const TOOLS = modelToolDefinitions()
 
 const computerUseDescription = '后台可以通过 Computer Use 查看当前应用或浏览器窗口，并实际点击、按键或输入。用户让你在刚打开的页面上操作时，提交实际操作的目标和对应页面。'
 
@@ -127,7 +142,7 @@ export function frontendTools(agentContext = {}) {
   const spawnThinkingDescription = desktopActions
     ? `${customDescription || spawnThinkingTool.function.description} ${computerUseDescription}`
     : customDescription
-  const tools = frontendToolRegistry.definitions(agentContext).map(tool => {
+  const tools = modelToolDefinitions(agentContext).map(tool => {
     if (tool === spawnThinkingTool && spawnThinkingDescription) {
       return withSpawnThinkingDescription(spawnThinkingDescription)
     }

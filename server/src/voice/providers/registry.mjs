@@ -13,6 +13,7 @@ import { googleLiveProvider } from './google-live.mjs'
 import { doubaoSeeduplexProvider } from './doubao-seeduplex.mjs'
 import { doubaoSeedRealtimeProvider } from './doubao-seed-realtime.mjs'
 import { s2sProvider } from './s2s.mjs'
+import { miniCpm55Provider } from './minicpm-o-55.mjs'
 import { miniCpmOProvider } from './minicpm-o.mjs'
 import { stepfunProvider } from './stepfun.mjs'
 import { RealtimeProviderRegistry } from './provider-registry.mjs'
@@ -57,6 +58,7 @@ export const defaultRealtimeProviderRegistry = new BuiltinRealtimeProviderRegist
     doubaoSeedRealtimeProvider,
     s2sProvider,
     miniCpmOProvider,
+    miniCpm55Provider,
   ],
 })
 
@@ -141,6 +143,8 @@ export const REALTIME_PROVIDERS = Object.freeze({
   'speech-to-speech': s2sProvider,
   qwen: dashscopeProvider,
   s2s: s2sProvider,
+  modelbest: miniCpmOProvider,
+  'minicpm-o-55': miniCpm55Provider,
   'minicpm-o': miniCpmOProvider,
   minicpmo: miniCpmOProvider,
 })

@@ -62,6 +62,7 @@ export function desktopGatewayEnvironment({
   // Wake-word capture and inference belong to the Desktop Client. Do not leak
   // that client preference or its model path into the Gateway child process.
   delete merged.QWEN_AUDIO_WAKE_WORD_ENABLED
+  delete merged.QWEN_AUDIO_WAKE_WORD
   delete merged.QWEN_AUDIO_WAKE_WORD_MODEL_DIR
   return {
     ...merged,

@@ -4,6 +4,7 @@ import {
   createWriteStream,
   existsSync,
   mkdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -13,6 +14,13 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import tar from 'tar-stream'
 import unbzip2 from 'unbzip2-stream'
+import {
+  compileWakeWords,
+  DEFAULT_WAKE_WORD_LINE,
+  parseLexiconFile,
+  parseTokensFile,
+  validateWakeWordSetting,
+} from './keywords.mjs'
 
 export const WAKE_WORD_MODEL_NAME = 'sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20'
 export const WAKE_WORD_MODEL_URL = `https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/${WAKE_WORD_MODEL_NAME}.tar.bz2`
@@ -24,6 +32,7 @@ export const WAKE_WORD_MODEL_FILES = Object.freeze({
   joiner: 'joiner-epoch-13-avg-2-chunk-8-left-64.int8.onnx',
   tokens: 'tokens.txt',
   keywords: 'keywords.txt',
+  lexicon: 'en.phone',
 })
 
 const ARCHIVE_FILES = new Set([
@@ -31,8 +40,17 @@ const ARCHIVE_FILES = new Set([
   WAKE_WORD_MODEL_FILES.decoder,
   WAKE_WORD_MODEL_FILES.joiner,
   WAKE_WORD_MODEL_FILES.tokens,
+  WAKE_WORD_MODEL_FILES.lexicon,
 ])
-const REQUIRED_FILES = new Set(Object.values(WAKE_WORD_MODEL_FILES))
+// Existing cached installs may predate en.phone extraction; keep them usable
+// for Chinese/pinyin/token wake words without forcing a re-download.
+const REQUIRED_FILES = new Set([
+  WAKE_WORD_MODEL_FILES.encoder,
+  WAKE_WORD_MODEL_FILES.decoder,
+  WAKE_WORD_MODEL_FILES.joiner,
+  WAKE_WORD_MODEL_FILES.tokens,
+  WAKE_WORD_MODEL_FILES.keywords,
+])
 const preparations = new Map()
 
 function complete(directory) {
@@ -92,7 +110,7 @@ async function prepare(directory, { fetchImpl }) {
     await extractSelected(archivePath, stagingDirectory)
     writeFileSync(
       resolve(stagingDirectory, WAKE_WORD_MODEL_FILES.keywords),
-      'n ǐ h ǎo q iān w èn @你好千问\n',
+      `${DEFAULT_WAKE_WORD_LINE}\n`,
       { encoding: 'utf8', mode: 0o600 },
     )
     if (!complete(stagingDirectory)) {
@@ -105,6 +123,29 @@ async function prepare(directory, { fetchImpl }) {
     rmSync(archivePath, { force: true })
     rmSync(stagingDirectory, { recursive: true, force: true })
   }
+}
+
+export function readWakeWordModelAssets(directory) {
+  const target = resolve(directory, WAKE_WORD_MODEL_NAME)
+  const tokensPath = resolve(target, WAKE_WORD_MODEL_FILES.tokens)
+  if (!existsSync(tokensPath)) return null
+  const lexiconPath = resolve(target, WAKE_WORD_MODEL_FILES.lexicon)
+  return {
+    modelDirectory: target,
+    tokens: parseTokensFile(readFileSync(tokensPath, 'utf8')),
+    lexicon: existsSync(lexiconPath)
+      ? parseLexiconFile(readFileSync(lexiconPath, 'utf8'))
+      : null,
+  }
+}
+
+export function validateWakeWordForModel(directory, value) {
+  const assets = readWakeWordModelAssets(directory)
+  if (!assets) return validateWakeWordSetting(value)
+  return compileWakeWords(value, {
+    tokens: assets.tokens,
+    lexicon: assets.lexicon,
+  }).normalized
 }
 
 export function ensureWakeWordModel(directory, {

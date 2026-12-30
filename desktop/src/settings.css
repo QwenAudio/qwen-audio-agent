@@ -661,14 +661,16 @@ select {
 .service-url-row,
 .backend-url-row,
 .backend-credential-row,
-.node-path-row {
+.node-path-row,
+.wake-word-row {
   align-items: start;
 }
 
 .service-url-row > label,
 .backend-url-row > label,
 .backend-credential-row > label,
-.node-path-row > label {
+.node-path-row > label,
+.wake-word-row > label {
   padding-top: 10px;
 }
 

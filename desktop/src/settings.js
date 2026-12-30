@@ -44,6 +44,9 @@ const resetMicToggleShortcut = document.querySelector(
   '#reset-mic-toggle-shortcut',
 )
 const wakeWordEnabled = document.querySelector('#wake-word-enabled')
+const wakeWord = document.querySelector('#wake-word')
+const resetWakeWord = document.querySelector('#reset-wake-word')
+const wakeWordHint = document.querySelector('#wake-word-hint')
 const desktopLanguage = document.querySelector('#desktop-language')
 const backendList = document.querySelector('#backend-list')
 const backendPicker = document.querySelector('.backend-picker')
@@ -183,6 +186,7 @@ const defaultMicToggleShortcut = 'CommandOrControl+Shift+M'
 let startupError = null
 let recordingWakeShortcut = false
 const defaultWakeShortcut = 'CommandOrControl+Shift+Space'
+const defaultWakeWord = '你好千问'
 const macPlatform = /Mac|iPhone|iPad/.test(navigator.platform)
 
 const realtimeForm = createRealtimeSettingsForm({
@@ -1141,6 +1145,7 @@ function formSettings() {
     wakeShortcut: wakeShortcut.value,
     micToggleShortcut: micToggleShortcut.value,
     wakeWordEnabled: wakeWordEnabled.checked,
+    wakeWord: wakeWord.value,
     ...realtimeForm.values(),
     ...computerPatch(),
     agentProtocol,
@@ -1162,6 +1167,7 @@ function fingerprint(value) {
     wakeShortcut: value.wakeShortcut,
     micToggleShortcut: value.micToggleShortcut,
     wakeWordEnabled: value.wakeWordEnabled,
+    wakeWord: value.wakeWord,
     ...realtimeSettingsValues(value),
     computer: computerFields.map(input => value[input.dataset.computerField]),
     backendModel: value.backendModel,
@@ -1656,6 +1662,22 @@ refreshBackends.addEventListener('click', () => {
   void detectBackendOptions(true)
 })
 
+function renderWakeWord() {
+  const raw = wakeWord.value.trim()
+  const display = raw || defaultWakeWord
+  wakeWordHint.textContent = t('休眠后说出“{wakeWord}”即可唤醒', {
+    wakeWord: display,
+  })
+  resetWakeWord.hidden = !raw || raw === defaultWakeWord
+}
+
+resetWakeWord.addEventListener('click', () => {
+  wakeWord.value = defaultWakeWord
+  showMessage('')
+  renderWakeWord()
+  updateApplyState()
+})
+
 function updateRemoveSkinState() {
   // 只有选中已导入的 sprite 皮肤时才可删除；内置外观不可。
   removeSkinButton.disabled = !skins.some(skin => (
@@ -1711,8 +1733,10 @@ function render() {
   wakeShortcut.value = settings.wakeShortcut
   micToggleShortcut.value = settings.micToggleShortcut
   wakeWordEnabled.checked = settings.wakeWordEnabled || false
+  wakeWord.value = settings.wakeWord || defaultWakeWord
   desktopLanguage.value = settings.language || 'auto'
   applyLanguage(desktopLanguage.value)
+  renderWakeWord()
   recordingWakeShortcut = false
   renderWakeShortcut()
   recordingMicToggleShortcut = false
@@ -1747,16 +1771,19 @@ for (const control of [
   backendCredential,
   nodePathInput,
   wakeWordEnabled,
+  wakeWord,
   desktopLanguage,
 ]) {
   control.addEventListener('input', () => {
     showMessage('')
+    if (control === wakeWord) renderWakeWord()
     updateApplyState()
   })
   control.addEventListener('change', () => {
     showMessage('')
     if (control === desktopLanguage) {
       applyLanguage(control.value)
+      renderWakeWord()
       renderWakeShortcut()
       renderUpdater(updaterState)
       renderBackendOptions(selectedBackend())

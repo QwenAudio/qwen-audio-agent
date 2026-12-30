@@ -329,8 +329,30 @@
                     <input id="wake-word-enabled" type="checkbox" />
                     <span class="toggle-track"></span>
                   </label>
-                  <span class="toggle-hint">休眠后说出"你好千问"即可唤醒</span>
+                  <span id="wake-word-hint" class="toggle-hint">休眠后说出"你好千问"即可唤醒</span>
                 </div>
+              </div>
+
+              <div class="setting-row wake-word-row">
+                <label for="wake-word">唤醒词</label>
+                <div class="field-with-action">
+                  <input
+                    id="wake-word"
+                    type="text"
+                    autocomplete="off"
+                    spellcheck="false"
+                    placeholder="你好千问"
+                    maxlength="1296"
+                  />
+                  <button
+                    id="reset-wake-word"
+                    class="shortcut-reset"
+                    type="button"
+                    aria-label="恢复默认唤醒词"
+                    title="恢复默认唤醒词"
+                  ><img src="./assets/icons/重试.svg" alt="" /></button>
+                </div>
+                <span class="setting-hint">留空恢复默认，多个词用逗号分隔；支持中文、拼音和英文</span>
               </div>
 
               <div class="setting-row">

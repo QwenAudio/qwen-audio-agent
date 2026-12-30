@@ -16,6 +16,7 @@ const REALTIME_DEFAULTS = {
   wakeShortcut: 'CommandOrControl+Shift+Space',
   micToggleShortcut: 'CommandOrControl+Shift+M',
   wakeWordEnabled: false,
+  wakeWord: '你好千问',
   realtimeProvider: 'dashscope',
   realtimeUrl: 'wss://dashscope.aliyuncs.com/api-ws/v1/realtime',
   realtimeModel: 'qwen-audio-3.1-realtime-plus',
@@ -465,6 +466,60 @@ test('reads and updates a supported desktop voice-toggle shortcut', () => {
   )
 })
 
+test('reads, normalizes, validates, and falls back desktop wake word settings', () => {
+  const content = updateSettingsContent('', {
+    wakeWord: '  小爱同学，  Hey   Jarvis! , hey jarvis  ',
+  })
+  assert.match(content, /QWEN_AUDIO_WAKE_WORD="小爱同学, Hey Jarvis"/)
+  assert.equal(parseSettings(content).wakeWord, '小爱同学, Hey Jarvis')
+
+  assert.equal(parseSettings('QWEN_AUDIO_WAKE_WORD=\n').wakeWord, '你好千问')
+  assert.equal(parseSettings('QWEN_AUDIO_WAKE_WORD="   "\n').wakeWord, '你好千问')
+  assert.equal(parseSettings('QWEN_AUDIO_WAKE_WORD=12345\n').wakeWord, '你好千问')
+  assert.equal(parseSettings('QWEN_AUDIO_WAKE_WORD="😀"\n').wakeWord, '你好千问')
+  assert.equal(parseSettings('QWEN_AUDIO_WAKE_WORD="hey@jarvis"\n').wakeWord, '你好千问')
+  assert.equal(
+    parseSettings('QWEN_AUDIO_WAKE_WORD="a\x00b"\n').wakeWord,
+    '你好千问',
+  )
+  assert.equal(normalizeSettings({ wakeWord: '' }).wakeWord, '你好千问')
+  assert.equal(
+    normalizeSettings({ wakeWord: '「小千」；你好小智！' }).wakeWord,
+    '小千, 你好小智',
+  )
+  assert.equal(
+    normalizeSettings({
+      wakeWord: `${'nǐ hǎo'.normalize('NFD')}, ${'nǐ hǎo'.normalize('NFC')}`,
+    }).wakeWord,
+    'nǐ hǎo',
+  )
+  assert.throws(
+    () => normalizeSettings({ wakeWord: '1,2,3,4,5,6,7,8,9' }),
+    /数量不能超过/,
+  )
+  assert.throws(
+    () => normalizeSettings({ wakeWord: '12345' }),
+    /不支持的字符/,
+  )
+  assert.throws(
+    () => normalizeSettings({ wakeWord: 'hey@jarvis' }),
+    /不支持的字符/,
+  )
+  assert.throws(
+    () => normalizeSettings({ wakeWord: '你'.repeat(65) }),
+    /长度不能超过/,
+  )
+  assert.throws(
+    () => normalizeSettings({ wakeWord: 'bad\x00word' }),
+    /控制字符/,
+  )
+  const raw = 'L AY1 T AH1 P @LIGHT_UP'
+  assert.equal(parseSettings(updateSettingsContent('', { wakeWord: raw })).wakeWord, raw)
+  const unlabeledRaw = 'HH EY1 K W EH1 N HH EY1 K W EH1 N HH EY1 K W EH1 N HH EY1 K W EH1 N'
+  assert.ok(unlabeledRaw.length > 64)
+  assert.equal(normalizeSettings({ wakeWord: unlabeledRaw }).wakeWord, unlabeledRaw)
+})
+
 test('writes uniform endpoint, model and voice and clears a backend model', () => {
   const content = updateSettingsContent('QWEN_AUDIO_AGENT_BACKEND_MODEL=old\n', {
     realtimeUrl: 'wss://voice.example.test/v1/realtime',
@@ -702,9 +757,13 @@ test('desktop settings expose external backend connection controls', () => {
   assert.match(html, /id="record-wake-shortcut"/)
   assert.match(html, /id="reset-wake-shortcut"/)
   assert.match(html, /id="wake-word-enabled"/)
+  assert.match(html, /id="wake-word-hint"/)
+  assert.match(html, /id="wake-word"/)
+  assert.match(html, /id="reset-wake-word"/)
   assert.match(html, />自动休眠</)
   assert.match(html, />显示快捷键</)
   assert.match(html, />语音唤醒</)
+  assert.match(html, />唤醒词</)
   assert.doesNotMatch(html, />空闲休眠</)
   assert.doesNotMatch(html, />自动隐藏</)
   assert.doesNotMatch(html, />全局快捷键</)

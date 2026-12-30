@@ -155,7 +155,7 @@ test('the unified form persists Gateway settings and desktop preferences separat
   const store = createSettingsStore(options)
   const saved = store.save({
     realtimeApiKey: 'sk-local', gatewayUrl: 'https://gateway.example',
-    orbSkin: 'goo', language: 'en', wakeWordEnabled: true,
+    orbSkin: 'goo', language: 'en', wakeWordEnabled: true, wakeWord: '小爱同学, hey jarvis',
     autoHideSeconds: 300, wakeShortcut: 'CommandOrControl+Shift+Space',
   })
   const gateway = readFileSync(store.path, 'utf8')
@@ -164,6 +164,7 @@ test('the unified form persists Gateway settings and desktop preferences separat
   assert.doesNotMatch(gateway, /ORB_|DESKTOP_|WAKE_|QWEN_AUDIO_AGENT_URL/)
   assert.doesNotMatch(client, /REALTIME_|AGENT_PROTOCOL/)
   assert.match(client, /QWEN_AUDIO_WAKE_WORD_ENABLED=true/)
+  assert.match(client, /QWEN_AUDIO_WAKE_WORD="小爱同学, hey jarvis"/)
   assert.match(client, /QWEN_AUDIO_AGENT_URL=https:\/\/gateway.example/)
   assert.deepEqual(createSettingsStore({ ...options, env: {} }).load(), saved)
   if (process.platform !== 'win32') {

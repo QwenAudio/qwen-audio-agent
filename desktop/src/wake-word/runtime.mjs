@@ -1,8 +1,16 @@
 import { Worker } from 'node:worker_threads'
+import { DEFAULT_WAKE_WORD, normalizeWakeWord } from './keywords.mjs'
 
 export class DesktopWakeWordRuntime {
-  constructor({ modelRoot, onDetected, onError, WorkerClass = Worker }) {
+  constructor({
+    modelRoot,
+    wakeWord = DEFAULT_WAKE_WORD,
+    onDetected,
+    onError,
+    WorkerClass = Worker,
+  }) {
     this.modelRoot = modelRoot
+    this.wakeWord = normalizeWakeWord(wakeWord)
     this.onDetected = onDetected
     this.onError = onError
     this.WorkerClass = WorkerClass
@@ -17,6 +25,16 @@ export class DesktopWakeWordRuntime {
     else this.stop()
   }
 
+  setWakeWord(wakeWord) {
+    const next = normalizeWakeWord(wakeWord)
+    if (next === this.wakeWord) return
+    this.wakeWord = next
+    if (this.enabled) {
+      this.stop()
+      this.#start()
+    }
+  }
+
   accept(audio, sampleRate = 16_000) {
     if (!this.enabled || !this.ready || !this.worker || !audio) return false
     this.worker.postMessage({ type: 'audio', audio, sampleRate })
@@ -27,7 +45,7 @@ export class DesktopWakeWordRuntime {
     if (this.worker) return
     const worker = new this.WorkerClass(
       new URL('./worker.mjs', import.meta.url),
-      { workerData: { modelRoot: this.modelRoot } },
+      { workerData: { modelRoot: this.modelRoot, wakeWord: this.wakeWord } },
     )
     this.worker = worker
     worker.on('message', message => {

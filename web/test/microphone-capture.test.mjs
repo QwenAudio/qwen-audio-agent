@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   createMicrophoneCaptureLifecycle,
+  getMicrophoneStream,
   microphoneErrorKind,
   recoverableMicrophoneError,
 } from '../src/realtime/microphone-capture.js'
@@ -75,6 +76,35 @@ async function settle() {
   await Promise.resolve()
   await Promise.resolve()
 }
+
+test('a missing preferred microphone falls back to the ordinary default constraints', async () => {
+  const requests = []
+  const devices = {
+    async getUserMedia({ audio }) {
+      requests.push(audio)
+      if (audio.deviceId) throw new DOMException('disconnected', 'OverconstrainedError')
+      return 'default'
+    },
+  }
+  assert.equal(await getMicrophoneStream(devices, 'usb', () => true), 'default')
+  assert.equal(requests.length, 2)
+  assert.deepEqual(requests[0], { ...requests[1], deviceId: { exact: 'usb' } })
+  assert.deepEqual(requests[1], { echoCancellation: true, noiseSuppression: true, autoGainControl: true })
+})
+
+test('a denied, busy or superseded microphone request never opens another input', async () => {
+  for (const name of ['NotAllowedError', 'SecurityError', 'NotReadableError', 'NotFoundError']) {
+    let calls = 0
+    const devices = {
+      async getUserMedia() {
+        calls++
+        throw new DOMException('unavailable', name)
+      },
+    }
+    await assert.rejects(getMicrophoneStream(devices, 'usb', () => name !== 'NotFoundError'), { name })
+    assert.equal(calls, 1)
+  }
+})
 
 function fixture({ acquire, retryDelays = [1, 2] } = {}) {
   const mediaDevices = new FakeEventTarget()

@@ -298,16 +298,30 @@ const MOCK_BROWSER_APIS = String.raw`
   }
 
   let trackNumber = 0
+  let usbConnected = true
   const mediaDevices = eventListeners({
-    async getUserMedia() {
+    async enumerateDevices() {
+      return [
+        { kind: 'audioinput', deviceId: 'default', label: 'Default' },
+        { kind: 'audiooutput', deviceId: 'speaker', label: 'Speaker' },
+        { kind: 'audioinput', deviceId: 'internal', label: 'Internal' },
+        ...(usbConnected ? [{ kind: 'audioinput', deviceId: 'usb', label: 'USB Mic' }] : []),
+      ]
+    },
+    async getUserMedia({ audio }) {
       increment('mediaRequests')
       if (location.search.includes('deny-microphone')) {
         const error = new Error('Permission denied')
         error.name = 'NotAllowedError'
         throw error
       }
+      const deviceId = audio.deviceId?.exact || 'internal'
+      if (deviceId === 'usb' && !usbConnected) throw new DOMException('Disconnected', 'OverconstrainedError')
+      update('capturedInput', deviceId)
       trackNumber += 1
       const track = eventListeners({
+        label: deviceId === 'usb' ? 'USB Mic' : 'Internal',
+        getSettings: () => ({ deviceId }),
         muted: false,
         stop() { increment('trackStops') },
       })
@@ -379,6 +393,10 @@ const MOCK_BROWSER_APIS = String.raw`
     }
   }
   window.browserSmoke = {
+    setUsbConnected(connected) {
+      usbConnected = connected
+      mediaDevices.emit('devicechange')
+    },
     inputMessages: () => [...state.inputMessages],
     taskCommands: () => [...state.taskCommands],
     serverEvent(event) { serverEvent(state.activeSocket, event) },
@@ -970,6 +988,40 @@ async function testEndedTrackIsReacquired(context, diagnostics) {
   await finishPage(page, diagnostics)
 }
 
+async function testMicrophonePicker(context, diagnostics) {
+  const page = await preparePage(context, '?browser-smoke=microphones', diagnostics)
+  const picker = page.getByRole('combobox', { name: '选择麦克风' })
+  await picker.selectOption({ label: 'USB Mic' })
+  assert.deepEqual(await picker.locator('option').allTextContents(), ['系统默认', 'Internal', 'USB Mic'])
+  assert.equal(await page.locator('html').getAttribute('data-media-requests'), null)
+  await page.reload()
+  await picker.waitFor()
+  assert.equal(await picker.inputValue(), 'usb')
+  await page.getByRole('button', { name: '开启麦克风', exact: true }).click()
+  await waitForAttribute(page, 'data-captured-input', id => id === 'usb')
+  await waitForAttribute(page, 'data-processor-connects', count => count === '1')
+  await page.evaluate(() => window.browserSmoke.setUsbConnected(false))
+  await waitForAttribute(page, 'data-captured-input', id => id === 'internal')
+  await page.getByTitle('首选麦克风不可用，正在使用 Internal').waitFor()
+  await page.evaluate(() => window.browserSmoke.setUsbConnected(true))
+  await waitForAttribute(page, 'data-captured-input', id => id === 'usb')
+  await picker.selectOption({ label: '系统默认' })
+  await waitForAttribute(page, 'data-captured-input', id => id === 'internal')
+  assert.equal(await page.locator('html').getAttribute('data-track-stops'), '3')
+  assert.equal(await page.locator('html').getAttribute('data-socket-connections'), '1')
+  await finishPage(page, diagnostics)
+
+  const desktop = await preparePage(context, '?desktop=orb&surface=panel&lang=en', diagnostics)
+  const desktopPicker = desktop.getByRole('combobox', { name: 'Select microphone' })
+  await desktopPicker.waitFor()
+  assert.equal(await desktopPicker.inputValue(), '')
+  await desktopPicker.selectOption({ label: 'USB Mic' })
+  await waitForAttribute(desktop, 'data-captured-input', id => id === 'usb')
+  await desktopPicker.selectOption({ label: 'System default' })
+  await waitForAttribute(desktop, 'data-captured-input', id => id === 'internal')
+  await finishPage(desktop, diagnostics)
+}
+
 async function testPermissionDenied(context, diagnostics) {
   const page = await preparePage(context, '?browser-smoke=deny-microphone', diagnostics)
   await page.getByRole('button', { name: '开启麦克风', exact: true }).click()
@@ -1382,6 +1434,7 @@ try {
   await testBrowserLanguage(context, diagnostics)
   await testReconnectInterruptsPlayback(context, diagnostics)
   await testEndedTrackIsReacquired(context, diagnostics)
+  await testMicrophonePicker(context, diagnostics)
   await testPermissionDenied(context, diagnostics)
   await testNativeAudioWorklet(context, diagnostics)
   await testDesktopAudioWorklet(context, diagnostics)

@@ -54,6 +54,7 @@ import useRealtimeVoice, {
 } from './realtime/useRealtimeVoice.js'
 import { requestedSessionId } from './session.js'
 import { initialVoiceEnabled } from './voice-defaults.js'
+import MicrophonePicker, { savedMicrophone } from './realtime/MicrophonePicker.jsx'
 import {
   applyDesktopClientState,
   desktopCanFinishWaking,
@@ -225,6 +226,7 @@ export default function App() {
     clientType: activeClientType,
   }))
   const [waitingForVoice, setWaitingForVoice] = useState(false)
+  const [microphoneDeviceId, setMicrophoneDeviceId] = useState(savedMicrophone)
   const [videoCallOpen, setVideoCallOpen] = useState(false)
   const [messages, setMessages] = useState([])
   const [activity, setActivity] = useState(t('正在检查后台 Agent'))
@@ -926,6 +928,7 @@ export default function App() {
   const voice = useRealtimeVoice({
     sessionId,
     enabled: voiceEnabled || voiceEnabledForWakeWord,
+    microphoneDeviceId,
     suspended: desktopOrbMode && desktopLifecycle === 'hidden' && !wakeWordEnabled,
     outputMuted: false,
     // WebUI and desktop share one control contract: the toggle only changes
@@ -1587,6 +1590,8 @@ export default function App() {
           ? <OrbControlIcon type="microphone" muted={!voiceEnabled} />
           : voiceControlLabel}
       </button>
+      <MicrophonePicker deviceId={microphoneDeviceId} active={voice.activeMicrophone}
+        onChange={setMicrophoneDeviceId} />
       {videoCallSupported && <button
         className={`video-toggle${videoCallOpen ? ' active' : ''}`}
         aria-pressed={videoCallOpen}

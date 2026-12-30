@@ -6,6 +6,10 @@ tools, calling the backend when execution is needed. Not every utterance creates
 ## Voice and Text
 
 - Allow microphone access in WebUI or the Desktop conversation panel to speak, or type and send text.
+- Open the arrow next to the microphone button to choose an input without changing your system default.
+  If you unplug the microphone, the client uses the system default until you reconnect it.
+  The choice stays in local storage for this origin. You may need to select it again after a
+  Desktop restart. Choose **System default** to clear your preference.
 - Muting stops microphone input to the voice frontend. It does not cancel work or disable result announcements.
 - **Sending** text or attachments prioritizes that manual input and interrupts the current frontend reply.
   Editing text or selecting/pasting attachments does not send them or actively interrupt playback.

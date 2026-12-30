@@ -1,5 +1,17 @@
 const DEFAULT_RETRY_DELAYS = Object.freeze([500, 1_000, 2_000, 4_000])
 
+export async function getMicrophoneStream(mediaDevices, deviceId, isCurrent) {
+  const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+  if (deviceId) {
+    try {
+      return await mediaDevices.getUserMedia({ audio: { ...audio, deviceId: { exact: deviceId } } })
+    } catch (error) {
+      if (!isCurrent() || !['NotFoundError', 'OverconstrainedError'].includes(error.name)) throw error
+    }
+  }
+  return mediaDevices.getUserMedia({ audio })
+}
+
 export function recoverableMicrophoneError(error) {
   return ![
     'NotAllowedError',
@@ -107,15 +119,16 @@ export function createMicrophoneCaptureLifecycle({
       reason,
     })
     try {
-      const capture = await acquire({ reason, generation: attemptGeneration })
-      if (!running || attemptGeneration !== generation) {
+      const isCurrent = () => running && attemptGeneration === generation
+      const capture = await acquire({ reason, generation: attemptGeneration, isCurrent })
+      if (!isCurrent()) {
         release(capture)
         return
       }
       currentCapture = capture
       retryAttempt = 0
       installTrackListeners(capture)
-      onState({ state: 'ready', reason })
+      onState({ state: 'ready', reason, track: audioTrack(capture) })
     } catch (error) {
       if (!running || attemptGeneration !== generation) return
       if (!recoverableMicrophoneError(error)) {

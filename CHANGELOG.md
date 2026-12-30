@@ -6,6 +6,7 @@
 
 - 面壁智能（`modelbest`）新增 MiniCPM-o 5.5 全双工语音和原生工具调用。切换模型时重置地址与密钥。
   保留 MiniCPM-o 4.5 默认地址及视频模式。参见[配置说明](docs/voice-frontends/minicpm-o.zh.md)。
+- WebUI 和桌面对话面板支持单独选择麦克风。拔出所选设备后临时使用系统默认输入，重新连接时自动切回。
 
 ### 修复
 

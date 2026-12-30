@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { TaskManager } from '../src/task/task-manager.mjs'
+import { ReminderScheduler } from '../src/task/reminder-scheduler.mjs'
 
 const trivialRunner = async objective => ({
   content: objective,
@@ -316,4 +317,98 @@ test('createScheduled does not call drain (scheduled tasks wait)', async () => {
   await new Promise(resolve => setImmediate(resolve))
   const tasks = manager.list({ ownerId: 'owner' })
   assert.equal(tasks[0].status, 'scheduled')
+})
+
+for (const request of ['input', 'permission']) {
+  test(`forced scheduled timeout settles wait and clears pending ${request} exactly once`, async t => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.UTC(2026, 0, 1) })
+    const manager = new TaskManager()
+    const events = []
+    manager.subscribe(event => events.push(event))
+    const blocked = Promise.withResolvers()
+    let signal
+    const task = manager.createScheduled({
+      type: 'task',
+      objective: '定时任务',
+      ownerId: 'owner',
+      sessionId: 'voice',
+      schedule: { at: Date.now() },
+      timeoutMs: 60_000,
+      runner: (_objective, execution) => {
+        signal = execution.signal
+        execution.onEvent(request === 'input' ? {
+          type: 'backend.input.requested',
+          input: { id: 'input_one', prompt: '继续吗？', status: 'pending' },
+        } : {
+          type: 'backend.permission.requested',
+          permission: { id: 'auth_one', summary: '运行检查', status: 'pending' },
+        })
+        return blocked.promise
+      },
+    })
+    const scheduler = new ReminderScheduler({ taskManager: manager })
+    t.after(() => scheduler.close())
+    scheduler.fire()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(manager.get(task.id).workState, request === 'input' ? 'input_required' : 'auth_required')
+    const next = manager.create({
+      objective: '后续任务',
+      ownerId: 'owner',
+      sessionId: 'voice',
+      runner: async () => ({ content: '完成' }),
+    })
+    let settled
+    manager.wait(task.id).then(snapshot => { settled = snapshot })
+    t.mock.timers.tick(60_000)
+    assert.equal(signal.aborted, true)
+    t.mock.timers.tick(4_999)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(settled, undefined)
+    assert.equal(manager.get(next.id).status, 'queued')
+
+    t.mock.timers.tick(1)
+    await new Promise(resolve => setImmediate(resolve))
+    const failed = manager.get(task.id)
+    assert.equal(failed.status, 'failed')
+    assert.equal(failed.workState, 'failed')
+    assert.equal(failed.authorization, null)
+    assert.equal(failed.inputRequest, null)
+    assert.deepEqual(settled, failed)
+    assert.equal(manager.get(next.id).status, 'completed')
+
+    blocked.resolve({ content: '迟到的结果' })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(manager.get(task.id), failed)
+    const ownEvents = events.filter(event => event.task.id === task.id)
+    assert.equal(ownEvents.filter(event => event.type === 'task.failed').length, 1)
+    assert.equal(ownEvents.filter(event => event.type === 'task.notification.pending').length, 1)
+  })
+}
+
+test('a cancellation during scheduled timeout cleanup wins over the watchdog', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.UTC(2026, 0, 1) })
+  const manager = new TaskManager()
+  const events = []
+  manager.subscribe(event => events.push(event))
+  const blocked = Promise.withResolvers()
+  const task = manager.createScheduled({
+    type: 'task',
+    objective: '定时任务',
+    schedule: { at: Date.now() },
+    timeoutMs: 60_000,
+    runner: () => blocked.promise,
+  })
+  const scheduler = new ReminderScheduler({ taskManager: manager })
+  t.after(() => scheduler.close())
+  scheduler.fire()
+  await new Promise(resolve => setImmediate(resolve))
+  t.mock.timers.tick(60_000)
+  await manager.cancel(task.id)
+  t.mock.timers.tick(5_000)
+  blocked.reject(new Error('late abort'))
+  await new Promise(resolve => setImmediate(resolve))
+
+  assert.equal((await manager.wait(task.id)).status, 'cancelled')
+  assert.equal(manager.get(task.id).status, 'cancelled')
+  assert.equal(events.some(event => event.type === 'task.failed'), false)
 })

@@ -797,6 +797,41 @@ export class TaskManager {
     ) {
       task.runner = this.scheduledTaskRunner
     }
+    const finishExecution = () => {
+      if ((task.executionVersion || 0) !== executionVersion || task.terminalHandled) return
+      clearInterval(task.progressTimer)
+      task.progressTimer = null
+      if (task.timeoutTimer) { clearTimeout(task.timeoutTimer); task.timeoutTimer = null }
+      task.abortController = null
+      task.authorization = null
+      task.inputRequest = null
+      if (task.status === 'cancelling') return
+      if (task.status === 'cancelled') {
+        this.releaseScheduler(task)
+        this.drain()
+        return
+      }
+      task.completedAt = Date.now()
+      task.elapsedMs = task.startedAt
+        ? task.completedAt - task.startedAt
+        : 0
+      task.notificationStatus = shouldNotifyTaskCompletion(task) ? 'pending' : 'none'
+      task.terminalHandled = true
+      this.releaseScheduler(task)
+      const completedSnapshot = publicTask(task)
+      this.emit(
+        task.status === 'completed'
+          ? TaskDomainEvent.COMPLETED
+          : TaskDomainEvent.FAILED,
+        task,
+      )
+      if ((task.executionVersion || 0) === executionVersion && shouldNotifyTaskCompletion(task)) {
+        this.emit(TaskDomainEvent.NOTIFICATION_PENDING, task)
+      }
+      resolveExecution?.(completedSnapshot)
+      this.prune()
+      this.drain()
+    }
     // Hard timeout watchdog for scheduled tasks (borrowed from OpenClaw's
     // per-run wall-clock budget). Aborts the runner, then gives a 5-second
     // cleanup window before force-failing.
@@ -806,26 +841,16 @@ export class TaskManager {
         task.abortController?.abort(
           new Error('定时任务执行超时，正在终止'),
         )
-        const cleanup = setTimeout(() => {
-          if (!isTaskActive(task.status)) return
-          task.terminalHandled = true
+        // Reuse the run's timer slot so completion or cancellation during
+        // the grace period also disarms this fallback.
+        task.timeoutTimer = setTimeout(() => {
+          if ((task.executionVersion || 0) !== executionVersion || task.terminalHandled) return
+          if (!isTaskActive(task.status) || task.status === TaskStatus.CANCELLING) return
           transitionTask(task, TaskStatus.FAILED)
           task.error = `定时任务执行超时（${Math.round(task.timeoutMs / 60000)} 分钟）`
-          task.completedAt = Date.now()
-          task.elapsedMs = task.startedAt
-            ? task.completedAt - task.startedAt : 0
-          task.notificationStatus = shouldNotifyTaskCompletion(task) ? 'pending' : 'none'
-          clearInterval(task.progressTimer)
-          task.progressTimer = null
-          this.releaseScheduler(task)
-          this.emit(TaskDomainEvent.FAILED, task)
-          if (shouldNotifyTaskCompletion(task)) {
-            this.emit(TaskDomainEvent.NOTIFICATION_PENDING, task)
-          }
-          this.persistDeferred()
-          this.drain()
+          finishExecution()
         }, 5000)
-        cleanup.unref?.()
+        task.timeoutTimer.unref?.()
       }, task.timeoutMs)
       task.timeoutTimer.unref?.()
     }
@@ -866,41 +891,7 @@ export class TaskManager {
         transitionTask(task, TaskStatus.FAILED)
         task.error = error?.message || String(error)
       })
-      .finally(() => {
-        if ((task.executionVersion || 0) !== executionVersion || task.terminalHandled) return
-        clearInterval(task.progressTimer)
-        task.progressTimer = null
-        if (task.timeoutTimer) { clearTimeout(task.timeoutTimer); task.timeoutTimer = null }
-        task.abortController = null
-        task.authorization = null
-        task.inputRequest = null
-        if (task.status === 'cancelling') return
-        if (task.status === 'cancelled') {
-          this.releaseScheduler(task)
-          this.drain()
-          return
-        }
-        task.completedAt = Date.now()
-        task.elapsedMs = task.startedAt
-          ? task.completedAt - task.startedAt
-          : 0
-        task.notificationStatus = shouldNotifyTaskCompletion(task) ? 'pending' : 'none'
-        task.terminalHandled = true
-        this.releaseScheduler(task)
-        const completedSnapshot = publicTask(task)
-        this.emit(
-          task.status === 'completed'
-            ? TaskDomainEvent.COMPLETED
-            : TaskDomainEvent.FAILED,
-          task,
-        )
-        if ((task.executionVersion || 0) === executionVersion && shouldNotifyTaskCompletion(task)) {
-          this.emit(TaskDomainEvent.NOTIFICATION_PENDING, task)
-        }
-        resolveExecution?.(completedSnapshot)
-        this.prune()
-        this.drain()
-      })
+      .finally(finishExecution)
   }
 
   async cancel(id, { ownerId, scope = TaskScope.USER } = {}) {

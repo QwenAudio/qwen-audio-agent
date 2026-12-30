@@ -318,7 +318,9 @@ test('a pending monitor does not stall actions or replace the fast prediction on
 test('monitor correction preempts a pending fast action without executing it', { timeout: 1500 }, async t => {
   const monitor = Promise.withResolvers()
   let count = 0
-  const { c, calls, errors } = withMonitor(t, async ({ periodic, role, steps }) => {
+  let recheckMessages
+  const { c, calls, errors } = withMonitor(t, async ({ periodic, role, steps, recheck, messages }) => {
+    if (recheck) recheckMessages = messages
     if (periodic) return monitor.promise
     if (role === 'slow') return completed
     if (++count <= 5) return click
@@ -332,6 +334,7 @@ test('monitor correction preempts a pending fast action without executing it', {
   await c.submit('process items')
   assert.deepEqual(errors, [])
   assert.equal(calls.filter(op => op === 'click').length, 5)
+  assert.equal(JSON.stringify(recheckMessages).match(/dispatched/g)?.length, 5)
 })
 
 test('stale terminal report refreshes asynchronously without blocking the new fast action', { timeout: 1500 }, async t => {
@@ -716,4 +719,59 @@ test('recheck can withdraw a correction without interrupting fast inference', { 
   await work
   assert.deepEqual(errors, [])
   assert.equal(deliveries.at(-1).text, 'opened')
+})
+
+test('a plan overtaken by an action becomes dated advice without interrupting fast inference', { timeout: 2000 }, async t => {
+  const reviewing = Promise.withResolvers(), reply = Promise.withResolvers()
+  const second = Promise.withResolvers(), release = Promise.withResolvers()
+  let deep, quick, pending, next
+  const { c, errors, calls } = withMonitor(t, async req => {
+    if (req.recheck) {
+      quick = req
+      reviewing.resolve()
+      return reply.promise
+    }
+    if (req.periodic) {
+      if (deep) return new Promise(() => {})
+      deep = req
+      return { op: 'plan', text: 'initial proposal' }
+    }
+    if (!req.memory.actionCount) {
+      await reviewing.promise
+      return click
+    }
+    if (!pending) {
+      pending = req
+      second.resolve()
+      return release.promise
+    }
+    next = req
+    return { op: 'done', text: 'finished' }
+  })
+  c.conversation.slow.record({ progress: 'earlier session detail' })
+  for (let i = 0; i < 8; i++) c.conversation.slow.observe({ ...frame, time: -i })
+  const work = c.submit('open once')
+  await second.promise
+  reply.resolve({ op: 'plan', text: 'click again', condition: 'obsolete condition' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(pending.signal.aborted, false)
+  release.resolve({ op: 'observe' })
+  await work
+  assert.deepEqual(errors, [])
+  assert.equal(calls.filter(op => op === 'click').length, 1)
+  assert.equal(next.memory.plan, null)
+  assert.equal(next.condition, null)
+  assert.ok(next.frame.time > quick.frame.time)
+  const events = next.messages.filter(m => m.role === 'user').flatMap(m => m.content)
+    .filter(part => part.type === 'text').flatMap(part => part.text.split('\n').map(line => JSON.parse(line)))
+  assert.deepEqual(events.find(e => e.advisory), {
+    advisory: 'click again', observedAfter: 0, observedTime: quick.frame.time, actionCount: 1, revision: 0,
+  })
+  assert.ok(events.some(e => e.action?.op === 'click' && e.actionCount === 1))
+  assert.doesNotMatch(JSON.stringify(next.messages), /initial proposal|obsolete condition/)
+  assert.equal(deep.frames.length, 9)
+  assert.deepEqual(quick.frames.map(f => f.time), [deep.frame.time, quick.frame.time])
+  assert.deepEqual(quick.recheck.priorInstructions, ['open once'])
+  assert.doesNotMatch(JSON.stringify(quick.messages), /earlier session detail/)
+  assert.match(JSON.stringify(c.conversation.slow.snapshot({}).messages), /earlier session detail/)
 })

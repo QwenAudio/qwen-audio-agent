@@ -125,7 +125,7 @@ export class SkydiveAgent {
     this.current = controller
     const { fast, slow } = this.conversation
     const input = this.input = {
-      revision: 0, originalGoal: content, fast, slow, turnId,
+      revision: 0, originalGoal: content, fast, slow, turnId, runStart: this.history.length - 1,
       record(event) { fast.record(event); slow.record(event) },
     }
     input.record({ runStart: true, user: content, turnId, revision: 0 })
@@ -165,13 +165,13 @@ export class SkydiveAgent {
     let drawingRetries = 0
     const memory = { originalGoal: input.originalGoal, plan: null, progress: null }
     let pendingReview = null
-    const predict = async (role, frame, revision, captureStart, roundSignal, periodic = false, preflight, recheck) => {
+    const predict = async (role, frame, revision, captureStart, roundSignal, { periodic = false, preflight, recheck, since } = {}) => {
       round++
       const session = input[role]
       const { messages, frames } = session.snapshot({
         revision, periodic, preflight, recheck, actionCount, condition, latestUser: this.history.at(-1).user,
         active: revision > 0 || steps.length > 0,
-      })
+      }, since)
       const metrics = { round, role, turnId: input.turnId, brainSessionId: sessions[role + 'SessionId'], revision, periodic, frameCount: frames.length, width: frame.width, height: frame.height, cursorX: frame.x, cursorY: frame.y,
         model: this.infer.modelForRole?.(role), captureMs: elapsed(captureStart) }
       if (preflight) metrics.reviewOfRound = preflight.round
@@ -219,6 +219,13 @@ export class SkydiveAgent {
           inferenceMs: elapsed(inferenceStart), roundMs: elapsed(captureStart) })
       }
     }
+    // Intervening actions are already in the fast journal. A delayed plan is
+    // context for its next decision, never a replacement for an active goal.
+    const recordAdvisory = review => {
+      const { result, observedAfter, observedTime, revision } = review
+      input.fast.record({ advisory: result.text, observedAfter, observedTime, actionCount, revision })
+      log('monitor_advisory', { observedAfter, observedTime, actionCount, revision })
+    }
     const pumpMonitor = () => {
       if (!pendingReview || input.monitor || intervention || role !== 'fast' || signal.aborted) return
       const { frame, revision, captureStart } = pendingReview
@@ -230,10 +237,11 @@ export class SkydiveAgent {
         && !this.closed && this.active()
       const historyStart = this.history.length
       const sourceRound = round + 1
-      void predict('slow', frame, revision, captureStart, monitorSignal, true).then(async proposal => {
+      const since = input.slow.latestObservationIndex
+      void predict('slow', frame, revision, captureStart, monitorSignal, { periodic: true }).then(async proposal => {
         if (!current()) return
         let result = proposal
-        let observedAfter = frame.actionCount
+        let observedAfter = frame.actionCount, observedTime = frame.time
         let reviewedRevision = revision
         // A progress-only result cannot steer. Revisit even that if the user
         // changed the task. Never forward an unconfirmed plan or report.
@@ -247,15 +255,17 @@ export class SkydiveAgent {
             if (!fresh) throw Error('Missing fresh screenshot')
             if (reviewedRevision !== input.revision || beforeCapture !== actionCount) continue
             observedAfter = beforeCapture
+            observedTime = fresh.time
             const { data, width, height, time, x, y } = fresh
             const latest = { data, width, height, time, x, y, actionCount: observedAfter }
             input.slow.observe(latest)
             const recheck = {
               round: sourceRound, revision, observedAfter: frame.actionCount, proposal,
+              priorInstructions: this.history.slice(input.runStart, historyStart).map(entry => entry.user),
               instructions: this.history.slice(historyStart).map(entry => entry.user),
             }
             result = await predict('slow', latest, reviewedRevision, refreshStart,
-              monitorSignal, true, undefined, recheck)
+              monitorSignal, { periodic: true, recheck, since })
             if (!current()) return
             if (input.revision === reviewedRevision) break
           } while (current())
@@ -270,8 +280,12 @@ export class SkydiveAgent {
           return
         }
         if (!['plan', 'report'].includes(result?.op) || !result.text?.trim()) throw Error('Invalid monitor response')
-        if (result.op === 'report' && observedAfter !== actionCount) return
-        intervention = { result, observedAfter, revision: reviewedRevision }
+        const review = { result, observedAfter, observedTime, revision: reviewedRevision }
+        if (observedAfter !== actionCount) {
+          if (result.op === 'plan') recordAdvisory(review)
+          return
+        }
+        intervention = review
         input.interrupt?.abort()
       }).catch(error => {
         if (current()) log('monitor_error', { reason: failureCode(error, 'monitor') })
@@ -362,7 +376,7 @@ export class SkydiveAgent {
               input.slow.observe(updated)
               if (pendingReview) pendingReview = { frame: updated, revision, captureStart: refreshStart }
               decisionRound = round + 1
-              decision = await predict('fast', fresh, revision, refreshStart, roundSignal, false, preflight)
+              decision = await predict('fast', fresh, revision, refreshStart, roundSignal, { preflight })
             }
           } catch (error) {
             if (signal.aborted || !interrupt.signal.aborted) throw error
@@ -371,12 +385,15 @@ export class SkydiveAgent {
         guard()
         if (revision !== input.revision) continue
         if (intervention) {
-          // An already dispatched native action may have finished since the report arrived.
-          const { result, observedAfter } = intervention
+          // A native action may finish after the review arrives but before consumption.
+          const review = intervention
           intervention = null
-          if (result.op === 'report' && observedAfter !== actionCount) continue
+          if (review.observedAfter !== actionCount) {
+            if (review.result.op === 'plan') recordAdvisory(review)
+            continue
+          }
           role = 'slow'
-          decision = result
+          decision = review.result
         } else if (role === 'fast') {
           lastFastDecision = decision?.op
         }

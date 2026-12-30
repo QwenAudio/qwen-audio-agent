@@ -252,10 +252,15 @@ review. The conversation retains the user request, stopping condition and action
 New instructions steer the fast model immediately while a periodic review continues.
 Before intervening, or if instructions changed during review, the same slow model rechecks
 with thinking disabled. It receives the proposal, all subsequent instructions in order, action
-history and the rolling image window including a fresh capture. A new instruction during this
+history and retained frames from the review interval including a fresh capture. Earlier records
+remain available to full reviews. A new instruction during this
 step triggers another quick review. Only the updated plan or report can intervene.
 The log field `recheckOfRound` identifies the original review.
-A periodic `progress` updates the summary. A `plan` can replace an unexecuted decision. New user
+A periodic `progress` updates the summary. A `plan` can replace an unexecuted decision only
+if no action has finished since the quick review screenshot. Otherwise the fast model receives
+historical advice with the frame time and action counts on its next request. It compares the
+advice with subsequent actions and its latest screenshot without interrupting ongoing inference.
+The `monitor_advisory` event logs the timing and counts without the advice text. New user
 instructions take priority over older observations.
 
 The review model ends execution with `report`. A `completed` outcome publishes a result, while

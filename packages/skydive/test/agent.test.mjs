@@ -28,18 +28,44 @@ function withMonitor(t, infer) {
   return { c, calls, deliveries, errors }
 }
 
-test('the agent skips idle screenshots and observes the result of each action', async t => {
+test('the agent keeps one pending sample and refreshes after an action', async t => {
   t.mock.timers.enable({ apis: ['setInterval'] })
   const seen = []
-  const { c, calls, errors } = setup(t, ({ frame }) => {
+  const { c, calls, errors } = setup(t, async ({ frame }) => {
     seen.push(frame.time)
-    t.mock.timers.tick(500)
+    if (seen.length === 1) {
+      t.mock.timers.tick(250)
+      await Promise.resolve()
+      t.mock.timers.tick(500)
+    }
     return seen.length === 1 ? click : { op: 'done', text: 'finished' }
   })
   await c.submit('click once')
   assert.deepEqual(errors, [])
-  assert.deepEqual(calls, ['start', 'frame', 'click', 'frame', 'stop'])
-  assert.deepEqual(seen, [2, 4])
+  assert.deepEqual(calls, ['start', 'frame', 'frame', 'click', 'frame', 'stop'])
+  assert.deepEqual(seen, [2, 5])
+})
+
+test('a failed sample during a decision stops the pending click', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const ops = [], errors = []
+  const host = { async call({ op }) {
+    ops.push(op)
+    if (op === 'frame' && ops.length > 2) throw Error('capture unavailable')
+    return frame
+  } }
+  const c = new SkydiveAgent({
+    host, onError: e => errors.push(e.message), publish() {},
+    async infer({ periodic }) {
+      if (periodic) return { op: 'progress' }
+      t.mock.timers.tick(250)
+      return click
+    },
+  })
+  t.after(() => c.close())
+  await c.submit('click once')
+  assert.deepEqual(errors, ['capture unavailable'])
+  assert.ok(!ops.includes('click'))
 })
 
 test('a pixel stream with a listener still polls until stopped', async t => {

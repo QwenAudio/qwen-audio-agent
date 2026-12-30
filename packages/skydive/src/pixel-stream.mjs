@@ -13,7 +13,9 @@ export class PixelStream {
     this.active = true
     await this.capture('start')
     if (!this.active) throw Error('Unable to capture the primary display')
-    if (this.wake) this.timer = setInterval(()=>this.capture('timer'),250)
+    this.timer = setInterval(() => {
+      if (this.wake || !this.latestFrame) this.capture('timer')
+    }, 250)
   }
   async stop() {
     clearInterval(this.timer)

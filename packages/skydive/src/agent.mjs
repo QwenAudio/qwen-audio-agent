@@ -355,7 +355,14 @@ export class SkydiveAgent {
         if (!intervention) {
           try {
             const startedAt = performance.now()
-            decision = await predict(role, frame, revision, captureStart, roundSignal)
+            if (role === 'fast' && Number.isInteger(this.reviewAfterMs)) {
+              this.stream.pollUntil = startedAt + this.reviewAfterMs
+            }
+            try {
+              decision = await predict(role, frame, revision, captureStart, roundSignal)
+            } finally {
+              this.stream.pollUntil = Infinity
+            }
             const ageMs = elapsed(startedAt)
             if (role === 'fast' && actions.has(decision?.op) && decision.op !== 'wait'
               && ageMs >= this.reviewAfterMs && !roundSignal.aborted) {

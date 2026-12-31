@@ -28,6 +28,54 @@ function withMonitor(t, infer) {
   return { c, calls, deliveries, errors }
 }
 
+test('a pending preflight replaces timer samples until the first decision completes', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const calls = []
+  const agent = new SkydiveAgent({
+    reviewAfterMs: 0, onError: assert.fail,
+    host: { async call({ op }) {
+      calls.push(op)
+      return { ...frame, time: calls.length }
+    } },
+    async infer({ periodic, preflight }) {
+      if (periodic) return { op: 'progress' }
+      if (preflight) {
+        t.mock.timers.tick(250)
+        return { op: 'done', text: 'already done' }
+      }
+      t.mock.timers.tick(1000)
+      return click
+    },
+  })
+  t.after(() => agent.close())
+  await agent.submit('check the target')
+  assert.deepEqual(calls, ['start', 'frame', 'frame', 'frame', 'stop'])
+})
+
+for (const failure of [2, 3]) test(`capture failure on sample ${failure} stops the pending click`, async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const ops = [], errors = []
+  const host = { async call({ op }) {
+    ops.push(op)
+    if (op === 'frame' && ops.length === failure + 1) throw Error('capture unavailable')
+    return frame
+  } }
+  const c = new SkydiveAgent({
+    host, onError: e => errors.push(e.message), publish() {},
+    async infer({ periodic }) {
+      if (periodic) return { op: 'progress' }
+      t.mock.timers.tick(250)
+      await Promise.resolve()
+      t.mock.timers.tick(250)
+      return ops.includes('click') ? { op: 'done', text: 'finished' } : click
+    },
+  })
+  t.after(() => c.close())
+  await c.submit('click once')
+  assert.deepEqual(errors, ['capture unavailable'])
+  assert.ok(!ops.includes('click'))
+})
+
 test('an explicit checkpoint lets the slow model replan and report', async t => {
   const roles = [], times = []
   const decisions = [click, { op: 'check' }, { op: 'plan', text: 'try again' },

@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 export class PixelStream {
   active = false
+  pollUntil = Infinity
   latestFrame = null
   epoch = 0
   constructor(host, wake, onError) { Object.assign(this,{host,wake,onError}) }
@@ -13,7 +14,9 @@ export class PixelStream {
     this.active = true
     await this.capture('start')
     if (!this.active) throw Error('Unable to capture the primary display')
-    this.timer = setInterval(()=>this.capture('timer'),250)
+    this.timer = setInterval(() => {
+      if (performance.now() < this.pollUntil) this.capture('timer')
+    }, 250)
   }
   async stop() {
     clearInterval(this.timer)

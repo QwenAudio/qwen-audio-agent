@@ -28,11 +28,15 @@ Supported schedules are one-time, daily, weekly, and weekdays. Check the confirm
 - “Check the weather tomorrow morning and tell me” schedules execution and requires a backend Agent.
 - Ask to list or cancel reminders. For a repeating reminder, specify whether to cancel the whole series.
 
-To disable the reminder tool:
+To hide the tool for creating reminders:
 
 ```dotenv
 QWEN_AUDIO_SCHEDULE_TOOL_ENABLED=false
 ```
+
+Setting `QWEN_AUDIO_AGENT_REMINDER_SCHEDULER=false` pauses the built-in scheduler. If the tool is visible, it rejects new reminders and scheduled tasks with `scheduler_disabled`. You can still check or cancel existing schedules. Processing resumes when you re-enable the scheduler.
+
+`QWEN_AUDIO_AGENT_REMINDER_MAX_PER_OWNER` limits pending reminders and scheduled tasks across all sessions of one user on the same Gateway (default 50, range 1–500). Each recurring series uses one slot. At the limit, new requests return `reminder_limit_reached` and existing series continue to repeat.
 
 ## Operating Conditions
 

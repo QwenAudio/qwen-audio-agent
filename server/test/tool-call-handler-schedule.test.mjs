@@ -7,6 +7,10 @@ import { TurnTranscripts } from '../src/frontend/tools/turn-transcripts.mjs'
 function harness({
   coordinator = null,
   manager = new TaskManager(),
+  ownerId = 'owner',
+  sessionId = 'voice',
+  reminderMaxPerOwner,
+  reminderSchedulerEnabled,
   memoryStore = null,
   clientContext = {},
   backendAvailability = null,
@@ -15,8 +19,10 @@ function harness({
   const transcripts = new TurnTranscripts({ waitMs: 5 })
   const handler = new ToolCallHandler({
     taskManager: manager,
-    ownerId: 'owner',
-    sessionId: 'voice',
+    ownerId,
+    sessionId,
+    reminderMaxPerOwner,
+    reminderSchedulerEnabled,
     transcripts,
     getFrontend: () => ({
       sendFunctionOutput: async (...args) => outputs.push(args),
@@ -65,6 +71,68 @@ test('handleScheduleReminder creates a scheduled reminder with valid future time
   const task = taskForId(manager, output.task_id)
   assert.equal(task.status, 'scheduled')
   assert.equal(task.kind, 'reminder')
+})
+
+async function schedule({ handler, outputs }, callId, options = {}) {
+  await handler.handle({
+    call_id: callId, name: 'schedule_reminder',
+    arguments: JSON.stringify({
+      execute_at: new Date(Date.now() + 60_000).toISOString(), reminder: callId, ...options,
+    }),
+  })
+  return outputs.at(-1)[1]
+}
+
+test('a disabled scheduler blocks new work but keeps existing reminders accessible', async () => {
+  const h = harness({ reminderSchedulerEnabled: false })
+  const existing = h.manager.createScheduled({
+    ownerId: 'owner', objective: '开会', schedule: { at: Date.now() + 60_000 },
+  })
+  const result = await schedule(h, 'blocked', { type: 'task' })
+  assert.equal(result.error_code, 'scheduler_disabled')
+  assert.equal(h.manager.list().length, 1)
+  const args = JSON.stringify({ task_id: existing.id })
+  await h.handler.handle({ call_id: 'get', name: 'get_agent_task_status', arguments: args })
+  assert.equal(h.outputs.at(-1)[1].task_status, 'scheduled')
+  await h.handler.handle({ call_id: 'cancel', name: 'cancel_agent_task', arguments: args })
+  assert.equal(taskForId(h.manager, existing.id).status, 'cancelled')
+})
+
+test('concurrent reminders and scheduled tasks share a limit across sessions of one owner', async () => {
+  const options = { manager: new TaskManager(), reminderMaxPerOwner: 1 }
+  const first = harness(options)
+  const second = harness({ ...options, sessionId: 'other' })
+  const results = await Promise.all([
+    schedule(first, 'meeting'), schedule(second, 'report', { type: 'task' }),
+  ])
+  const created = results.filter(result => result.status === 'scheduled')
+  assert.equal(created.length, 1)
+  assert.ok(results.some(result => result.error_code === 'reminder_limit_reached'))
+  const other = harness({ ...options, ownerId: 'other' })
+  assert.equal((await schedule(other, 'call')).status, 'scheduled')
+  await options.manager.cancel(created[0].task_id, { ownerId: 'owner' })
+  assert.equal((await schedule(first, 'again')).status, 'scheduled')
+})
+
+test('multiple pending occurrences of a recurring series use one slot', async () => {
+  const h = harness({ reminderMaxPerOwner: 2 })
+  const daily = await schedule(h, 'daily', { recurrence: 'daily' })
+  h.manager.createScheduled({
+    ownerId: 'owner', seriesId: daily.series_id, objective: 'daily',
+    schedule: { at: Date.now() + 86_400_000, recurrence: 'daily' },
+  })
+  assert.equal((await schedule(h, 'once')).status, 'scheduled')
+  assert.equal((await schedule(h, 'extra')).error_code, 'reminder_limit_reached')
+})
+
+test('a one-off task can reuse a short task ID still used as a series ID', async () => {
+  const h = harness({ reminderMaxPerOwner: 2 })
+  h.manager.createScheduled({
+    ownerId: 'owner', seriesId: 'task_2', objective: '开会',
+    schedule: { at: Date.now() + 60_000, recurrence: 'daily' },
+  })
+  assert.equal((await schedule(h, 'once')).task_id, 'task_2')
+  assert.equal((await schedule(h, 'extra')).error_code, 'reminder_limit_reached')
 })
 
 test('handleScheduleReminder rejects past time with error', async () => {

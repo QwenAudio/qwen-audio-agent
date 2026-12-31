@@ -554,6 +554,18 @@ export class TaskManager {
     return { ...publicTask(task), reused: false }
   }
 
+  countScheduledForOwner(ownerId) {
+    const owner = String(ownerId || '')
+    let once = 0
+    const series = new Set()
+    for (const task of this.tasks.values()) {
+      if (task.ownerId !== owner || task.status !== TaskStatus.SCHEDULED) continue
+      if (task.seriesId) series.add(task.seriesId)
+      else once++
+    }
+    return once + series.size
+  }
+
   createScheduled({
     objective,
     ownerId,

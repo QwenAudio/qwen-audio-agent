@@ -77,6 +77,14 @@ async function scheduleReminder(runtime, callId, turnId, args) {
     return
   }
 
+  if (!runtime.reminderSchedulerEnabled) {
+    await runtime.sendOutput(callId, toolFailure(
+      'scheduler_disabled',
+      '当前网关已停用提醒调度器，未创建提醒或定时任务。已有提醒仍可查询和取消。',
+    ), turnId)
+    return
+  }
+
   const type = args.type === 'task' ? 'task' : 'reminder'
   if (type === 'task' && runtime.backendAvailability?.snapshot()?.configured === false) {
     await runtime.sendOutput(callId, toolFailure(
@@ -90,6 +98,15 @@ async function scheduleReminder(runtime, callId, turnId, args) {
     ? (objective, context) => runtime.taskOperations.runScheduled(objective, context)
     : null
 
+  // Keep admission and creation synchronous across sessions. Restoring tasks
+  // and scheduling the next occurrence of an existing series bypass this gate.
+  if (runtime.taskManager.countScheduledForOwner(runtime.ownerId) >= runtime.reminderMaxPerOwner) {
+    await runtime.sendOutput(callId, toolFailure(
+      'reminder_limit_reached',
+      `待触发的提醒和定时任务已达上限（${runtime.reminderMaxPerOwner} 个），请先取消不再需要的安排。`,
+    ), turnId)
+    return
+  }
   const task = runtime.taskManager.createScheduled({
     objective: args.reminder,
     ownerId: runtime.ownerId,

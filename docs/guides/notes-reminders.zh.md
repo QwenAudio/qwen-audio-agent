@@ -28,11 +28,15 @@ QWEN_AUDIO_NOTES_TOOL_ENABLED=false
 - “明早帮我查天气再告诉我”要求到点执行，需要配置后台 Agent。
 - 可以询问已设提醒，或明确要求取消某个提醒；重复提醒请说明是否取消整个系列。
 
-关闭提醒工具：
+隐藏新建提醒工具：
 
 ```dotenv
 QWEN_AUDIO_SCHEDULE_TOOL_ENABLED=false
 ```
+
+设置 `QWEN_AUDIO_AGENT_REMINDER_SCHEDULER=false` 会暂停内置调度器。此时可见的提醒工具会拒绝新建提醒和定时任务（`scheduler_disabled`）。已有安排仍可查询和取消，重新启用调度器后会恢复处理。
+
+每位用户在同一 Gateway 的所有会话共用 `QWEN_AUDIO_AGENT_REMINDER_MAX_PER_OWNER` 上限（默认 50，范围 1–500）。只计算待触发的提醒和定时任务，每个重复系列占一个名额。达到上限时，新建请求会返回 `reminder_limit_reached`，已有系列仍会照常续排。
 
 ## 运行条件
 

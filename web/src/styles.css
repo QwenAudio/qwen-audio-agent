@@ -558,6 +558,38 @@ header {
 header button { padding: 9px 13px; border-radius: 10px; color: #ddd; border: 1px solid #ffffff18; background: #ffffff08; }
 header .voice.active, header .video-toggle.active { color: white; border-color: #785cf4; background: #785cf4; }
 header .voice.waiting { color: #ded5ff; border-color: #927cf480; }
+header .voice:has(+ .microphone-picker) { border-radius: 10px 0 0 10px; }
+.microphone-picker {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 0 24px;
+  height: 41px;
+  margin-left: -13px;
+  border: 1px solid #ffffff18;
+  border-radius: 0 10px 10px 0;
+  background: #ffffff08;
+  -webkit-app-region: no-drag;
+}
+.desktop-conversation-panel .microphone-picker {
+  height: 32px;
+  margin-left: -8px;
+  border-color: var(--orb-chrome-field-border);
+  color: var(--orb-chrome-control);
+}
+.microphone-picker select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.microphone-picker:hover { background: var(--orb-chrome-hover, #ffffff18); }
+.microphone-picker:focus-within { outline: 2px solid var(--orb-chrome-control, #a99bff); }
+.microphone-picker.fallback { color: var(--orb-chrome-danger, #f1c665); }
+@media (max-width: 900px) {
+  .app:not(.desktop-conversation-panel) > header:has(.microphone-picker) {
+    gap: 6px;
+    padding-inline: 10px;
+    & :is(.brand div, .model-status small) { display: none; }
+    & button { font-size: 13px; padding: 3px 7px; min-height: 44px; }
+    & .microphone-picker { margin-left: -6px; height: 44px; }
+  }
+}
 header .ghost.active { color: white; border-color: #785cf480; background: #785cf42e; }
 
 /* 资料库面板：夹在 header 与主对话区之间，可折叠，不抢对话的位置 */

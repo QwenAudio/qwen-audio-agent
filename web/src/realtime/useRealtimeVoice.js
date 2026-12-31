@@ -29,6 +29,7 @@ import { createMicrophoneAudioWorkletNode } from './microphone-audio-worklet.js'
 import { createPlaybackAudioDiagnostics } from './audio-diagnostics.js'
 import {
   createMicrophoneCaptureLifecycle,
+  getMicrophoneStream,
   microphoneErrorKind,
 } from './microphone-capture.js'
 import {
@@ -230,6 +231,7 @@ export function releasesManualInputGuard(event, turnId = '') {
 export default function useRealtimeVoice({
   sessionId,
   enabled,
+  microphoneDeviceId = '',
   suspended = false,
   outputMuted = false,
   inputOnlyMute = false,
@@ -251,7 +253,7 @@ export default function useRealtimeVoice({
     undefined,
     createGatewayClientState,
   )
-  const [inputReady, setInputReady] = useState(false)
+  const [activeMicrophone, setActiveMicrophone] = useState(null)
   const [imageBufferAvailable, setImageBufferAvailable] = useState(false)
   const additionalCapabilitiesSignature = JSON.stringify(additionalCapabilities)
   const clientToolsSignature = JSON.stringify(clientTools)
@@ -291,6 +293,8 @@ export default function useRealtimeVoice({
   )].sort().join(',')
   const enabledRef = useRef(enabled)
   const inputReadyRef = useRef(false)
+  const microphoneDeviceRef = useRef(microphoneDeviceId)
+  const captureRef = useRef(null)
   const outputMutedRef = useRef(outputMuted)
   const mutedPlaybackResponses = useRef(new Set())
   const manualInputPendingRef = useRef(false)
@@ -922,9 +926,14 @@ export default function useRealtimeVoice({
   }, [sessionId])
 
   useEffect(() => {
+    microphoneDeviceRef.current = microphoneDeviceId
+    captureRef.current?.restart('device-selection')
+  }, [microphoneDeviceId])
+
+  useEffect(() => {
     if (!enabled || suspended) {
       inputReadyRef.current = false
-      setInputReady(false)
+      setActiveMicrophone(null)
       sendSocketEvent(microphoneControlEvent({
         enabled: false,
         inputOnlyMute,
@@ -935,11 +944,12 @@ export default function useRealtimeVoice({
 
     let disposed = false
     inputReadyRef.current = false
-    const setCaptureReady = ready => {
+    const setCaptureTrack = track => {
       if (disposed) return
+      const ready = Boolean(track)
       const changed = inputReadyRef.current !== ready
       inputReadyRef.current = ready
-      setInputReady(ready)
+      setActiveMicrophone(track ? { deviceId: track.getSettings?.().deviceId, label: track.label } : null)
       if (!changed) return
       sendSocketEvent(microphoneControlEvent({
         enabled: ready,
@@ -950,7 +960,7 @@ export default function useRealtimeVoice({
     const failInput = reason => {
       const message = microphoneErrorText(reason)
       inputReadyRef.current = false
-      setInputReady(false)
+      setActiveMicrophone(null)
       sendSocketEvent(microphoneControlEvent({
         enabled: false,
         inputOnlyMute,
@@ -971,16 +981,19 @@ export default function useRealtimeVoice({
     }
     const capture = createMicrophoneCaptureLifecycle({
       mediaDevices: navigator.mediaDevices,
-      acquire: async () => {
+      acquire: async ({ isCurrent }) => {
         if (!activateAudio()) {
           throw unsupportedInput(t('当前浏览器不支持实时语音播放'))
         }
         const context = audioRef.current
         if (!context) throw unsupportedInput(t('无法初始化实时语音播放'))
         if (context.state === 'suspended') await context.resume()
-        const media = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        })
+        if (!isCurrent()) return
+        const media = await getMicrophoneStream(navigator.mediaDevices, microphoneDeviceRef.current, isCurrent)
+        if (!isCurrent()) {
+          media.getTracks().forEach(track => track.stop())
+          return
+        }
         const wakeWordResampler = createStreamingResampler()
         const inputResampler = createStreamingResampler()
         let inputResamplerSocket = null
@@ -1070,10 +1083,10 @@ export default function useRealtimeVoice({
         if (captureState.state === 'ready') {
           setError('')
           setVisualError(false)
-          setCaptureReady(true)
+          setCaptureTrack(captureState.track)
           return
         }
-        setCaptureReady(false)
+        setCaptureTrack(null)
         if (captureState.error && captureState.recoverable) {
           setError(captureState.state === 'unavailable'
             ? t('未检测到可用麦克风，连接设备后会自动恢复')
@@ -1083,6 +1096,7 @@ export default function useRealtimeVoice({
       },
       onFatalError: failInput,
     })
+    captureRef.current = capture
     capture.start()
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible' && !inputReadyRef.current) {
@@ -1095,7 +1109,8 @@ export default function useRealtimeVoice({
       disposed = true
       document.removeEventListener('visibilitychange', handleVisibilityChange)
       inputReadyRef.current = false
-      setInputReady(false)
+      setActiveMicrophone(null)
+      captureRef.current = null
       capture.stop()
     }
   }, [
@@ -1222,7 +1237,8 @@ export default function useRealtimeVoice({
   return {
     state,
     visualState: visualVoiceState(state),
-    inputReady,
+    inputReady: activeMicrophone !== null,
+    activeMicrophone,
     imageBufferAvailable,
     error,
     visualError,

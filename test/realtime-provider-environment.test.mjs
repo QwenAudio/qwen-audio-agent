@@ -23,7 +23,7 @@ const legacyKeys = {
   google: ['GOOGLE_API_KEY', 'GOOGLE_LIVE_REALTIME_URL'],
   volcengine: ['DOUBAO_API_KEY', 'DOUBAO_SEEDUPLEX_REALTIME_URL'],
   'speech-to-speech': ['SPEECH_TO_SPEECH_AUTH_TOKEN', 'SPEECH_TO_SPEECH_REALTIME_URL'],
-  'minicpm-o': ['MINICPM_O_AUTH_TOKEN', 'MINICPM_O_REALTIME_URL'],
+  modelbest: ['MINICPM_O_AUTH_TOKEN', 'MINICPM_O_REALTIME_URL'],
 }
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'qwaudio-provider-env-'))
@@ -52,7 +52,7 @@ for (const provider of REALTIME_PROVIDERS) {
     const result = resolveRealtimeFrontendConfiguration(env)
     assert.equal(result.credential, 'active-key')
     assert.equal(result.active.endpoint, env.QWEN_AUDIO_REALTIME_URL)
-    assert.equal(result.active.voice, local ? '' : 'voice-override')
+    assert.equal(result.active.voice, provider.settings.some(field => field.slot === 'voice') ? 'voice-override' : '')
     assert.equal(result.active.model, local ? null : provider.settings.find(field => field.slot === 'model').default)
     assert.equal(result.active.configured, true)
     assert.equal(realtimeCredentialFromEnvironment(env), 'active-key')
@@ -73,7 +73,7 @@ for (const provider of REALTIME_PROVIDERS) {
     })
     assert.equal(result.credential, '')
     assert.equal(result.active.endpoint, provider.settings.find(field => field.slot === 'endpoint').default)
-    assert.equal(result.active.configured, local)
+    assert.equal(result.active.configured, provider.requiredConfiguration.field === 'realtimeUrl')
   })
 
   test(provider.key + ': blank optional fields use provider/model defaults', () => {
@@ -290,4 +290,32 @@ test('generated template exposes the required key without masking higher-priorit
     assert.equal(selected.active.endpoint, provider.settings.find(field => field.slot === 'endpoint').default)
   }
   assert.equal(readFileSync(paths.configPath, 'utf8'), content, 'loading overrides must not rewrite visible defaults')
+})
+
+test('ModelBest isolates local aliases and cloud settings across environment layers', () => {
+  for (const alias of ['minicpmo', 'minicpm-o', 'modelbest']) {
+    const local = {
+      QWEN_AUDIO_REALTIME_PROVIDER: alias,
+      MINICPM_O_AUTH_TOKEN: 'local-token', MINICPM_O_REALTIME_URL: 'ws://localhost/video?mode=video',
+    }
+    const selection = { QWEN_AUDIO_REALTIME_MODEL: 'MiniCPM-o-5.5' }
+    for (const env of [{ ...local, ...selection }, mergeRealtimeEnvironment(local, selection)]) {
+      const { active, credential } = resolveRealtimeFrontendConfiguration(env)
+      assert.equal(active.provider, 'modelbest')
+      assert.equal(active.adapter, 'minicpm-o-55')
+      assert.equal(active.endpoint, 'wss://api.modelbest.cn/v1/realtime?model=MiniCPM-o-5.5&mode=audio')
+      assert.equal(credential, '')
+      assert.equal(active.configured, false)
+      assert.throws(() => requireRealtimeFrontendConfiguration(env), /QWEN_AUDIO_REALTIME_API_KEY/)
+    }
+    const proxy = mergeRealtimeEnvironment(local, {
+      ...selection, QWEN_AUDIO_REALTIME_API_KEY: 'cloud-token', QWEN_AUDIO_REALTIME_URL: 'wss://proxy.example/audio',
+    })
+    assert.equal(resolveRealtimeFrontendConfiguration(proxy).credential, 'cloud-token')
+    const restored = resolveRealtimeFrontendConfiguration(mergeRealtimeEnvironment(proxy, { QWEN_AUDIO_REALTIME_MODEL: '' }))
+    assert.equal(restored.active.adapter, 'minicpm-o')
+    assert.equal(restored.active.endpoint, 'ws://127.0.0.1:8006/v1/realtime?mode=audio')
+    assert.equal(restored.credential, '')
+    assert.equal(restored.active.configured, true)
+  }
 })

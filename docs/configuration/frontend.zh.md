@@ -14,7 +14,7 @@
 | Google | `google` | Google API Key | [Gemini Live](../voice-frontends/google-live.zh.md) |
 | 火山引擎 | `volcengine` | 火山引擎语音 API Key | [Seeduplex 3.0 / Seed Realtime 1.0](#火山引擎) |
 | speech-to-speech 服务 | `speech-to-speech` | 先启动服务；默认 `ws://127.0.0.1:8765/v1/realtime` | [自行部署模型链路](../voice-frontends/speech-to-speech.zh.md) |
-| 面壁智能 / MiniCPM-o 服务 | `minicpm-o` | 先启动服务或取得兼容地址；本机默认 `ws://127.0.0.1:8006/v1/realtime?mode=audio` | [音频 / 视频模式及限制](../voice-frontends/minicpm-o.zh.md) |
+| 面壁智能 / MiniCPM-o 服务 | `modelbest` | 4.5 本地服务或 5.5 云端 API Key | [音频 / 视频模式及限制](../voice-frontends/minicpm-o.zh.md) |
 
 例如，使用默认前台：
 
@@ -38,7 +38,7 @@ QWEN_AUDIO_REALTIME_VOICE=
 
 所有前台使用相同的五个字段，只描述当前连接，不分别保存每家供应商的配置。切换供应商时，同时替换 Key 和模型，清空或替换地址、音色。前台凭据与后台、搜索、记忆服务的凭据独立。
 
-**Provider 标识供应商或服务，能否选择模型由该服务的能力决定。** 例如，先选择 `openai`，再选择 `gpt-realtime-2.1` 或 `gpt-live-1`。框架根据模型定义选择对应协议适配器；Adapter 是内部实现，不是第三个用户配置项，也不会根据模型名称猜测协议。speech-to-speech 和 MiniCPM-o 的模型由上游服务管理，Gateway 不提供模型选择。
+**Provider 标识供应商或服务，能否选择模型由该服务的能力决定。** 例如，先选择 `openai`，再选择 `gpt-realtime-2.1` 或 `gpt-live-1`。框架根据模型定义选择对应协议适配器；Adapter 是内部实现，不是第三个用户配置项，也不会根据模型名称猜测协议。speech-to-speech 的模型由上游服务管理，Gateway 不提供模型选择。
 
 ## 连接配置
 
@@ -60,11 +60,11 @@ QWEN_AUDIO_REALTIME_VOICE=
 | `google` | `gemini-3.8-live` | `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` |
 | `volcengine` | `1.2.6.1` | `wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue` |
 | `speech-to-speech` | 上游配置 | `ws://127.0.0.1:8765/v1/realtime` |
-| `minicpm-o` | 上游配置 | `ws://127.0.0.1:8006/v1/realtime?mode=audio` |
+| `modelbest` | `openbmb/MiniCPM-o-4_5` | `ws://127.0.0.1:8006/v1/realtime?mode=audio` |
 
 `openai` 选择 `gpt-live-1` 时，默认地址改为 `wss://api.openai.com/v1/live/sessions`。桌面版在同一供应商下换模型会保留 API Key；若协议适配器改变，会清空地址和音色覆盖，改用新模型默认值；`qwenaudio config set --realtime-model` 也遵循这一跨协议重置规则。直接编辑配置文件时，需自行清空或替换这两项。
 
-speech-to-speech 与 MiniCPM-o 的模型、音色由上游服务管理，应留空；服务启用 Bearer 认证时才需填写 API Key。Qwen3.8 Omni 必须填写[业务空间专属地址](../voice-frontends/qwen-omni-realtime.zh.md#配置)，不能使用 DashScope 公共默认地址。[Qwen Audio Live](../voice-frontends/qwen-audio-live.zh.md#配置) 同样需要业务空间地址，路径为 `/live`。统一配置不改变各服务的协议和能力限制，这些差异仍由 Provider adapter 处理。
+speech-to-speech 的模型、音色由上游服务管理，应留空；服务启用 Bearer 认证时才需填写 API Key。Qwen3.8 Omni 必须填写[业务空间专属地址](../voice-frontends/qwen-omni-realtime.zh.md#配置)，不能使用 DashScope 公共默认地址。[Qwen Audio Live](../voice-frontends/qwen-audio-live.zh.md#配置) 同样需要业务空间地址，路径为 `/live`。统一配置不改变各服务的协议和能力限制，这些差异仍由 Provider adapter 处理。
 
 GPT Live 与 Qwen Audio Live 均采用 Client 模式委派给已配置的后台 Agent。这两项集成不注册前台函数工具，也不支持口头授权。后台配置和客户端任务操作见 [GPT Live](../voice-frontends/gpt-live-1.zh.md#配置) 与 [Qwen Audio Live](../voice-frontends/qwen-audio-live.zh.md#配置) 指南。
 
@@ -74,6 +74,7 @@ DashScope 当前内置以下模型档案：
 | --- | --- |
 | `qwen-audio-3.1-realtime-plus`（默认） | 文字、语音 |
 | `qwen-audio-3.1-realtime-flash` | 文字、语音 |
+| `qwen-audio-4-live` | 文字、全双工语音；原生 Client 委派 |
 | `qwen-audio-3.1-live` | 文字、全双工语音；原生 Client 委派 |
 | `qwen-audio-3.0-realtime-plus` | 文字、语音 |
 | `qwen-audio-3.0-realtime-flash` | 文字、语音 |
@@ -88,8 +89,7 @@ Audio 3.0 Plus / Flash 保持 `longanqian`。显式配置 `QWEN_AUDIO_REALTIME_V
 时，须选择与模型匹配的音色。Audio 模型不支持视觉输入。模型切换和工作区端点覆盖见
 [Audio 使用说明](../voice-frontends/qwen-audio-realtime.zh.md)。
 
-Audio Live 档案采用官方双工配置，默认音色为 `yunshu`。服务 ID 仍为
-`qwen-audio-3.1-live`，内部会话模型为 4.0 Realtime Preview。请先阅读
+4 Live 使用 `beta` 和默认音色 `zhixia`，3.1 Live 使用 4.0 Realtime Preview 和默认音色 `yunshu`。请先阅读
 [Live 指南](../voice-frontends/qwen-audio-live.zh.md#配置)，不要直接复用 Realtime 地址或音色。
 
 ## 火山引擎
@@ -104,7 +104,7 @@ Audio Live 档案采用官方双工配置，默认音色为 `yunshu`。服务 ID
 
 未支持的模型 ID 会报配置错误。用户配置不能新增模型、重定义已有模型，也不能修改其 API 绑定、能力、话轮检测或接入约束；这些参数由框架的模型适配固定。现有 `QWEN_AUDIO_REALTIME_VOICE` 和会话级音色覆盖仍然有效，但须选择与当前模型兼容的音色。
 
-列表表示代码已实现的支持，不代表线上服务可用性或账号授权。请确认所选模型的账号、地域、服务地址和音色，再按下文应用并验证连接。speech-to-speech 与 MiniCPM-o 的模型继续在外部服务中配置。
+列表表示代码已实现的支持，不代表线上服务可用性或账号授权。请确认所选模型的账号、地域、服务地址和音色，再按下文应用并验证连接。speech-to-speech 的模型继续在外部服务中配置。
 
 ## 应用并验证
 
@@ -123,7 +123,7 @@ qwenaudio config set --realtime-model qwen-audio-3.1-realtime-flash
 
 ## 服务差异
 
-- **MiniCPM-o** 当前适配不支持文字输入、结构化工具调用、主动播报或会话上下文恢复；适合语音 / 视觉聊天，不用于后台编排。
+- **MiniCPM-o** 的 4.5 支持视频输入，5.5 支持语音与原生工具调用。两者均不支持文字输入、主动播报或历史上下文恢复。
 - **speech-to-speech** 的语言识别、音色、工具调用质量取决于你配置的 STT、LLM 与 TTS。
 - **Google Live** 当前不向重连后的上游会话恢复历史上下文；界面保留记录不等于模型已收到历史。
 - **Qwen Audio Live / GPT Live** 复用相同的 Gateway 任务系统，但原生输入与回传协议不同；名称中同为 `Live` 不代表 API 行为一致，详见各自指南。

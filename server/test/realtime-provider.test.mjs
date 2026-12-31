@@ -21,6 +21,7 @@ import {
   DASHSCOPE_AUDIO_30_REALTIME_MODEL,
   DASHSCOPE_AUDIO_31_REALTIME_MODEL,
   DASHSCOPE_AUDIO_31_FLASH_REALTIME_MODEL,
+  DASHSCOPE_AUDIO_4_LIVE_MODEL,
   DASHSCOPE_AUDIO_31_LIVE_MODEL,
   DASHSCOPE_AUDIO_FLASH_REALTIME_MODEL,
   DASHSCOPE_OMNI_38_FLASH_REALTIME_MODEL,
@@ -37,6 +38,7 @@ const FRONTEND_TOOL_NAMES = [
   'get_agent_task_status',
   'get_current_time',
   'notes',
+  'respond_permission',
 ]
 
 beforeEach(() => {
@@ -532,13 +534,7 @@ test('fails closed instead of ambiguously correlating two pending starts', async
 
 test('configures default Audio 3.1 with Smart Turn v2 and no acoustic VAD tuning', () => {
   const session = REALTIME_PROVIDERS.qwen.buildSession({ configured: false })
-  const permissionSession = REALTIME_PROVIDERS.qwen.buildSession({
-    configured: false,
-    agentContext: {
-      frontend: { capabilities: ['permission.respond'] },
-    },
-  })
-  const permissionTool = permissionSession.tools.find(tool => (
+  const permissionTool = session.tools.find(tool => (
     tool.function.name === 'respond_permission'
   ))
 
@@ -832,6 +828,7 @@ test('publishes the active DashScope profile without assigning one to s2s', t =>
       DASHSCOPE_OMNI_38_FLASH_REALTIME_MODEL,
       DASHSCOPE_OMNI_FLASH_REALTIME_MODEL,
       DASHSCOPE_OMNI_PLUS_REALTIME_MODEL,
+      DASHSCOPE_AUDIO_4_LIVE_MODEL,
       DASHSCOPE_AUDIO_31_LIVE_MODEL,
       DASHSCOPE_AUDIO_31_REALTIME_MODEL,
       DASHSCOPE_AUDIO_31_FLASH_REALTIME_MODEL,

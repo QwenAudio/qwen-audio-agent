@@ -22,8 +22,8 @@ for (const key of ['DASHSCOPE_API_KEY', 'DASHSCOPE_WORKSPACE_ID', 'QWEN_AUDIO_RE
   'MINICPM_O_AUTH_TOKEN']) delete process.env[key]
 Object.assign(process.env, {
   QWEN_AUDIO_REALTIME_API_KEY: miniCpm ? '' : 'fixture-only',
-  QWEN_AUDIO_REALTIME_PROVIDER: miniCpm ? 'minicpm-o' : 'dashscope',
-  QWEN_AUDIO_REALTIME_MODEL: miniCpm ? '' : 'qwen3.5-omni-plus-realtime',
+  QWEN_AUDIO_REALTIME_PROVIDER: miniCpm ? 'modelbest' : 'dashscope',
+  QWEN_AUDIO_REALTIME_MODEL: miniCpm ? 'openbmb/MiniCPM-o-4_5' : 'qwen3.5-omni-plus-realtime',
   QWEN_AUDIO_REALTIME_URL: `ws://127.0.0.1:${upstream.address().port}${miniCpm ? '/v1/realtime?mode=video' : '/realtime'}`,
   QWEN_AUDIO_REALTIME_VOICE: '',
   QWEN_AUDIO_AGENT_RUNTIME_ROOT: directory,

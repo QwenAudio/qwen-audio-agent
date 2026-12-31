@@ -179,6 +179,7 @@ test('connects to a Google Live mock service with setup and text input', async t
   await frontend.connect()
   assert.equal(frontend.ready, true)
   assert.equal(received[0].setup.model, 'models/gemini-3.8-live')
+  assert.ok(received[0].setup.tools[0].functionDeclarations.some(tool => tool.name === 'respond_permission'))
   assert.deepEqual(received[0].setup.generationConfig.responseModalities, ['AUDIO'])
   assert.equal(received[0].setup.responseModalities, undefined)
 

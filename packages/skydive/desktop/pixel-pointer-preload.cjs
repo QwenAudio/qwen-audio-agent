@@ -1,42 +1,4 @@
 const { ipcRenderer } = require('electron')
-window.addEventListener('DOMContentLoaded', () => {
-  const tip = document.getElementById('tip')
-  let motion
-  const at = (x,y) => `translate3d(${x}px,${y}px,0)`
-  ipcRenderer.on('pointer', (_, { x, y, from, kind }) => {
-    if (kind === 'clear') {
-      motion?.cancel()
-      tip.style.opacity = '0'
-      document.querySelectorAll('.pulse').forEach(n => n.remove())
-      return
-    }
-    const dest = at(x,y)
-    if (kind === 'move') {
-      // The OS cursor may have moved independently. Continue from the visible
-      // animation, or its last endpoint even after the overlay was hidden.
-      let origin = tip.style.transform
-      if (motion?.playState === 'running') origin = getComputedStyle(tip).transform
-      if (!origin && from && (from.x || from.y)) origin = at(from.x,from.y)
-      motion?.cancel()
-      if (origin && origin !== 'none' && origin !== dest) {
-        motion = tip.animate([{transform:origin}, {transform:dest}],
-          {duration:135,easing:'cubic-bezier(.18,.78,.32,1)'})
-      }
-    }
-    if (kind === 'drag') motion?.cancel()
-    tip.style.transform = dest
-    tip.style.opacity = '1'
-    if (kind === 'click') {
-      const ring = document.createElement('div')
-      ring.className = 'pulse'
-      // Layout fixes the center. CSS scale would also scale a transform translation.
-      ring.style.left = x+'px'
-      ring.style.top = y+'px'
-      document.body.insertBefore(ring,tip)
-      ring.onanimationend = () => ring.remove()
-    }
-  })
-})
 
 function drawCallout(ctx, {coords,ink,text}, obstacles) {
   const [x,y,x2,y2] = coords

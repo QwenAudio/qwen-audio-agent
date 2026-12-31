@@ -4,6 +4,7 @@ import { DEFAULT_DASHSCOPE_REALTIME_MODEL, dashscopeModels } from './realtime-mo
 import { stepfunModels } from './realtime-models/stepfun.mjs'
 import { openaiModels } from './realtime-models/openai.mjs'
 import { googleLiveModels } from './realtime-models/google.mjs'
+import { modelbestModels } from './realtime-models/modelbest.mjs'
 import { volcengineModels } from './realtime-models/volcengine.mjs'
 
 export * from './realtime-models/dashscope.mjs'
@@ -11,6 +12,7 @@ export * from './realtime-models/stepfun.mjs'
 export * from './realtime-models/openai.mjs'
 export * from './realtime-models/google.mjs'
 export * from './realtime-models/volcengine.mjs'
+export * from './realtime-models/modelbest.mjs'
 
 export const REALTIME_MODEL_BUILTINS = Object.freeze({
   dashscope: dashscopeModels,
@@ -18,6 +20,7 @@ export const REALTIME_MODEL_BUILTINS = Object.freeze({
   openai: openaiModels,
   google: googleLiveModels,
   volcengine: volcengineModels,
+  modelbest: modelbestModels,
 })
 
 // Model parameters come only from provider code, never from user configuration.

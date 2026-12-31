@@ -17,7 +17,7 @@ export function validateAction(action, frame) {
 }
 
 const elapsed = start => Math.round(performance.now() - start)
-const decisions = new Set([...actions, 'plan', 'progress', 'report', 'idle', 'check', 'ask'])
+const decisions = new Set([...actions, 'plan', 'progress', 'report', 'idle', 'check', 'ask', 'done', 'observe'])
 
 // Only known, pre-render validation errors are safe to retry. Never replay an
 // ambiguous timeout: the overlay might already have accepted the drawing.
@@ -64,11 +64,11 @@ export class SkydiveAgent {
   seenTurns = new Set()
   queue = Promise.resolve()
   closed = false
-  constructor({ host, infer, publish = state => state, onError, logger, conversation = new ComputerConversation(), active = () => true }) {
+  constructor({ host, infer, reviewAfterMs = 1000, isSilent = () => false, publish = state => state, onError, logger, conversation = new ComputerConversation(), active = () => true }) {
     if (typeof host?.call !== 'function' || typeof infer !== 'function' || typeof onError !== 'function') {
       throw new TypeError('SkydiveAgent requires host.call, infer and onError')
     }
-    Object.assign(this, { host, infer, publish, onError, logger, conversation, active })
+    Object.assign(this, { host, infer, reviewAfterMs, isSilent, publish, onError, logger, conversation, active })
     this.stream = new PixelStream(host, () => {}, error => {
       this.cancel('capture_error')
       if (!this.closed && this.active()) this.publish({ phase: 'failed' })
@@ -104,7 +104,8 @@ export class SkydiveAgent {
     input.revision++
     input.record({ user: content, turnId, revision: input.revision })
     input.changedAt = performance.now()
-    input.monitor?.abort()
+    // Steering replaces the foreground decision. A concurrent review keeps
+    // its original snapshot and reconciles newer instructions before acting.
     input.interrupt?.abort()
     return true
   }
@@ -124,7 +125,7 @@ export class SkydiveAgent {
     this.current = controller
     const { fast, slow } = this.conversation
     const input = this.input = {
-      revision: 0, originalGoal: content, fast, slow, turnId,
+      revision: 0, originalGoal: content, fast, slow, turnId, runStart: this.history.length - 1,
       record(event) { fast.record(event); slow.record(event) },
     }
     input.record({ runStart: true, user: content, turnId, revision: 0 })
@@ -164,15 +165,21 @@ export class SkydiveAgent {
     let drawingRetries = 0
     const memory = { originalGoal: input.originalGoal, plan: null, progress: null }
     let pendingReview = null
-    const predict = async (role, frame, revision, captureStart, roundSignal, periodic = false) => {
+    const predict = async (role, frame, revision, captureStart, roundSignal, { periodic = false, preflight, recheck, since } = {}) => {
       round++
       const session = input[role]
       const { messages, frames } = session.snapshot({
-        revision, periodic, actionCount, condition, latestUser: this.history.at(-1).user,
+        revision, periodic, preflight, recheck, actionCount, condition, latestUser: this.history.at(-1).user,
         active: revision > 0 || steps.length > 0,
-      })
+      }, since)
       const metrics = { round, role, turnId: input.turnId, brainSessionId: sessions[role + 'SessionId'], revision, periodic, frameCount: frames.length, width: frame.width, height: frame.height, cursorX: frame.x, cursorY: frame.y,
         model: this.infer.modelForRole?.(role), captureMs: elapsed(captureStart) }
+      if (preflight) metrics.reviewOfRound = preflight.round
+      if (role === 'slow') metrics.thinking = !recheck
+      if (recheck) {
+        metrics.recheckOfRound = recheck.round
+        metrics.newInstructions = recheck.instructions.length
+      }
       log('inference_start', metrics)
       const inferenceStart = performance.now()
       let decision
@@ -183,7 +190,7 @@ export class SkydiveAgent {
         // Some transports finish after cancellation. Do not wait for them
         // or dispatch their stale action/report.
         decision = await Promise.race([cancelled.promise, this.infer({
-          role, periodic, frame, frames, messages, memory: { ...memory, actionCount }, history: [...this.history], steps: [...steps], signal: roundSignal, condition, revision,
+          role, silent: this.isSilent(), periodic, preflight, recheck, frame, frames, messages, memory: { ...memory, actionCount }, history: [...this.history], steps: [...steps], signal: roundSignal, condition, revision,
           onMetrics: usage => {
             for (const [key, value] of Object.entries(usage)) {
               if (Number.isSafeInteger(value)) metrics[key] = value
@@ -212,6 +219,13 @@ export class SkydiveAgent {
           inferenceMs: elapsed(inferenceStart), roundMs: elapsed(captureStart) })
       }
     }
+    // Intervening actions are already in the fast journal. A delayed plan is
+    // context for its next decision, never a replacement for an active goal.
+    const recordAdvisory = review => {
+      const { result, observedAfter, observedTime, revision } = review
+      input.fast.record({ advisory: result.text, observedAfter, observedTime, actionCount, revision })
+      log('monitor_advisory', { observedAfter, observedTime, actionCount, revision })
+    }
     const pumpMonitor = () => {
       if (!pendingReview || input.monitor || intervention || role !== 'fast' || signal.aborted) return
       const { frame, revision, captureStart } = pendingReview
@@ -220,27 +234,65 @@ export class SkydiveAgent {
       const monitor = input.monitor = new AbortController()
       const monitorSignal = AbortSignal.any([signal, monitor.signal])
       const current = () => !monitorSignal.aborted && input.monitor === monitor
-        && revision === input.revision && !this.closed && this.active()
-      void predict('slow', frame, revision, captureStart, monitorSignal, true).then(result => {
+        && !this.closed && this.active()
+      const historyStart = this.history.length
+      const sourceRound = round + 1
+      const since = input.slow.latestObservationIndex
+      void predict('slow', frame, revision, captureStart, monitorSignal, { periodic: true }).then(async proposal => {
         if (!current()) return
+        let result = proposal
+        let observedAfter = frame.actionCount, observedTime = frame.time
+        let reviewedRevision = revision
+        // A progress-only result cannot steer. Revisit even that if the user
+        // changed the task. Never forward an unconfirmed plan or report.
+        if (proposal?.op !== 'progress' || input.revision !== revision) {
+          do {
+            const refreshStart = performance.now()
+            reviewedRevision = input.revision
+            const beforeCapture = actionCount
+            const fresh = await this.stream.capture('monitor_review')
+            if (!current()) return
+            if (!fresh) throw Error('Missing fresh screenshot')
+            if (reviewedRevision !== input.revision || beforeCapture !== actionCount) continue
+            observedAfter = beforeCapture
+            observedTime = fresh.time
+            const { data, width, height, time, x, y } = fresh
+            const latest = { data, width, height, time, x, y, actionCount: observedAfter }
+            input.slow.observe(latest)
+            const recheck = {
+              round: sourceRound, revision, observedAfter: frame.actionCount, proposal,
+              priorInstructions: this.history.slice(input.runStart, historyStart).map(entry => entry.user),
+              instructions: this.history.slice(historyStart).map(entry => entry.user),
+            }
+            result = await predict('slow', latest, reviewedRevision, refreshStart,
+              monitorSignal, { periodic: true, recheck, since })
+            if (!current()) return
+            if (input.revision === reviewedRevision) break
+          } while (current())
+        }
+        if (!current() || reviewedRevision !== input.revision) return
         if (result?.op === 'progress') {
           if (typeof result.summary === 'string' && result.summary.trim()) {
-            input.fast.record({ progress: result.summary, observedAfter: frame.actionCount })
+            input.fast.record({ progress: result.summary, observedAfter })
             memory.progress = result.summary.trim().slice(0, 320)
             this.publish({ phase: 'running', summary: memory.progress })
           }
           return
         }
         if (!['plan', 'report'].includes(result?.op) || !result.text?.trim()) throw Error('Invalid monitor response')
-        // Only a concrete correction or a terminal decision preempts the fast lane.
-        intervention = { result, observedAfter: frame.actionCount }
+        const review = { result, observedAfter, observedTime, revision: reviewedRevision }
+        if (observedAfter !== actionCount) {
+          if (result.op === 'plan') recordAdvisory(review)
+          return
+        }
+        intervention = review
         input.interrupt?.abort()
       }).catch(error => {
         if (current()) log('monitor_error', { reason: failureCode(error, 'monitor') })
       }).finally(() => {
         if (input.monitor !== monitor) return
         input.monitor = null
-        if (!monitorSignal.aborted && revision === input.revision && this.active()) pumpMonitor()
+        if (!monitorSignal.aborted && this.active()) pumpMonitor()
       })
     }
     try {
@@ -260,7 +312,7 @@ export class SkydiveAgent {
           await this.stream.capture('tool_result')
         }
         first = false
-        const [frame] = await this.stream.drain()
+        let [frame] = await this.stream.drain()
         guard()
         if (input.changedAt > captureStart) continue
         if (!frame) throw Error('Missing fresh screenshot')
@@ -269,11 +321,10 @@ export class SkydiveAgent {
           task = this.history.at(-1).user.slice(0, 320)
           role = 'fast'
           lastFastDecision = null
-          input.monitor = null
           pendingReview = null
           memory.plan = memory.progress = null
           drawingRetries = 0
-          intervention = null
+          if (intervention?.revision !== revision) intervention = null
           condition = null
           // An earlier plan cannot override the latest instruction. Retain
           // executed actions so the model can see what already happened.
@@ -298,10 +349,35 @@ export class SkydiveAgent {
         }
         const interrupt = input.interrupt = new AbortController()
         const roundSignal = AbortSignal.any([signal, interrupt.signal])
+        // The monitor can increment the shared round while a fast request is in flight.
+        let decisionRound = round + 1
         let decision
         if (!intervention) {
           try {
+            const startedAt = performance.now()
             decision = await predict(role, frame, revision, captureStart, roundSignal)
+            const ageMs = elapsed(startedAt)
+            if (role === 'fast' && actions.has(decision?.op) && decision.op !== 'wait'
+              && ageMs >= this.reviewAfterMs && !roundSignal.aborted) {
+              // The proposed action has never reached the host. A single new
+              // decision replaces it; do not recursively review a slow review.
+              const preflight = { round: decisionRound, proposed: decision, executed: false, ageMs }
+              input.fast.record({ pendingReview: decisionRound, executed: false })
+              const refreshStart = performance.now()
+              await this.stream.capture('preflight')
+              const [fresh] = await this.stream.drain()
+              guard()
+              roundSignal.throwIfAborted()
+              if (!fresh) throw Error('Missing fresh screenshot')
+              frame = fresh
+              const { data, width, height, time, x, y } = fresh
+              const updated = { data, width, height, time, x, y, actionCount }
+              input.fast.observe(updated)
+              input.slow.observe(updated)
+              if (pendingReview) pendingReview = { frame: updated, revision, captureStart: refreshStart }
+              decisionRound = round + 1
+              decision = await predict('fast', fresh, revision, refreshStart, roundSignal, { preflight })
+            }
           } catch (error) {
             if (signal.aborted || !interrupt.signal.aborted) throw error
           }
@@ -309,19 +385,16 @@ export class SkydiveAgent {
         guard()
         if (revision !== input.revision) continue
         if (intervention) {
-          // A click can finish while the verifier is reviewing an older frame.
-          // Recheck that terminal decision against a post-action screenshot.
-          const { result, observedAfter } = intervention
+          // A native action may finish after the review arrives but before consumption.
+          const review = intervention
           intervention = null
-          if (result.op === 'report' && observedAfter !== actionCount) {
-            decision = { op: 'check' }
-          } else {
-            role = 'slow'
-            decision = result
+          if (review.observedAfter !== actionCount) {
+            if (review.result.op === 'plan') recordAdvisory(review)
+            continue
           }
+          role = 'slow'
+          decision = review.result
         } else if (role === 'fast') {
-          // A monitor can supersede a prediction or synthesize its own check.
-          // Only a fast decision accepted for this revision counts.
           lastFastDecision = decision?.op
         }
         stage = 'validation'
@@ -347,6 +420,13 @@ export class SkydiveAgent {
             ? decision.summary.slice(0, 320) : undefined })
           role = 'fast'
           continue
+        }
+        if (decision?.op === 'observe') continue
+        if (decision?.op === 'done') {
+          stage = 'fast_completion'
+          reason = 'completed'
+          const text = typeof decision.text === 'string' ? decision.text.trim().slice(0, 1200) : ''
+          return this.publish({ phase: 'reported', task, text, reason, lastFastDecision })
         }
         if (decision?.op === 'idle' && !revision && !actionCount && !steps.length) {
           stage = 'idle'
@@ -406,7 +486,7 @@ export class SkydiveAgent {
           continue
         } finally {
           input.record({ action, actionCount, revision, receipt, result: executed ? 'dispatched' : 'interrupted' })
-          log('action', { ...actionFields(action), ...overlay, ...receipt, actionMs: elapsed(actionStart), roundMs: elapsed(captureStart),
+          log('action', { round: decisionRound, ...actionFields(action), ...overlay, ...receipt, actionMs: elapsed(actionStart), roundMs: elapsed(captureStart),
             status: executed ? 'ok' : signal.aborted ? 'aborted' : interrupt.signal.aborted ? 'superseded' : 'error', actionCount })
         }
         guard()

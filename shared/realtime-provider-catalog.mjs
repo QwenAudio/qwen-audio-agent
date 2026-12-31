@@ -12,6 +12,7 @@ export {
   DASHSCOPE_AUDIO_31_REALTIME_MODEL,
   DASHSCOPE_AUDIO_31_FLASH_REALTIME_MODEL,
   DASHSCOPE_AUDIO_31_LIVE_MODEL,
+  DASHSCOPE_AUDIO_4_LIVE_MODEL,
   DASHSCOPE_AUDIO_FLASH_REALTIME_MODEL,
   DASHSCOPE_OMNI_38_FLASH_REALTIME_MODEL,
   DASHSCOPE_OMNI_FLASH_REALTIME_MODEL,
@@ -36,6 +37,7 @@ import {
   DEFAULT_REALTIME_PROVIDER,
   REALTIME_PROVIDERS,
   realtimeRuntimeEnvironment,
+  realtimeRequiredConfiguration,
   realtimeSettingsConnection,
   realtimeSettingsFromEnvironment,
 } from './realtime-provider-definitions.mjs'
@@ -125,12 +127,12 @@ export function resolveRealtimeFrontendConfiguration(env = process.env, {
   const model = connection.model
   const voice = connection.voice
   const credential = connection.credential
-  const required = PROVIDERS[provider].requiredConfiguration
+  const modelProfile = model ? resolveRealtimeModelProfile(model, provider, modelCatalogs) : null
+  const required = realtimeRequiredConfiguration(PROVIDERS[provider], modelProfile)
   const configured = Boolean(runtime[required.key])
   const environmentAliases = PROVIDERS[provider].settings
     .find(field => field.key === required.field).environment
     .filter(key => key !== required.key)
-  const modelProfile = model ? resolveRealtimeModelProfile(model, provider, modelCatalogs) : null
   const identity = { provider, endpoint, model, voice, credential, modelProfile }
   const signature = createHash('sha256')
     .update(JSON.stringify(identity))
@@ -145,7 +147,7 @@ export function resolveRealtimeFrontendConfiguration(env = process.env, {
     modelProfile,
     voice,
     credentialConfigured: Boolean(credential),
-    requiredConfiguration: PROVIDERS[provider].requiredConfiguration,
+    requiredConfiguration: required,
     signature,
   })
 
@@ -153,7 +155,7 @@ export function resolveRealtimeFrontendConfiguration(env = process.env, {
     active,
     credential,
     modelCatalogs,
-    missingConfigurationMessage: `缺少 ${PROVIDERS[provider].requiredConfiguration.key}`
+    missingConfigurationMessage: `缺少 ${required.key}`
       + (environmentAliases.length ? `（也支持 ${environmentAliases.join('、')}）` : '')
       + '。请运行 qwenaudio config 查看配置文件位置。',
   }

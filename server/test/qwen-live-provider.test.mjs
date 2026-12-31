@@ -293,8 +293,12 @@ test('Qwen permission thinking and result commentary propagate cloud CONFLICT wi
     assert.equal(error.realtimeEvent, true)
     assert.equal(error.code, 'CONFLICT')
     assert.match(error.message, /CONFLICT: invalid_request_error: Unknown Client call or stale Agent connection/)
-    assert.equal(error.requestId, received.at(-1).event_id)
-    assert.equal(error.eventType, update.kind === 'input' ? 'session.thinking.append' : 'session.commentary.append')
+    // The media clock can append silence between the request and the error.
+    const type = update.kind === 'input' ? 'session.thinking.append' : 'session.commentary.append'
+    const requests = received.filter(message => message.type === type && message.delegation_id === 'native_task_1')
+    assert.equal(requests.length, 1)
+    assert.equal(error.requestId, requests[0].event_id)
+    assert.equal(error.eventType, type)
     assert.ok(error.elapsedMs >= 0)
     return true
   })

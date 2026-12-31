@@ -237,7 +237,8 @@ test('waits for the managed OpenClaw Gateway before starting its ACP bridge', as
   assert.equal(starts, 1)
 })
 
-test('waits for managed backend readiness before dispatching the first task', async () => {
+test('waits for managed backend readiness before dispatching the first task', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   let available = false
   let starts = 0
   const expected = new Error('stop after readiness')
@@ -260,11 +261,12 @@ test('waits for managed backend readiness before dispatching the first task', as
   })
 
   const run = adapter.runCoordinator('first task', { ownerId: 'owner' })
-  await new Promise(resolve => setTimeout(resolve, 5))
+  await new Promise(resolve => setImmediate(resolve))
   assert.equal(starts, 0)
   assert.equal(adapter.status().code, 'BACKEND_STARTING')
 
   available = true
+  t.mock.timers.tick(1)
   await assert.rejects(run, expected)
   assert.equal(starts, 1)
 })

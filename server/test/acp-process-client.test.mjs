@@ -415,7 +415,9 @@ test('preserves diagnostics written during a failed ACP request', async () => {
   )
 })
 
-test('pauses the prompt timeout while waiting for user permission', async () => {
+test('pauses the prompt timeout while waiting for user permission', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const started = Promise.withResolvers()
   let resolvePermission
   let finishPrompt
   let promptSettled = false
@@ -431,12 +433,13 @@ test('pauses the prompt timeout while waiting for user permission', async () => 
     request: (_method, _params, { signal }) => new Promise(
       (resolve, reject) => {
         finishPrompt = () => resolve({ stopReason: 'end_turn' })
+        started.resolve()
         signal.addEventListener('abort', () => reject(signal.reason), {
           once: true,
         })
       },
     ),
-    notify: async () => {},
+    notify: t.mock.fn(async () => {}),
   }
   client.sessions.set('session-one', { sessionId: 'session-one' })
 
@@ -445,12 +448,15 @@ test('pauses the prompt timeout while waiting for user permission', async () => 
   }).finally(() => {
     promptSettled = true
   })
-  await new Promise(resolve => setTimeout(resolve, 10))
+  await started.promise
+  t.mock.timers.tick(10)
   const permission = client.handlePermission({
     sessionId: 'session-one',
   }, new AbortController().signal)
 
-  await new Promise(resolve => setTimeout(resolve, 45))
+  t.mock.timers.tick(45)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(client.context.notify.mock.callCount(), 0)
   assert.equal(promptSettled, false)
 
   resolvePermission({ outcome: { outcome: 'selected', optionId: 'allow' } })
@@ -463,7 +469,9 @@ test('pauses the prompt timeout while waiting for user permission', async () => 
   })
 })
 
-test('pauses the prompt timeout while waiting for elicited input', async () => {
+test('pauses the prompt timeout while waiting for elicited input', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const started = Promise.withResolvers()
   let resolveInput
   let finishPrompt
   let promptSettled = false
@@ -479,12 +487,13 @@ test('pauses the prompt timeout while waiting for elicited input', async () => {
     request: (_method, _params, { signal }) => new Promise(
       (resolve, reject) => {
         finishPrompt = () => resolve({ stopReason: 'end_turn' })
+        started.resolve()
         signal.addEventListener('abort', () => reject(signal.reason), {
           once: true,
         })
       },
     ),
-    notify: async () => {},
+    notify: t.mock.fn(async () => {}),
   }
   client.sessions.set('session-one', { sessionId: 'session-one' })
 
@@ -493,14 +502,17 @@ test('pauses the prompt timeout while waiting for elicited input', async () => {
   }).finally(() => {
     promptSettled = true
   })
-  await new Promise(resolve => setTimeout(resolve, 10))
+  await started.promise
+  t.mock.timers.tick(10)
   const elicitation = client.handleElicitation({
     sessionId: 'session-one',
     mode: 'form',
     message: 'Choose an output language',
   }, new AbortController().signal)
 
-  await new Promise(resolve => setTimeout(resolve, 45))
+  t.mock.timers.tick(45)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(client.context.notify.mock.callCount(), 0)
   assert.equal(promptSettled, false)
 
   resolveInput({ action: 'accept', content: { language: 'zh' } })

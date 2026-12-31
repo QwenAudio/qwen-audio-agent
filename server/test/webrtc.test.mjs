@@ -55,7 +55,22 @@ test('PCM preserves byte order, stereo folding and streaming boundaries', () => 
   for (let offset = 0; offset < input.length; offset += 137) actual.push(...stream.push(input.subarray(offset, offset + 137)))
   actual.push(...stream.finish())
   assert.deepEqual(actual, expected)
-  assert.ok(Math.abs(actual.length - 1600) <= 1)
+  assert.equal(actual.length, 1600)
+})
+
+test('PCM flush drains only the input duration regardless of chunk boundaries', () => {
+  for (const rate of [16000, 24000, 44100]) {
+    assert.equal(new PcmResampler(rate, 48000).finish().length, 0)
+    const input = Int16Array.from({ length: rate / 10 }, (_, i) => Math.round(8000 * Math.sin(i / 8)))
+    const once = new PcmResampler(rate, 48000)
+    const expected = [...once.push(input), ...once.finish()]
+    assert.equal(expected.length, 4800)
+    const stream = new PcmResampler(rate, 48000)
+    const actual = []
+    for (let offset = 0; offset < input.length; offset += 137) actual.push(...stream.push(input.subarray(offset, offset + 137)))
+    actual.push(...stream.finish())
+    assert.deepEqual(actual, expected)
+  }
 })
 
 test('PCM downsampling attenuates frequencies above destination Nyquist', () => {

@@ -71,8 +71,8 @@ function harness({ occupied = [], saveError = null } = {}) {
     },
   })
   runInContext(micShortcutSource, context)
-  assert.equal(presence.registerShortcut(PREVIOUS.wakeShortcut), true)
-  assert.equal(context.registerMicToggleShortcut(PREVIOUS.micToggleShortcut), true)
+  assert.equal(presence.registerShortcut(PREVIOUS.wakeShortcut), !blocked.has(PREVIOUS.wakeShortcut))
+  assert.equal(context.registerMicToggleShortcut(PREVIOUS.micToggleShortcut), !blocked.has(PREVIOUS.micToggleShortcut))
   registrations.length = 0
 
   return {
@@ -80,6 +80,9 @@ function harness({ occupied = [], saveError = null } = {}) {
     events,
     registrations,
     presence,
+    blocked,
+    pauseMic: () => context.pauseMicToggleShortcut(),
+    resumeMic: () => context.resumeMicToggleShortcut(),
     saved: () => ({ ...saved }),
     saveCalls: () => saveCalls,
     activeMic: () => runInContext('micToggleShortcut', context),
@@ -106,6 +109,38 @@ function assertRestored(desktop) {
     'qwen-audio-agent:mic-toggle',
   ])
 }
+
+test('resuming after a startup conflict retries the configured wake and mic keys', () => {
+  const desktop = harness({ occupied: Object.values(PREVIOUS) })
+  desktop.presence.pauseShortcut()
+  desktop.pauseMic()
+  assert.equal(desktop.presence.resumeShortcut(), false)
+  assert.equal(desktop.resumeMic(), false)
+  assert.deepEqual(desktop.registrations, Object.values(PREVIOUS))
+
+  desktop.blocked.clear()
+  desktop.presence.pauseShortcut()
+  desktop.pauseMic()
+  assert.equal(desktop.presence.resumeShortcut(), true)
+  assert.equal(desktop.resumeMic(), true)
+  assertRestored(desktop)
+})
+
+test('replacing a shortcut after a failed resume leaves its new owner registered', () => {
+  for (const action of Object.keys(PREVIOUS)) {
+    const key = PREVIOUS[action]
+    const desktop = harness()
+    if (action === 'wakeShortcut') desktop.presence.pauseShortcut()
+    else desktop.pauseMic()
+    const otherAction = () => {}
+    desktop.callbacks.set(key, otherAction)
+    const restored = action === 'wakeShortcut' ? desktop.presence.resumeShortcut() : desktop.resumeMic()
+    assert.equal(restored, false)
+    desktop.apply({ [action]: NEXT[action] })
+    assert.equal(desktop.callbacks.get(key), otherAction)
+    assert.equal(desktop.callbacks.has(NEXT[action]), true)
+  }
+})
 
 test('registers both changed shortcuts before saving their configuration', () => {
   const desktop = harness()

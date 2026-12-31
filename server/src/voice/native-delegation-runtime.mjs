@@ -1,5 +1,5 @@
 import { TaskDomainEvent as Event } from '../task/task-events.mjs'
-import { TaskNotificationPolicy } from '../task/task-state.mjs'
+import { isTaskTerminal, TaskNotificationPolicy } from '../task/task-state.mjs'
 import { frontendInputProjection, inputFileParts, inputPartRef, inputText } from '../../../shared/input-parts.mjs'
 
 const TERMINAL = new Set([Event.COMPLETED, Event.FAILED, Event.CANCELLED])
@@ -202,6 +202,10 @@ export class NativeDelegationRuntime {
           if (!change.sent) {
             if (parent.rejected) throw new Error('目标修改未成功，本次修改未提交。')
             if (root.finalUpdate) throw new Error('原任务已结束，排队的修改未提交。')
+            // Wait for the imminent terminal event instead of colliding with update_busy
+            // when TaskOperations.run() emits UPDATED while its finally block settles.
+            const task = this.taskManager.tasks?.get(root.taskId)
+            if (task && !isTaskTerminal(task.status) && task.backendPhase === 'settled') return
             this.assertAvailable()
             this.taskOperations.update(input, context)
             change.sent = true

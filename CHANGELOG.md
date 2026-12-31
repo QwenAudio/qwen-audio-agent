@@ -17,6 +17,8 @@
 - [X-Omni 示例](docs/scenarios/x-omni.zh.md) 现在要求通过 `QWEN_AUDIO_REALTIME_MODEL` 显式指定视觉模型。
 - 构建依赖 `tar` 升级到 8.2.3，并增加 `node-gyp` 解压兼容性测试。
 
+- 修复 Skydive 后台截屏失败时可能提前关闭连接或开始下一次桌面任务的问题。清理流程会等待同一次停止请求结束。
+
 ## 2.3.0
 
 ### 新增功能

@@ -170,7 +170,9 @@ test('host tool sources use negotiated actions, scoped assets and disconnect can
   await waitUntil(() => output != null).catch(error => {
     throw new Error(error.message + JSON.stringify(client.received))
   })
-  assert.deepEqual(output, { observed: 'fresh image', refs: ['input_1'] })
+  assert.equal(output.observed, 'fresh image')
+  assert.equal(output.refs.length, 1)
+  assert.match(output.refs[0], /^input_[1-9]\d*$/u)
   client.socket.close()
   await waitUntil(() => executionContext.signal.aborted)
 })

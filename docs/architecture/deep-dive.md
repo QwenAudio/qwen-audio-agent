@@ -200,7 +200,10 @@ This rule does not depend on the wording of a particular case.
 The Gateway automatically carries current-turn attachments as native protocol
 parts, never as a model-visible JSON manifest. Only work that explicitly
 depends on an earlier image or file uses the optional `input_refs` field with a
-conversation-local input ID. Task IDs, owner identity, lifecycle, timestamps,
+conversation-local input ID. Treat each `input_N` as an opaque string. Once the
+Gateway restarts or evicts the attachment, its history entry retains the name
+but the user must upload the file again to reference it.
+Task IDs, owner identity, lifecycle, timestamps,
 and routing remain structured Gateway/BackendPort data and are not placed in
 the backend Agent's instruction. The working directory and user time zone are
 not repeated in every prompt; protocol or backend runtime context owns them.

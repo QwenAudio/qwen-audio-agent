@@ -112,16 +112,19 @@ export function buildRecentConversationContext(messages = []) {
   for (const message of candidates.toReversed()) {
     const content = clean(message.content)
     if (!content) continue
-    const inputSummary = (message.inputs || []).map(input => [
+    const inputs = message.inputs || []
+    const inputSummary = inputs.filter(input => input.ref).map(input => [
       clean(input.ref),
       clean(input.label || input.filename || input.type),
       clean(input.filename),
       clean(input.mime),
     ].filter(Boolean).join(' · ')).filter(Boolean).join('；')
     const base = `${message.role === 'user' ? '用户' : '助手'}: ${content}`
-    const line = inputSummary
-      ? `${base}（可引用输入：${inputSummary}）`
-      : base
+    const expired = inputs.filter(input => !input.ref)
+      .map(input => clean(input.filename || input.label || input.type)).filter(Boolean).join('；')
+    const line = base
+      + (inputSummary ? `（可引用输入：${inputSummary}）` : '')
+      + (expired ? `（附件已失效，请重新上传：${expired}）` : '')
     if (selected.length && used + line.length > MAX_RECENT_CHARS) break
     selected.unshift(line)
     used += line.length

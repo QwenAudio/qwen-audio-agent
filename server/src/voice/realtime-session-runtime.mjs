@@ -189,9 +189,19 @@ export function createRealtimeSessionRuntime({
   // visible/durable conversation or backend work.
   const realtimeRecoveryContext = new RealtimeRecoveryContext()
   let contentRecoveryGeneration = 0
-  const frontendRecentMessages = () => realtimeRecoveryContext.project(
-    conversationSync.frontendContext({ ownerId, sessionId }),
-  )
+  const frontendRecentMessages = () => {
+    const messages = realtimeRecoveryContext.project(
+      conversationSync.frontendContext({ ownerId, sessionId }),
+    )
+    if (!messages.some(message => message.inputs?.length)) return messages
+    const available = inputAssets.availableRefs?.({ ownerId, sessionId })
+    return messages.map(message => ({
+      ...message,
+      inputs: (message.inputs || []).map(input => (
+        available?.has(input.ref) ? input : { ...input, ref: null }
+      )),
+    }))
+  }
   const baseAgentContext = () => ({
     client: clientContext,
     frontend: {

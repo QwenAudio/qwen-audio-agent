@@ -26,10 +26,11 @@ test('assigns stable session-scoped references and exposes safe metadata', () =>
     parts: [image],
   })
 
-  assert.equal(inputPartRef(first), 'input_1')
-  assert.equal(inputPartRef(again), 'input_1')
+  const ref = inputPartRef(first)
+  assert.match(ref, /^input_[1-9]\d*$/u)
+  assert.equal(inputPartRef(again), ref)
   assert.deepEqual(registry.metadataForParts([first]), [{
-    ref: 'input_1',
+    ref,
     type: 'image',
     label: '[Image 1]',
     filename: 'cat.png',
@@ -46,39 +47,61 @@ test('resolves assets only inside the owning conversation', () => {
     parts: [image],
   })
 
+  const refs = [inputPartRef(registered)]
   assert.deepEqual(
     registry.resolve({
       ownerId: 'owner',
       sessionId: 'voice',
-      refs: ['input_1'],
+      refs,
     }),
     [registered],
   )
   assert.throws(() => registry.resolve({
     ownerId: 'other-owner',
     sessionId: 'voice',
-    refs: ['input_1'],
+    refs,
   }), /已经失效/)
   assert.throws(() => registry.resolve({
     ownerId: 'owner',
     sessionId: 'other-session',
-    refs: ['input_1'],
+    refs,
   }), /已经失效/)
 })
 
 test('expires conversation assets without retaining stale references', () => {
   const registry = new InputAssetRegistry({ sessionTtlMs: 1 })
-  registry.registerParts({
+  const [registered] = registry.registerParts({
     ownerId: 'owner',
     sessionId: 'voice',
     parts: [image],
   })
   const state = registry.peek('owner', 'voice')
   state.lastAccessedAt = 0
+  assert.equal(registry.availableRefs({ ownerId: 'owner', sessionId: 'voice' }).size, 0)
 
   assert.throws(() => registry.resolve({
     ownerId: 'owner',
     sessionId: 'voice',
-    refs: ['input_1'],
+    refs: [inputPartRef(registered)],
   }), /已经失效/)
 })
+
+for (const eviction of ['restart', 'session TTL', 'session capacity', 'asset capacity']) {
+  test(`an old reference never selects another file after ${eviction}`, () => {
+    const identity = { ownerId: 'owner', sessionId: 'voice' }
+    let registry = new InputAssetRegistry({ maxSessions: 1, maxAssetsPerSession: 1 })
+    const [first] = registry.registerParts({ ...identity, parts: [image] })
+    const oldRef = inputPartRef(first)
+    if (eviction === 'restart') registry = new InputAssetRegistry()
+    if (eviction === 'session TTL') registry.prune(Date.now() + registry.sessionTtlMs)
+    if (eviction === 'session capacity') {
+      registry.registerParts({ ...identity, sessionId: 'other', parts: [image] })
+    }
+    const [current] = registry.registerParts({
+      ...identity,
+      parts: [{ ...image, filename: 'dog.png', url: 'data:image/png;base64,YQ==' }],
+    })
+    assert.throws(() => registry.resolve({ ...identity, refs: [oldRef] }), /找不到|失效/)
+    assert.deepEqual(registry.resolve({ ...identity, refs: [inputPartRef(current)] }), [current])
+  })
+}

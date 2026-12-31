@@ -99,7 +99,7 @@ https://github.com/user-attachments/assets/5f6c77c6-0729-4af5-a30d-2e4196254c8f
 | 语音前台 | 部署方式 | 接入准备 | 特点 |
 | --- | --- | --- | --- |
 | [Qwen Audio 3.0/3.1 Realtime](docs/voice-frontends/qwen-audio-realtime.zh.md) | 云端 | 百炼 API Key | 双工语音、工具调用 |
-| [Qwen Audio 3.1 Live](docs/voice-frontends/qwen-audio-live.zh.md) | 云端 | 百炼 API Key + 业务空间专属地址 | 全双工语音、Client 模式原生任务委派 |
+| [Qwen Audio 4 Live / 3.1 Live](docs/voice-frontends/qwen-audio-live.zh.md) | 云端 | 百炼 API Key + 业务空间专属地址 | 全双工语音、Client 模式原生任务委派 |
 | [GPT Realtime](docs/voice-frontends/openai-realtime.zh.md) / [GPT Live](docs/voice-frontends/gpt-live-1.zh.md) | 云端 | OpenAI API Key | Realtime 直接调用工具；Live 全双工语音、委托调用工具 |
 | [Google Gemini Live](docs/voice-frontends/google-live.zh.md) | 云端 | Google API Key | 实时视频输入 |
 | [Qwen3.5-Omni Realtime](docs/voice-frontends/qwen-omni-realtime.zh.md) | 云端 | 百炼 API Key | 实时视频输入 |

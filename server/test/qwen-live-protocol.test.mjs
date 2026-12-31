@@ -137,6 +137,28 @@ test('pending requests preserve actual form questions without tools, UI wording 
   assert.equal(protocol.encodeOutgoing({ type: 'session.instruction.append', delegation_id: 'task_1', content: 'question' }), null)
 })
 
+test('frontend calls deduplicate by event and call ID without executing or sharing delegation IDs', t => {
+  const reports = []
+  const connect = () => harness(t, { live4: true, diagnose: report => reports.push(report) }).feed
+  const feed = connect()
+  const call = (event_id, call_id, type = 'response.output_item.done') => ({
+    type: 'session.event', event_id,
+    event: { type, item: { type: 'function_call', name: 'lookup', call_id, arguments: '{}' } },
+  })
+  assert.deepEqual(feed(call('partial', 'A', 'response.output_item.added')), [])
+  assert.deepEqual(feed(call('missing', '')), [])
+  assert.equal(reports.length, 0)
+  assert.equal(feed(delegation('A')).length, 1)
+  assert.deepEqual(feed(call('evt1', 'A')), [])
+  assert.deepEqual(feed(call('evt1', 'B')), [])
+  assert.deepEqual(feed(call('evt2', 'A')), [])
+  assert.deepEqual(reports, [{ event: 'realtime.frontend_tool.ignored', reason: 'tools_disabled' }])
+  assert.deepEqual(feed(call('evt3', 'B')), [])
+  assert.equal(reports.length, 2)
+  assert.deepEqual(connect()(call('evt1', 'A')), [])
+  assert.equal(reports.length, 3)
+})
+
 test('native tool or Responses events cannot execute frontend tools or forge Gateway lifecycle state', t => {
   const { feed } = harness(t)
   for (const event of [

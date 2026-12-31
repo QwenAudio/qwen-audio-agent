@@ -5,6 +5,18 @@ macOS and the Qwen Audio Realtime voice frontend. By default, both modes share t
 pipeline and turn management. The Skydive agent takes text instructions and controls the desktop
 using visual models that support the Chat Completions API.
 
+## Guide Only
+
+In **Settings → Backend Agent → Skydive**, set **Mode** to **Guide Only (no input)** and apply.
+Try “Show me where to export this chart.” Skydive can mark the screen and explain the next step.
+You click or type, then ask for the next step. Screenshots and transcripts still go to the vision service.
+
+The desktop locks this choice at the start of each run, including follow-up instructions.
+It blocks mouse and keyboard input even when the model requests it. Finish or stop the run
+before changing modes. The setting persists across restarts. You can also set
+`QWEN_AUDIO_COMPUTER_CONTROL_MODE=guide` in `config.env`. Select **Allow keyboard and mouse**
+(`control`, the default) to restore input.
+
 ## Silent mode
 
 With Skydive enabled, turn on **Silent mode** below the orb toolbar or in the tray menu.
@@ -28,8 +40,8 @@ Every final transcript goes directly to the desktop agent, including repeated re
    `https://dashscope.aliyuncs.com/compatible-mode/v1`. Existing custom URLs are preserved.
    **Move sensitive content off the primary display first.** The service receives screenshots
    and transcripts.
-4. In **System Settings → Privacy & Security**, grant **Screen Recording** and **Accessibility**
-   to **Qwen Audio Agent**. Voice input also requires microphone access. The packaged app captures
+4. In **System Settings → Privacy & Security**, grant **Screen Recording** to **Qwen Audio Agent**.
+   **Accessibility** is needed only for keyboard and mouse input. Voice input also requires microphone access. The packaged app captures
    the display and sends mouse and keyboard events directly. When running from source, look for
    **Electron** in the Accessibility list.
 

@@ -19,6 +19,7 @@ const advancedKeys = {
 }
 
 export const computerKeys = {
+  computerControlMode: 'QWEN_AUDIO_COMPUTER_CONTROL_MODE',
   computerModel: 'QWEN_AUDIO_COMPUTER_MODEL',
   computerBaseUrl: 'QWEN_AUDIO_COMPUTER_BASE_URL',
   computerApiKey: 'QWEN_AUDIO_COMPUTER_API_KEY',
@@ -39,6 +40,7 @@ function computerField(field, value) {
   const text = String(value).trim()
   if (/[\r\n\0]/.test(text)) throw Error('Computer Use 配置不能包含换行。')
   if (field.endsWith('Frames')) return frameLimit(text)
+  if (field === 'computerControlMode' && !['control', 'guide'].includes(text)) throw Error('请选择有效的操作模式。')
   if (field === 'computerModel' && !text) throw Error('请填写视觉模型名称。')
   if (field === 'computerBaseUrl' && text) {
     let url
@@ -78,6 +80,11 @@ export function hasInvalidComputerOverrides(env) {
   return readComputerSettings(env).invalidComputerFields?.some(field => Object.hasOwn(advancedKeys, field))
 }
 
+export function computerControlMode(settings) {
+  if (settings.invalidComputerFields?.includes('computerControlMode')) return 'guide'
+  return settings.computerControlMode ?? 'control'
+}
+
 function dashScopeBaseUrl(env) {
   return env.DASHSCOPE_BASE_URL?.trim() || DEFAULT_COMPUTER_BASE_URL
 }
@@ -101,6 +108,7 @@ export function publicComputerSettings(settings, env = {}) {
   }
   return {
     ...rest, computerModel: settings.computerModel || DEFAULT_COMPUTER_MODEL,
+    computerControlMode: computerControlMode(settings),
     computerBaseUrl: base,
     computerKeyConfigured: Boolean(custom ? computerApiKey : env.DASHSCOPE_API_KEY?.trim()),
   }

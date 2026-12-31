@@ -1,5 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 
+export const overlayActions = new Set(['draw_screen', 'annotate_screen', 'explain_screen', 'clear_annotations'])
+
 export class PixelStream {
   active = false
   latestFrame = null
@@ -8,8 +10,9 @@ export class PixelStream {
   async start() {
     if (this.active) return
     const epoch = ++this.epoch
-    await this.host.call({op:'start'})
+    const session = await this.host.call({op:'start'})
     if (epoch !== this.epoch) return
+    this.guideOnly = session?.guideOnly === true
     this.active = true
     await this.capture('start')
     if (!this.active) throw Error('Unable to capture the primary display')
@@ -32,7 +35,7 @@ export class PixelStream {
       await sleep(a.ms,undefined,{signal})
       return
     }
-    if (!['move','click','drag','scroll','press','hold','release','hotkey','text','annotate_screen','draw_screen','explain_screen'].includes(a.op)) throw Error('Invalid action')
+    if (!overlayActions.has(a.op) && !['move','click','drag','scroll','press','hold','release','hotkey','text'].includes(a.op)) throw Error('Invalid action')
     return this.host.call(a)
   }
   async capture(reason) {

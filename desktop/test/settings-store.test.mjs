@@ -218,6 +218,22 @@ test('Skydive displays the effective endpoint without exposing a fallback creden
   assert.equal(publicComputerSettings({}, { DASHSCOPE_BASE_URL: 'https://user:secret@invalid.test/' }).computerBaseUrl, '')
 })
 
+test('Skydive keeps Guide Only across restarts and rejects an unknown control mode', t => {
+  const root = temporaryRoot(t)
+  const open = () => createSettingsStore({ configDir: root, clientDir: join(root, 'client'), env: {} })
+  const store = open()
+  assert.equal(publicComputerSettings(store.load()).computerControlMode, 'control')
+  store.save({ computerControlMode: 'guide' })
+  assert.equal(open().load().computerControlMode, 'guide')
+  assert.throws(() => store.save({ computerControlMode: 'other' }), /操作模式/)
+  assert.equal(open().load().computerControlMode, 'guide')
+  writeFileSync(store.path, 'QWEN_AUDIO_COMPUTER_CONTROL_MODE=typo\n')
+  assert.deepEqual(open().load().invalidComputerFields, ['computerControlMode'])
+  assert.equal(publicComputerSettings(open().load()).computerControlMode, 'guide')
+  store.save({ computerControlMode: 'control' })
+  assert.equal(open().load().computerControlMode, 'control')
+})
+
 test('changing the vision model writes only the shared model and preserves explicit overrides', t => {
   const root = temporaryRoot(t)
   const env = { QWEN_AUDIO_COMPUTER_MODEL: 'from-shell' }

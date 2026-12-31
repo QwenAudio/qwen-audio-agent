@@ -84,6 +84,44 @@ test('an accessibility change only affects input, never replays a denied command
   assert.equal(posts.length, 4)
 })
 
+test('Guide Only is locked by the desktop host until stop, even for direct IPC requests', async () => {
+  let guideOnly = true
+  const executed = []
+  const display = { id: 1, size: { width: 100, height: 80 } }
+  const thumbnail = { isEmpty: () => false, getSize: () => display.size, toJPEG: () => Buffer.from('fake') }
+  const host = pixelHost({
+    isGuideOnly: () => guideOnly,
+    screen: { getPrimaryDisplay: () => display, getCursorScreenPoint: () => ({ x: 0, y: 0 }) },
+    desktopCapturer: { getSources: async () => [{ display_id: '1', thumbnail }] },
+    systemPreferences: { getMediaAccessStatus: () => 'granted' },
+    globalShortcut: { register: () => true, unregister() {} },
+    tray: { setTitle() {} },
+    input: { execute: action => executed.push(action.op), release() {} },
+  })
+  const replies = []
+  const child = { pid: 1, postMessage: reply => replies.push(reply) }
+  async function send(op) {
+    await host.handle(child, { id: 'one', seq: replies.length, action: { op, guideOnly: false } })
+    return replies.at(-1)
+  }
+  assert.equal((await send('start')).value.guideOnly, true)
+  guideOnly = false
+  await send('frame')
+  for (const op of ['click', 'move', 'drag', 'scroll', 'press', 'hotkey', 'text', 'hold', 'release', 'unknown']) {
+    assert.match((await send(op)).error, /Guide Only/)
+  }
+  assert.deepEqual(executed, [])
+  const overlays = ['draw_screen', 'annotate_screen', 'explain_screen', 'clear_annotations']
+  for (const op of overlays) assert.equal((await send(op)).error, undefined)
+  assert.deepEqual(executed, overlays)
+  await send('stop')
+  await send('start')
+  await send('frame')
+  await send('click')
+  assert.deepEqual(executed, [...overlays, 'click'])
+  await send('stop')
+})
+
 test('revoking input access during text entry stops before the next chunk', async () => {
   const posts = []
   const input = createInput((op, ...args) => op === 0 ? !posts.length : posts.push([op, ...args]))

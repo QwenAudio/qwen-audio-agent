@@ -16,9 +16,11 @@ export class GatewayClientReplayBuffer {
   append(event) {
     const recorded = Object.freeze({
       ...event,
-      sequence: ++this.sequence,
+      sequence: this.sequence + 1,
     })
-    this.events.push(recorded)
+    // Keep replay history independent of the nested task objects used by live callers.
+    this.events.push(structuredClone(recorded))
+    this.sequence = recorded.sequence
     if (this.events.length > this.limit) this.events.shift()
     return recorded
   }
@@ -47,7 +49,7 @@ export class GatewayClientReplayBuffer {
     const available = this.events.filter(event => event.sequence > after)
     const events = available.slice(0, pageSize)
     return {
-      events: events.map(event => ({ ...event })),
+      events: structuredClone(events),
       earliestSequence,
       latestSequence,
       nextSequence: events.at(-1)?.sequence || after,

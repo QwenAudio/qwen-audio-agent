@@ -22,6 +22,31 @@ test('retains only bounded Task lifecycle events with monotonic sequence', () =>
   )
 })
 
+test('retains the nested task state at each sequence even if the same task object is reused', () => {
+  const buffer = new GatewayClientReplayBuffer()
+  const task = { id: 'task-1', status: 'running', steps: [{ title: 'first' }] }
+  const running = buffer.append({ type: 'task.running', task })
+  task.status = 'completed'
+  task.steps[0].title = 'last'
+  buffer.append({ type: 'task.completed', task })
+  running.task.steps.push({ title: 'extra' })
+
+  const [first, last] = buffer.replay().events
+  assert.equal(first.task.status, 'running')
+  assert.deepEqual(first.task.steps, [{ title: 'first' }])
+  assert.equal(last.task.status, 'completed')
+  assert.deepEqual(last.task.steps, [{ title: 'last' }])
+})
+
+test('editing a replay page cannot change the next replay', () => {
+  const buffer = new GatewayClientReplayBuffer()
+  buffer.append({ type: 'task.progress', task: { id: 'task-1', steps: [{ title: 'saved' }] } })
+  buffer.replay().events[0].task.steps[0].title = 'changed'
+
+  assert.equal(buffer.replay().events[0].task.steps[0].title, 'saved')
+  assert.deepEqual(buffer.cursor(), { earliestSequence: 1, latestSequence: 1 })
+})
+
 test('paginates a replay window without advancing the underlying cursor', () => {
   const buffer = new GatewayClientReplayBuffer()
   for (let index = 0; index < 3; index += 1) {

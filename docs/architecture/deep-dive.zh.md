@@ -356,6 +356,10 @@ BackendWorkRuntime 只负责把执行请求转换为 BackendPort 调用，系统
 语音授权工具立即返回本地受理回执，客户端卡片等待同一决定的后台确认。模型工具回执
 和公开协议响应仍由各自入口生成，不引入额外 LLM、传输协议或任务状态机。
 
+如果会话日志漏写事件，旧排程不能覆盖任务存储里的终态。定时任务或提醒被清理后，
+`tasks.json` 的 `retiredSchedules` 按短 ID 保留创建时间和身份指纹，不保留任务正文或附件。
+这样连续重启也能识别旧排程，较新的任务仍可复用短 ID。恢复时至少需要一份成功写入的终态记录。
+
 每条前台连接还拥有独立的 `SessionTaskCoordinator`，按 owner/session 观察用户任务、
 协调待确认权限与补充输入，并从 TaskManager 领取最终结果通知。它不运行模型，也不解析
 协议帧，更不是 ACP 后台的协调 Session。`voice/realtime-task-presentation.mjs` 生成模型可见文本并接入已有播报管理器，

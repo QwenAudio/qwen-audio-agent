@@ -460,6 +460,13 @@ wait for the same decision's backend acknowledgement. Model receipts and public
 protocol responses remain entry-specific. No new LLM, transport or state machine
 is introduced.
 
+When a journal write is missed, an older schedule cannot reopen a terminal task
+in the compact store. After retention removes a scheduled task or reminder,
+`tasks.json` keeps its creation time and an identity fingerprint per short ID
+in `retiredSchedules`. This survives further restarts without retaining task text
+or attachments. A later lifetime can reuse the ID. Recovery still needs at
+least one durable record of the terminal state.
+
 Each frontend connection also owns a `SessionTaskCoordinator`. It observes only
 the relevant owner's/session's user Tasks, coordinates pending permissions and
 input requests, and claims final-result notifications from TaskManager. It neither

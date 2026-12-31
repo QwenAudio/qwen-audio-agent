@@ -1,4 +1,4 @@
-# Qwen Audio 3.1 Live
+# Qwen Audio 4 Live / 3.1 Live
 
 Qwen Audio Live 负责全双工语音交流，并判断何时委派工作。本集成采用 **Client 模式**：
 Gateway 通过已配置的后台 Agent 执行委派任务，再回传进度、追问与结果，
@@ -11,8 +11,8 @@ Gateway 通过已配置的后台 Agent 执行委派任务，再回传进度、�
 ```dotenv
 QWEN_AUDIO_REALTIME_PROVIDER=dashscope
 QWEN_AUDIO_REALTIME_API_KEY=your-dashscope-key
-QWEN_AUDIO_REALTIME_MODEL=qwen-audio-3.1-live
-QWEN_AUDIO_REALTIME_URL=wss://<WorkspaceId>.cn-beijing.maas.aliyuncs.com/api-ws/v1/live?model=qwen-audio-3.1-live
+QWEN_AUDIO_REALTIME_MODEL=qwen-audio-4-live
+QWEN_AUDIO_REALTIME_URL=wss://<WorkspaceId>.cn-beijing.maas.aliyuncs.com/api-ws/v1/live
 QWEN_AUDIO_REALTIME_VOICE=
 
 # 示例：选择已经安装并完成登录的后台 Agent。
@@ -25,22 +25,24 @@ Live 必须使用业务空间专属地址，不能沿用 DashScope 公共 `/real
 未显式配置 `QWEN_AUDIO_REALTIME_URL` 时，也可以沿用兼容配置
 `DASHSCOPE_WORKSPACE_ID`，由框架生成 Live 地址。
 
-桌面端选择 **语音前台 → DashScope → Qwen Audio 3.1 Live**，然后填写业务空间地址。
+桌面端选择 **语音前台 → DashScope → Qwen Audio 4 Live**，然后填写业务空间地址。
 供应商仍为 `dashscope`，无需另选协议。从 Realtime 切换时，应替换地址并清除不兼容的音色覆盖。
 终端 Gateway 修改文件后需重启；已安装的后台服务执行 `qwenaudio gateway restart`。
 
-| 配置 | 本集成使用值 |
-| --- | --- |
-| 模型选择 | `qwen-audio-3.1-live` |
-| 默认音色 | `yunshu` |
-| 话轮检测 | `duplex` |
-| 音频传输 | 单声道 PCM16，16 kHz 输入 / 24 kHz 输出 |
-| 执行方式 | Client 委派给已配置的后台 |
+| QWEN_AUDIO_REALTIME_MODEL | session.model | 默认音色 |
+| --- | --- | --- |
+| `qwen-audio-4-live` | `beta` | `zhixia` |
+| `qwen-audio-3.1-live` | `qwen-audio-4.0-realtime-preview` | `yunshu` |
 
-服务路由仍为 `qwen-audio-3.1-live`。适配器采用官方双工配置：协议中的 `session.model`
-为 `qwen-audio-4.0-realtime-preview`，`turn_detection.type=duplex`。这些是固定的协议参数，
-不是第二套模型选择。切换时请清除 `longanqian_v3.1` 等 Realtime 音色覆盖，
-本 Live 配置默认使用 `yunshu`。上游配置见官方
+同一业务空间切换版本只需更改模型并清空音色覆盖。适配器自动设置 URL 的 `model` 参数。
+两者都使用 `duplex` 和单声道 PCM16，输入 16 kHz，输出 24 kHz。
+
+4 Live 的修改和查询按目标委派定位当前连接的任务，用本次操作的 ID 回传。
+同一任务的修改依次投递。Gateway 先报告等待确认，后台确认收到修改后才切换后续结果的回传 ID。
+投递失败时，Gateway 向本次修改报告错误，保留上一次已确认的 ID，并拒绝依赖失败修改的后续请求。
+若任务先完成，本地照常记录结果，语音回传等待投递确认。断线后不重放尚未发出的修改。
+取消请求返回错误并提示用户通过客户端取消。授权与结构化追问仍须通过客户端处理。
+详见官方
 [客户端事件说明](https://help.aliyun.com/zh/model-studio/qwen-audio-live-client-events)。
 
 请先选择并配置[后台 Agent](../backends/overview.zh.md)。后台设为 `none` 时，仅保留 Live

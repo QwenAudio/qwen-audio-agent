@@ -74,6 +74,7 @@ DashScope 当前内置以下模型档案：
 | --- | --- |
 | `qwen-audio-3.1-realtime-plus`（默认） | 文字、语音 |
 | `qwen-audio-3.1-realtime-flash` | 文字、语音 |
+| `qwen-audio-4-live` | 文字、全双工语音；原生 Client 委派 |
 | `qwen-audio-3.1-live` | 文字、全双工语音；原生 Client 委派 |
 | `qwen-audio-3.0-realtime-plus` | 文字、语音 |
 | `qwen-audio-3.0-realtime-flash` | 文字、语音 |
@@ -88,8 +89,7 @@ Audio 3.0 Plus / Flash 保持 `longanqian`。显式配置 `QWEN_AUDIO_REALTIME_V
 时，须选择与模型匹配的音色。Audio 模型不支持视觉输入。模型切换和工作区端点覆盖见
 [Audio 使用说明](../voice-frontends/qwen-audio-realtime.zh.md)。
 
-Audio Live 档案采用官方双工配置，默认音色为 `yunshu`。服务 ID 仍为
-`qwen-audio-3.1-live`，内部会话模型为 4.0 Realtime Preview。请先阅读
+4 Live 使用 `beta` 和默认音色 `zhixia`，3.1 Live 使用 4.0 Realtime Preview 和默认音色 `yunshu`。请先阅读
 [Live 指南](../voice-frontends/qwen-audio-live.zh.md#配置)，不要直接复用 Realtime 地址或音色。
 
 ## 火山引擎

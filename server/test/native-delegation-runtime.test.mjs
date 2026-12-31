@@ -21,6 +21,166 @@ async function until(predicate) {
   assert.fail('condition was not reached')
 }
 
+test('targeted operations share one task and reply on their own IDs', async t => {
+  const h = harness(t)
+  h.delegate()
+  await until(() => h.runs.size === 1)
+  const apply = (operation, targets, delegationId = operation) => h.delegate({
+    operation, targets, delegationId, eventId: 'event-' + delegationId, input: taskText('Use blue'),
+  })
+  assert.equal(apply('update', ['missing'], 'bad'), false)
+  assert.equal(apply('update', ['delegation-1']), true)
+  await until(() => h.updates.length === 1)
+  assert.equal(h.updates[0].taskId, h.task().id)
+  assert.equal(apply('get', ['update']), true)
+  assert.match(h.frontend.sends.find(s => s.delegationId === 'get').content, /status: running/)
+  assert.equal(apply('cancel', ['update', 'missing'], 'invalid'), false)
+  assert.equal(h.cancellations.length, 0)
+  assert.equal(apply('cancel', ['update']), false)
+  assert.match(h.frontend.sends.find(s => s.delegationId === 'cancel').error.message, /客户端取消/)
+  assert.deepEqual(h.cancellations, [])
+  assert.equal(h.runs.size, 1)
+  h.runs.get(h.task().id).resolve('done')
+  await until(() => h.frontend.sends.some(s => s.kind === 'result' && s.delegationId === 'update'))
+})
+
+async function pendingChanges(t) {
+  const h = harness(t)
+  h.delegate({ operation: 'created' })
+  await until(() => h.runs.size === 1)
+  const receipts = []
+  h.backend.update = (taskId, input) => {
+    const receipt = Promise.withResolvers()
+    receipts.push({ taskId, input, ...receipt })
+    return { completion: receipt.promise }
+  }
+  const modify = (id, target = 'delegation-1') => h.delegate({ operation: 'update', delegationId: id,
+    eventId: 'evt-' + id, targets: [target], input: taskText('requirement ' + id) })
+  const results = () => h.frontend.sends.filter(s => s.kind === 'result')
+  return { h, receipts, modify, results, run: h.runs.get(h.task().id) }
+}
+
+for (const success of [false, true]) {
+  test(`terminal result waits for delivery and uses the last confirmed operation (success=${success})`, async t => {
+    const { h, receipts, modify, results, run } = await pendingChanges(t)
+    assert.equal(modify('B'), true)
+    assert.match(h.frontend.sends.at(-1).content, /等待后台确认/)
+    assert.equal(h.frontend.sends.at(-1).delegationId, 'B')
+    run.resolve('inventory')
+    await until(() => h.recorded.length === 1)
+    assert.equal(results().length, 0)
+    if (success) receipts[0].resolve()
+    else receipts[0].reject(new Error('private adapter failure'))
+    await tick()
+    assert.deepEqual(results().map(s => s.delegationId), success ? ['B'] : ['B', 'delegation-1'])
+    if (!success) assert.equal(results()[0].error.code, 'update_failed')
+    assert.match(results().at(-1).content, /inventory/)
+    assert.equal(h.recorded.length, 1)
+  })
+}
+
+test('chained updates serialize, skip failed dependencies and preserve the confirmed reply ID', async t => {
+  const { receipts, modify, results, run } = await pendingChanges(t)
+  modify('B')
+  modify('C', 'B')
+  modify('D', 'C')
+  assert.equal(receipts.length, 1)
+  receipts[0].resolve()
+  await tick()
+  assert.equal(receipts.length, 2)
+  assert.equal(receipts[1].input.instruction, 'requirement C')
+  receipts[1].reject(new Error('rejected'))
+  await tick()
+  assert.equal(receipts.length, 2)
+  assert.deepEqual(results().map(s => s.delegationId), ['C', 'D'])
+  assert.ok(results().every(s => s.error))
+  run.resolve('B result')
+  await tick()
+  assert.equal(results().at(-1).delegationId, 'B')
+  assert.match(results().at(-1).content, /B result/)
+})
+
+test('failed delivery reports on the update ID before the original task finishes', async t => {
+  const { h, receipts, modify, results, run } = await pendingChanges(t)
+  modify('B')
+  receipts[0].reject(new Error('internal failure'))
+  await tick()
+  assert.deepEqual(results().map(s => s.delegationId), ['B'])
+  assert.equal(results()[0].error.code, 'update_failed')
+  h.progress(h.task().id, 'original progress')
+  assert.equal(h.frontend.sends.at(-1).delegationId, 'delegation-1')
+  run.resolve('original')
+  await tick()
+  assert.deepEqual(results().map(s => s.delegationId), ['B', 'delegation-1'])
+})
+
+test('cancelled tasks release pending changes, ignoring late delivery', async t => {
+  const { h, receipts, modify, results } = await pendingChanges(t)
+  modify('B')
+  modify('C', 'B')
+  await h.operations.cancel(h.task().id, identity)
+  receipts[0].resolve()
+  await tick()
+  assert.equal(receipts.length, 1)
+  assert.deepEqual(results().map(s => s.delegationId), ['B', 'C', 'delegation-1'])
+  assert.match(results().at(-1).content, /cancelled/)
+})
+
+test('queued task changes wait for the backend run that includes them', async t => {
+  const h = harness(t)
+  for (let i = 0; i < 4; i++) h.delegate({ delegationId: 'other-' + i })
+  await until(() => h.runs.size === 4)
+  h.delegate({ operation: 'created' })
+  const id = h.frontend.sends.find(s => s.delegationId === 'delegation-1').taskId
+  assert.equal(h.operations.get(id, identity).status, 'queued')
+  h.delegate({ operation: 'update', delegationId: 'B', targets: ['delegation-1'], input: taskText('black only') })
+  await tick()
+  assert.match(h.frontend.sends.at(-1).content, /等待后台确认/)
+  h.runs.values().next().value.resolve('done')
+  await until(() => h.runs.has(id))
+  assert.match(h.runs.get(id).input.instruction, /black only/)
+  h.runs.get(id).resolve('three')
+  await tick()
+  const replies = h.frontend.sends.filter(s => s.delegationId === 'B')
+  assert.deepEqual(replies.map(s => s.kind), ['progress', 'progress', 'result'])
+  assert.match(replies.at(-1).content, /three/)
+})
+
+test('a delayed cloud receipt cannot send stale progress after a new result', async t => {
+  const { h, receipts, modify, results, run } = await pendingChanges(t)
+  h.frontend.autoAck = false
+  h.progress(h.task().id, 'in flight')
+  const blocked = h.frontend.sends.at(-1)
+  h.progress(h.task().id, 'stale progress')
+  modify('B')
+  receipts[0].resolve()
+  await tick()
+  run.resolve('B result')
+  await tick()
+  assert.equal(results().length, 0)
+  h.frontend.autoAck = true
+  blocked.resolve({ accepted: true })
+  await tick()
+  assert.equal(results().at(-1).delegationId, 'B')
+  assert.ok(!h.frontend.sends.some(s => s.content.includes('stale progress')))
+  assert.deepEqual(h.frontend.sends.slice(-3).map(s => s.kind), ['progress', 'progress', 'result'])
+})
+
+test('disconnect drops unsent changes and late receipts cannot restore an old routing ID', async t => {
+  const { h, receipts, modify, run } = await pendingChanges(t)
+  modify('B')
+  modify('C', 'B')
+  h.runtime.detach()
+  h.replaceFrontend()
+  receipts[0].resolve()
+  await tick()
+  run.resolve('done')
+  await tick()
+  assert.equal(receipts.length, 1)
+  assert.equal(h.recorded.length, 1)
+  assert.deepEqual(h.frontend.sends, [])
+})
+
 function frontend(connectionId = 'connection-1') {
   return {
     provider: { key: 'test-live' },

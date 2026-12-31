@@ -1251,6 +1251,24 @@ header .ghost.active { color: white; border-color: #785cf480; background: #785cf
 .empty { flex: 1; display: grid; place-content: center; text-align: center; color: #74717c; gap: 8px; }
 .empty b { color: #a49fae; font-size: 12px; }
 .empty span { font-size: 14px; }
+.tool-activity {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 9px;
+  padding: 4px 0;
+  color: var(--orb-chrome-muted, #a49fae);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.tool-activity code {
+  color: var(--orb-chrome-text, #ded8ff);
+  overflow-wrap: anywhere;
+}
+.tool-activity strong { font-weight: 500; }
+.tool-activity.received strong { color: var(--orb-chrome-warning); }
+.tool-activity.completed strong { color: var(--orb-chrome-success); }
+.tool-activity.failed strong { color: var(--orb-chrome-danger); }
 .agent-task {
   flex: 0 0 auto;
   min-height: 58px;

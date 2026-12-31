@@ -519,6 +519,8 @@ export function createRealtimeSessionRuntime({
   const toolCalls = new ToolCallHandler({
     taskManager,
     taskOperations,
+    reminderSchedulerEnabled: config.reminderSchedulerEnabled,
+    reminderMaxPerOwner: config.reminderMaxPerOwner,
     ownerId,
     sessionId,
     transcripts,

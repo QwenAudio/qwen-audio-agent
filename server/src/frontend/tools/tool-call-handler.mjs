@@ -95,6 +95,8 @@ export class ToolCallHandler {
     backendRuntime,
     taskOperations,
     backendAvailability = null,
+    reminderSchedulerEnabled = true,
+    reminderMaxPerOwner = 50,
     memoryService,
     notesStore,
     getClientContext = () => ({}),
@@ -117,6 +119,8 @@ export class ToolCallHandler {
     sessionDigests = null,
   }) {
     this.taskManager = taskManager
+    this.reminderSchedulerEnabled = reminderSchedulerEnabled
+    this.reminderMaxPerOwner = Math.floor(reminderMaxPerOwner)
     this.ownerId = ownerId
     this.sessionId = sessionId
     this.transcripts = transcripts

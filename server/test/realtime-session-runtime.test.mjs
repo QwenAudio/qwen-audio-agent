@@ -1047,6 +1047,30 @@ for (const hadAudio of [false, true]) {
   })
 }
 
+for (const enabled of [false, true]) {
+  const code = enabled ? 'reminder_limit_reached' : 'scheduler_disabled'
+  test(`the realtime session reports ${code} without confirming a new reminder`, async t => {
+    const h = harness(t, { config: { reminderSchedulerEnabled: enabled, reminderMaxPerOwner: 1 } })
+    const at = Date.now() + 60_000
+    const existing = h.manager.createScheduled({
+      ownerId: h.ownerId, sessionId: 'other', objective: '开会', schedule: { at },
+    })
+    const f = await h.connect()
+    h.send({ type: Input.TEXT_MESSAGE, text: '两分钟后提醒我喝水' })
+    await until(() => f.inputs.length === 1)
+    f.emit({ type: 'response.created', response: { id: 'reminder' } })
+    f.emit({ type: 'response.function_call_arguments.done', response_id: 'reminder',
+      call_id: 'schedule', name: 'schedule_reminder',
+      arguments: JSON.stringify({ execute_at: new Date(at + 60_000).toISOString(), reminder: '喝水' }) })
+    await until(() => f.outputs.length === 1)
+    const { result, settings } = f.outputs[0]
+    assert.equal(result.error_code, code)
+    assert.equal(result.error, true)
+    assert.doesNotMatch(settings?.response?.instructions || '', /确认已设好/u)
+    assert.deepEqual(h.manager.list().map(task => task.id), [existing.id])
+  })
+}
+
 test('spawn receipt is asynchronous; ongoing work does not prevent further chat, interruption or close', async t => {
   const h = harness(t)
   const f = await h.connect()

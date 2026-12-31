@@ -1,7 +1,7 @@
 {
   "name": "@qwen-audio-agent/server",
   "private": true,
-  "version": "2.3.0",
+  "version": "2.3.1",
   "type": "module",
   "scripts": {
     "dev": "node --watch src/index.mjs",
@@ -14,7 +14,7 @@
     "@qwen-code/open-computer-use": "^0.2.3",
     "express": "^4.22.2",
     "selfsigned": "5.5.0",
-    "ws": "^8.23.1",
+    "ws": "^8.23.4",
     "yaml": "2.9.1",
     "zod": "^4.5.4"
   }

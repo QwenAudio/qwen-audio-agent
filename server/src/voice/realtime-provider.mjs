@@ -174,6 +174,7 @@ export class RealtimeFrontend {
       provider.createProtocol?.({
         connectionId: this.connectionId,
         provider,
+        diagnose: event => this.diagnose({ ...event, provider: provider.key, connectionId: this.connectionId }),
         // Protocol hook: a synthetic provider event, through normalizeIncoming.
         emit: event => this.emitProviderEvent(event),
         // Protocol hook: a wire event of its own; correlate: false skips requests.
@@ -835,7 +836,8 @@ export class RealtimeFrontend {
   ) {
     const content = String(text || '').trim()
     if (!content) return
-    if (!this.capabilities.conversationItems || !this.capabilities.clientResponses) {
+    if (!this.capabilities.conversationItems || !this.capabilities.clientResponses
+      || (route === 'context' && !this.capabilities.contextOnlyItems)) {
       return {
         completed: false,
         skipped: true,
@@ -857,6 +859,8 @@ export class RealtimeFrontend {
       injection.response.instructions = String(instructions)
     }
     let contextInjected = false
+    // Some protocols carry the entire delivery in the response request.
+    injectContext = injectContext && Boolean(injection.item)
     if (contextTiming === 'immediate' && injectContext) {
       await this.createConversationItem(injection.item)
       contextInjected = true
@@ -905,7 +909,7 @@ export class RealtimeFrontend {
     // Make the permission identity available to the model immediately. The
     // spoken question may wait behind an active response, while the user can
     // already see the actionable permission event in TUI/WebUI and answer it.
-    await this.createConversationItem(injection.item)
+    if (injection.item) await this.createConversationItem(injection.item)
     if (generation !== this.responseQueueGeneration) return { cancelled: true }
     return this.enqueueResponse('permission', context, pending => {
       pending.isCurrent = shouldSpeak
@@ -931,6 +935,9 @@ export class RealtimeFrontend {
     await this.whenIdle()
     if (!this.ready || pending.settled || pending.isCurrent?.() === false) return false
     const payload = this.protocol.responseCreate(response)
+    // false declines an unsupported request. null can mean a preceding
+    // conversation item already started the response automatically.
+    if (payload === false) return false
     if (payload?.type === 'response.create' && this.openCalls.size) {
       await this.whenCallsAnswered(pending)
       // Held like a refused request, it never ran: let its gate re-check.
@@ -1193,7 +1200,8 @@ export class RealtimeFrontend {
           // finishes mid-sentence. Only a not-yet-presented receipt expires.
           pending.outputStarted = true
         }
-        this.armResponseInactivityTimeout(responseId, pending)
+        // A cancelled stream can still send its last audio packet.
+        if (!pending.settled) this.armResponseInactivityTimeout(responseId, pending)
       }
     }
     if (event.type === 'response.created') {

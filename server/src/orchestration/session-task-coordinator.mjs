@@ -197,7 +197,7 @@ export class SessionTaskCoordinator {
       : event.type === TaskDomainEvent.INPUT_REQUESTED ? 'input' : null
     if (requested) {
       this.announcements.progress.remove(task.id)
-      // Expose the response tool before the corresponding model input.
+      // Let the presentation adapter reconcile any change in available tools.
       this.presentation.updateContext()
       if (state.sleeping) this.onWake()
       this.announceRequest(task, requested)

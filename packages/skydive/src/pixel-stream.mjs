@@ -55,6 +55,8 @@ export class PixelStream {
           if (reason==='timer') this.wake()
           reason = this.next
         } while (reason && this.active)
+        // A monitor can use this capture without consuming the fast lane's frame.
+        return this.latestFrame
       } catch (error) {
         if (epoch===this.epoch) { this.onError(error); await this.stop() }
       } finally { if (epoch===this.epoch) this.pending=null }

@@ -69,6 +69,7 @@ test('npm pack keeps the usable example but excludes installed media, SDKs and p
     'shared/realtime-models/openai.mjs',
     'shared/realtime-models/google.mjs',
     'shared/realtime-models/volcengine.mjs',
+    'shared/realtime-models/modelbest.mjs',
   ]
   for (const path of [...required, '.npmignore', 'examples/webrtc/.npmignore', `${nativePath}/package.json`, `${nativePath}/index.cjs`]) {
     const target = join(fixture, path)

@@ -37,18 +37,15 @@ tells you:
   🏗️ Rebuilt the orchestration runtime with a unified client protocol and ACP / A2A backend integration; 🎙️ expanded [voice and video model support](#voice-frontends); 🧠 enhanced frontend tools, memory, and knowledge libraries; 💬 added a desktop conversation panel and remote mobile access; 🧩 added [customer service, smart cockpit, digital human, and other examples](#examples-and-scenario-expansion); 📄 published the [technical report](https://arxiv.org/pdf/2609.25195).
 - **2026-08-20 · [v1.11.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v1.11.0)**
   🧩 Adds embeddable Gateway and Realtime Provider extensions; 🛠️ supports installing and managing Agent Skills; 📎 adds multimodal input to the TUI; 🎨 links pet animations to runtime states.
-- **2026-08-13 · [v1.9.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v1.9.0)**
-  🧩 Desktop task cards show live Agent progress; 🔎 backend Agent selection is clearer and searchable; 🎙️ supports Qwen3.5-Omni Realtime frontend integration.
-- **2026-08-07 · [v1.7.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v1.7.0)**
-  🎨 The orb opens up custom skins — import your own look, compatible with pet packs from the [Awesome Codex Pet](https://codexpet.top/) community gallery; 🪟 improved Windows backend Agent startup.
-- **2026-08-05 · [v1.5.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v1.5.0)**
-  ⏰ Adds scheduled reminders and progress reporting; 🗣️ adds the voice wake word ("你好千问"); 🐧 desktop build support for Linux; the desktop app now uses a data directory isolated from the CLI.
-- **2026-08-03 · [v1.3.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v1.3.0)**
-  🎙️ Adds [🤗 speech-to-speech](https://github.com/huggingface/speech-to-speech) frontend integration, supporting fully local VAD, STT, LLM, and TTS.
-- **2026-07-30 · [v1.0.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v1.0.0)**
-  🚀 First stable release, introducing a macOS desktop app with a built-in Gateway.
-- **2026-07-28 · [v0.9.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v0.9.0)**
-  🌍 Project officially open-sourced; backend Agents unified under the ACP architecture.
+
+## Computer Use with Skydive Mode
+
+- Voice control of the mouse and keyboard through [Skydive Mode](https://github.com/QwenAudio/qwen-audio-agent/blob/main/docs/desktop/dual-brain.md) on macOS
+- On-screen highlighting and text annotations guided by the current screen and conversation history
+- Multi-step task planning and execution that adapts to the result of each action
+- Realtime voice interaction during desktop tasks, so you can give follow-up instructions or change the goal mid-task
+
+https://github.com/user-attachments/assets/bb81f94c-a59b-4153-ad48-d0b7c31bb803
 
 ## Conversation Continues, Tasks Too
 
@@ -110,7 +107,7 @@ tasks. They integrate independently and can be combined as needed.
 | Voice frontend | Deployment | Setup | Features |
 | --- | --- | --- | --- |
 | [Qwen Audio 3.0/3.1 Realtime](docs/voice-frontends/qwen-audio-realtime.md) | Cloud | Bailian API Key | Duplex voice, tool calling |
-| [Qwen Audio 3.1 Live](docs/voice-frontends/qwen-audio-live.md) | Cloud | Bailian API Key + workspace-specific endpoint | Full-duplex voice, native task delegation (Client mode) |
+| [Qwen Audio 4 Live / 3.1 Live](docs/voice-frontends/qwen-audio-live.md) | Cloud | Bailian API Key + workspace-specific endpoint | Full-duplex voice, native task delegation (Client mode) |
 | [GPT Realtime](docs/voice-frontends/openai-realtime.md) / [GPT Live](docs/voice-frontends/gpt-live-1.md) | Cloud | OpenAI API Key | Realtime function tools; Live full-duplex voice with delegated tools |
 | [Google Gemini Live](docs/voice-frontends/google-live.md) | Cloud | Google API Key | Live video input |
 | [Qwen3.5-Omni Realtime](docs/voice-frontends/qwen-omni-realtime.md) | Cloud | Bailian API Key | Live video input |
@@ -120,6 +117,7 @@ tasks. They integrate independently and can be combined as needed.
 | [StepAudio 3 Realtime](docs/voice-frontends/stepfun.md) | Cloud | StepFun API Key | Full-duplex voice, tool calling |
 | [Speech-to-Speech](docs/voice-frontends/speech-to-speech.md) | Self-hosted | Start the service and set its URL | Service-managed STT / LLM / TTS |
 | [MiniCPM-o 4.5](docs/voice-frontends/minicpm-o.md) | Local or cloud | Compatible service URL | Live video input, no tool calling |
+| [MiniCPM-o 5.5](docs/voice-frontends/minicpm-o.md) | Cloud | ModelBest API key | Full-duplex audio and native tool calls |
 
 Frontend connections share the same provider, model, API Key, service URL, and
 voice settings. Supported models and protocol parameters are maintained by the

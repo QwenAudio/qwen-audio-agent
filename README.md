@@ -107,7 +107,7 @@ tasks. They integrate independently and can be combined as needed.
 | Voice frontend | Deployment | Setup | Features |
 | --- | --- | --- | --- |
 | [Qwen Audio 3.0/3.1 Realtime](docs/voice-frontends/qwen-audio-realtime.md) | Cloud | Bailian API Key | Duplex voice, tool calling |
-| [Qwen Audio 3.1 Live](docs/voice-frontends/qwen-audio-live.md) | Cloud | Bailian API Key + workspace-specific endpoint | Full-duplex voice, native task delegation (Client mode) |
+| [Qwen Audio 4 Live / 3.1 Live](docs/voice-frontends/qwen-audio-live.md) | Cloud | Bailian API Key + workspace-specific endpoint | Full-duplex voice, native task delegation (Client mode) |
 | [GPT Realtime](docs/voice-frontends/openai-realtime.md) / [GPT Live](docs/voice-frontends/gpt-live-1.md) | Cloud | OpenAI API Key | Realtime function tools; Live full-duplex voice with delegated tools |
 | [Google Gemini Live](docs/voice-frontends/google-live.md) | Cloud | Google API Key | Live video input |
 | [Qwen3.5-Omni Realtime](docs/voice-frontends/qwen-omni-realtime.md) | Cloud | Bailian API Key | Live video input |

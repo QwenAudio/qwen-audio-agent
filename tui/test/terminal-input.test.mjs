@@ -60,6 +60,7 @@ test('legacy, stale and text-capable profiles keep the existing input format', a
 test('an unavailable or failed transport never returns a message for local echo', async () => {
   await assert.rejects(sendTerminalInput({ ready: false }, 'hello'), /尚未连接/)
   await assert.rejects(sendTerminalInput({ ready: true, send: () => false }, 'hello'), /发送失败/)
+  await assert.rejects(sendTerminalInput({ ready: true, send: () => { throw new Error('socket closed') } }, 'hello'), /socket closed/)
   const client = { ready: true, send: () => assert.fail('connection closed') }
   const pending = sendTerminalInput(client, 'hello')
   client.ready = false

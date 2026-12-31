@@ -10,6 +10,7 @@ import {
   BUILTIN_REALTIME_MODEL_CATALOGS,
   DOUBAO_SEED_REALTIME_MODEL,
   DASHSCOPE_AUDIO_31_FLASH_REALTIME_MODEL,
+  DASHSCOPE_AUDIO_4_LIVE_MODEL,
   resolveRealtimeModelProfile,
 } from '../../shared/realtime-model-catalog.mjs'
 import { resolveRealtimeFrontendConfiguration } from '../../shared/realtime-provider-catalog.mjs'
@@ -221,7 +222,7 @@ test('every supported DashScope model retains its declared API shape, voice and 
       assert.equal(session.turn_detection.type, expected)
     } else if (profile.api === 'live') {
       assert.equal(session.turn_detection.type, 'duplex')
-      assert.equal(session.model, 'qwen-audio-4.0-realtime-preview')
+      assert.equal(session.model, profile.id === DASHSCOPE_AUDIO_4_LIVE_MODEL ? 'beta' : 'qwen-audio-4.0-realtime-preview')
       assert.deepEqual(session.delegation, { type: 'client' })
       assert.deepEqual(session.tools, [])
       assert.equal(provider.capabilities.mutableSession, false)

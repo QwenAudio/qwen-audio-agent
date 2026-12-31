@@ -85,6 +85,13 @@ export class TaskOperations {
 
   update(input, context) { return updateTask(this, input, context) }
 
+  // Submission keys stay private to the execution core, outside public task snapshots.
+  updateStatus(taskId, submissionKey, context) {
+    const task = this.taskManager.tasks.get(taskId)
+    if (!submissionKey || !task || task.ownerId !== owner(context) || task.sessionId !== context.sessionId) return null
+    return task.updates?.find(entry => entry.submissionKey === submissionKey)?.status ?? null
+  }
+
   executionFor(task, input) {
     return {
       runner: (_objective, execution) => this.run(inputWithUpdates(task, {

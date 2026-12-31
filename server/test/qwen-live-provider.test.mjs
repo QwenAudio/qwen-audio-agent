@@ -22,6 +22,31 @@ function withConfig(t, patch = {}) {
   t.after(() => Object.assign(config, previous))
 }
 
+test('Live 4 selects beta and deduplicates operation IDs independently of event IDs', t => {
+  withConfig(t, { realtimeModel: 'qwen-audio-4-live' })
+  const provider = defaultRealtimeProviderRegistry.resolve('dashscope')
+  assert.equal(provider.key, 'dashscope-live')
+  assert.match(provider.url(), /live\?model=qwen-audio-4-live$/)
+  const session = provider.buildSession()
+  assert.equal(session.model, 'beta')
+  assert.match(session.instructions, /SpawnBackendAgent.*UpdateWork.*GetStatus/)
+  assert.equal(session.voice, 'zhixia')
+  assert.deepEqual(session.delegation, { type: 'client' })
+  const protocol = provider.createProtocol({})
+  for (const operation of ['created', 'update', 'get', 'cancel']) {
+    const event = { type: 'session.delegation.' + operation, event_id: 'evt_' + operation,
+      delegation_id: operation, summary: 'test', ...(operation === 'get'
+        ? { target_delegation_ids: ['created', 'update'] } : { target_delegation_id: 'created' }) }
+    const [normalized] = protocol.normalizeIncoming(event)
+    assert.equal(normalized.operation, operation)
+    const expected = { created: [], update: ['created'], get: ['created', 'update'], cancel: ['created'] }
+    assert.deepEqual(normalized.targets, expected[operation])
+    assert.deepEqual(protocol.normalizeIncoming({ ...event, delegation_id: operation + '_other' }), [])
+    assert.deepEqual(protocol.normalizeIncoming({ ...event, event_id: operation + '_retry' }), [])
+    assert.equal(protocol.delegationUpdate({ delegationId: operation, kind: 'result', content: 'ok' }).delegation_id, operation)
+  }
+})
+
 test('Qwen Audio Live remains a DashScope model with its own Client transport capabilities', t => {
   withConfig(t)
   assert.equal(defaultRealtimeProviderRegistry.resolve('dashscope').key, 'dashscope-live')

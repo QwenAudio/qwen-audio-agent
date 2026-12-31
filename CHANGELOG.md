@@ -2,9 +2,31 @@
 
 ## Unreleased
 
+### 新增功能
+
+- 百炼新增 [Qwen Audio 4 Live](docs/voice-frontends/qwen-audio-live.zh.md) 全双工语音前台，支持修改和查询已委派的后台任务。
+  修改投递失败时，Gateway 会报告错误，并继续用上一次已确认的委派 ID 回传原任务结果。取消和授权仍由用户在客户端完成。
+
 ### 修复与改进
 
 - 修复 WebRTC 音频重采样在结束时多输出采样点、相同音频分块方式不同时输出长度可能不一致的问题。
+
+## 2.3.1
+
+### 新增功能
+
+- 面壁智能（`modelbest`）新增 [MiniCPM-o 5.5](docs/voice-frontends/minicpm-o.zh.md) 全双工语音和原生工具调用，支持主动播报后台任务结果和权限请求。
+  切换模型时重置地址与密钥。MiniCPM-o 4.5 保留原有默认地址和视频模式。
+- macOS 桌面端的 [Skydive](docs/desktop/dual-brain.zh.md) 新增可选的静默模式。开启后停止语音回复，
+  麦克风仍会采集音频，并通过百炼 `qwen3-asr-flash-realtime` 转写。每句完整转写都会交给后台处理。
+
+### 修复与改进
+
+- Skydive 快慢脑使用动作后的新截图复核桌面状态，减少重复操作。移除可能遮挡目标的鼠标动画。
+- 配置后台后，支持函数调用的普通语音前台在会话初始化时就注册 `respond_permission`。
+  前台模型负责判断用户是否同意。Gateway 校验待确认请求后直接采用模型的决定，不再要求语音转写或新一轮用户输入。
+- [X-Omni 示例](docs/scenarios/x-omni.zh.md) 现在要求通过 `QWEN_AUDIO_REALTIME_MODEL` 显式指定视觉模型。
+- 构建依赖 `tar` 升级到 8.2.3，并增加 `node-gyp` 解压兼容性测试。
 
 ## 2.3.0
 

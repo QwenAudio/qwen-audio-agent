@@ -1,3 +1,4 @@
+import { silentAsr } from './silent-asr.mjs'
 import { DesktopConversationStore, SkydiveAgent, createComputerModel } from '../../../packages/skydive/src/index.mjs'
 import { computerModelConnection, configuredComputerModel, supportsSkydiveFrontend } from '../../../shared/computer-settings.mjs'
 import { GatewayServerEvent as Event } from '../../../shared/protocol/realtime-events.mjs'
@@ -27,6 +28,7 @@ export function createSkydiveInteractionFactory({
   env = process.env,
   port,
   enabled = env.QWEN_AUDIO_COMPUTER_USE === '1',
+  createAsr = silentAsr,
   createModel = () => createComputerModel({
     ...computerModelConnection(env),
     fastModel: configuredComputerModel(env)?.trim() || undefined,
@@ -40,6 +42,7 @@ export function createSkydiveInteractionFactory({
   })
   // Keep the most recent selection across transport reconnects. The desktop
   // sends a generation even when it was toggled while nobody was connected.
+  let silent = false
   let generation
   let released = Promise.resolve()
   return function createInteraction({ clientType, provider, ...session }) {
@@ -48,6 +51,7 @@ export function createSkydiveInteractionFactory({
 
     const interaction = new SkydiveInteraction({
       ...session, conversations, createModel,
+      createAsr: options => createAsr({ provider, ...options }),
       createHost: active => desktopChannel(port, { released, active }),
       retire(agent, reason) {
         const closed = agent.close(reason).catch(() => session.logger.warn('computer_use.close_failed', {}))
@@ -61,11 +65,12 @@ export function createSkydiveInteractionFactory({
       enabled = data.enabled === true
       const reason = data.reason === 'emergency_stop' ? 'emergency_stop' : 'mode_off'
       if (changed || !enabled) conversations.reset(reason, session.logger)
-      interaction.select(enabled, reason, changed)
+      silent = enabled && data.silent === true
+      interaction.select(enabled, reason, changed, silent)
     }
     interaction.detach = () => port.off('message', onMessage)
     port.on('message', onMessage)
-    interaction.select(enabled, 'connect')
+    interaction.select(enabled, 'connect', false, silent)
     port.postMessage({ type: 'computer-mode-query' })
     return interaction
   }
@@ -92,29 +97,67 @@ function userFacingUpdate({ phase, reason, summary, text }) {
 // Only a turn admitted by this interaction may submit or amend a task.
 // Disabling, muting or changing the connection invalidates its late ASR events.
 export class SkydiveInteraction {
+  inputRoute = null
+  get silent() { return this.inputRoute !== null }
   active = false
   silentToolName = delegatedTool.function.name
   lastUpdate = null
   generation = 0
   constructor({ ownerId, sessionId, conversations, createModel, createHost, retire, logger,
-    canSubmit, appendContext, modeChanged, requestSpeech, onError, onSettled }) {
+    createAsr, onInputReady, canSubmit, appendContext, modeChanged, requestSpeech, onError, onSettled }) {
     Object.assign(this, { ownerId, sessionId, conversations, createModel, createHost, retire, logger,
-      canSubmit, appendContext, modeChanged, requestSpeech, onError, onSettled })
+      createAsr, onInputReady, canSubmit, appendContext, modeChanged, requestSpeech, onError, onSettled })
   }
 
   get running() { return this.agent?.running === true }
   profile(context) { return skydiveProfile(context) }
 
-  select(enabled, reason, changed = false) {
-    if (enabled === this.active && !changed) return
-    this.pause(reason)
+  select(enabled, reason, changed = false, silent = false) {
+    const routeChanged = this.silent !== silent
+    if (enabled === this.active && !changed && !routeChanged) return
+    if (enabled !== this.active || changed) this.pause(reason)
+    else this.resetSpeech()
     this.active = enabled
-    if (reason !== 'connect') this.modeChanged()
+    this.inputRoute = silent ? { appendAudio: audio => this.#appendSilentAudio(audio) } : null
+    if (reason !== 'connect') this.modeChanged({ routeChanged })
+  }
+
+  resetSpeech() {
+    const previous = this.asr
+    this.asr = null
+    previous?.close()
+    this.turn = null
+    this.lastUpdate = null
+  }
+
+  #appendSilentAudio(audio) {
+    if (!this.silent || !this.canSubmit(true)) return
+    if (!this.asr) {
+      const stream = this.createAsr({
+        onReady: ({ model, provider, inputSampleRate }) => {
+          if (stream !== this.asr) return
+          this.logger.info('computer_use.silent_asr_ready', { model })
+          this.onInputReady?.({ provider, inputSampleRate })
+        },
+        onError: error => { if (stream === this.asr) this.onError(error) },
+        onText: (text, turnId) => {
+          if (stream !== this.asr || !this.silent || !this.canSubmit(true) || !text?.trim()) return
+          this.logger.info('computer_use.transcript', {
+            turnId, source: 'silent_final', characters: text.length,
+          })
+          this.turn = { turnId, voice: true, stopped: true }
+          this.dispatch(this.turn, text)
+        },
+      })
+      this.asr = stream
+    }
+    this.asr.append(audio)
   }
 
   pause(reason) {
-    this.turn = null
-    this.lastUpdate = null
+    // Releasing the conversational provider is intentional when ASR takes over.
+    if (reason === 'provider_disconnected' && this.silent) return
+    this.resetSpeech()
     this.generation++
     const previous = this.agent
     this.agent = null
@@ -124,6 +167,7 @@ export class SkydiveInteraction {
   close(reason) {
     this.detach?.()
     this.active = false
+    this.inputRoute = null
     this.pause(reason)
   }
 
@@ -134,6 +178,7 @@ export class SkydiveInteraction {
 
   onSpeechStarted({ turnId, knownTurn }) {
     // ASR can start before VAD. Preserve its text without reviving a discarded turn.
+    if (this.silent) return
     if (!knownTurn) this.beginTurn(turnId, true)
     if (this.turn?.turnId === turnId) this.turn.vad = true
   }
@@ -158,6 +203,7 @@ export class SkydiveInteraction {
     if (!this.active || !turnId) return
     if (type === Event.TURN_STARTED) {
       // A missing VAD event doesn't make a transcription a typed command.
+      if (this.silent && source !== 'manual') return
       return this.beginTurn(turnId, source !== 'manual')
     }
     const turn = this.turn
@@ -185,7 +231,7 @@ export class SkydiveInteraction {
   dispatch(turn, text) {
     if (!this.active || !this.canSubmit(turn.voice)) return
     const { turnId } = turn
-    if (isProgressQuery(text)) {
+    if (!this.silent && isProgressQuery(text)) {
       this.logger.info('computer_use.progress_query', { turnId })
       return
     }
@@ -202,7 +248,7 @@ export class SkydiveInteraction {
         const active = () => this.active && generation === this.generation && this.canSubmit(false)
         this.agent = new SkydiveAgent({
           conversation: this.conversations.select(this.ownerId, this.sessionId, this.logger),
-          infer: this.createModel(), host: this.createHost(active), logger: this.logger, active,
+          infer: this.createModel(), isSilent: () => this.silent, host: this.createHost(active), logger: this.logger, active,
           publish: state => { if (active()) this.publish(state) },
           onError: error => { if (active()) this.onError(error) },
         })
@@ -218,6 +264,7 @@ export class SkydiveInteraction {
   }
 
   publish(state) {
+    if (this.silent) return
     // A new run or correction may legitimately have the same summary.
     if (state.phase === 'observing' || state.phase === 'idle') this.lastUpdate = null
     const next = userFacingUpdate(state)
@@ -240,7 +287,7 @@ export class SkydiveInteraction {
     const message = completion ? skydiveCompletion(next.text) : skydiveQuestion(next.text)
     const event = completion ? 'computer_use.completion' : 'computer_use.clarification'
     // Recheck queued speech even for a correction within the same ASR turn.
-    const current = () => this.active && this.lastUpdate === next && this.turn === turn && this.canSubmit(false)
+    const current = () => !this.silent && this.active && this.lastUpdate === next && this.turn === turn && this.canSubmit(false)
       && (!completion || turn?.sent === sent)
     void this.requestSpeech(message, current).then(result => {
       this.logger.info(event, {

@@ -89,8 +89,12 @@ export class AgentTaskRuntime {
   permissionReceipt(permissionId, turnId) {
     const id = String(permissionId || '').trim()
     if (id) return this.permissionReceipts.get(id)
-    const sameTurn = [...this.permissionReceipts.values()].find(item => item.turnId === turnId)
-    if (sameTurn) return sameTurn
+    // Some audio providers never issue user turn IDs. An empty ID must not
+    // bind all subsequent permission requests to the first receipt.
+    if (turnId) {
+      const sameTurn = [...this.permissionReceipts.values()].find(item => item.turnId === turnId)
+      if (sameTurn) return sameTurn
+    }
     // While the backend is still acknowledging the sole submitted decision,
     // another user confirmation can read that receipt, not report it missing.
     if (this.host.submittedBackendPermissions.size === 1 && this.pendingPermissions().size === 0) {
@@ -467,8 +471,8 @@ export class AgentTaskRuntime {
     args,
     callContext,
   }) {
-    const requestedPermissionId = String(args.permission_id || '').trim()
-    const decision = String(args.decision || '').trim()
+    const requestedPermissionId = typeof args.permission_id === 'string' ? args.permission_id.trim() : ''
+    const decision = args.decision
     const responseId = String(
       callContext?.responseId || callContext?.event?.response_id || '',
     ).trim()
@@ -509,16 +513,12 @@ export class AgentTaskRuntime {
       '简短说明这次授权没有生效，不要伪造权限请求、工作 ID 或执行状态，也不要调用工具。',
     ].join(' ')
     let failed = false
-    const pending = this.pendingPermissions()
     try {
-      const transcript = String(await this.host.transcripts.transcript(turnId)).trim()
-      // A newer user turn or an explicit stop can supersede this decision
-      // while its transcript is pending. Check before submitting permission.
       if (this.host.isStale(turnId, generation, RESPOND_PERMISSION_TOOL_NAME)) {
         await this.host.closeStaleCall(callId, turnId)
         return
       }
-      if (!response || !transcript) {
+      if (!response || (args.permission_id !== undefined && !requestedPermissionId)) {
         await this.host.sendOutput(
           callId,
           failure('invalid_permission_response', '没有找到有效的权限请求或决定。'),
@@ -543,6 +543,9 @@ export class AgentTaskRuntime {
         ))
         return
       }
+      // Resolve the model's decision against the live, scoped requests.
+      // A voice provider need not emit transcripts or user turn boundaries.
+      const pending = this.pendingPermissions()
       if (!requestedPermissionId && pending.size > 1) {
         await this.host.sendOutput(callId, failure(
           'permission_ambiguous',
@@ -562,9 +565,7 @@ export class AgentTaskRuntime {
         : pending.values().next().value
       const pendingTask = selected?.task
       const authorizationId = selected?.permission.id
-      // Never retarget an ID-less response if its original request disappeared
-      // while waiting for the current turn's transcript.
-      if (!pendingTask || !authorizationId || !this.pendingPermissions().has(authorizationId)) {
+      if (!pendingTask || !authorizationId) {
         await this.host.sendOutput(
           callId,
           failure(
@@ -576,12 +577,6 @@ export class AgentTaskRuntime {
           null,
           responseOptions(invalidPermissionInstructions),
         )
-        return
-      }
-      if (this.host.answersRequest?.(turnId, authorizationId) === false) {
-        await this.host.sendOutput(callId, failure(
-          'permission_not_answered', '用户还没有回答这个权限请求；请求仍待确认。', { retryable: false },
-        ), turnId, null, responseOptions('用户还没有回答这个权限请求。不要代替用户决定，简短询问是否允许，不要调用工具。'))
         return
       }
       if (!this.host.taskOperations.respondAuthorization) {

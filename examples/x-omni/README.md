@@ -32,13 +32,14 @@ policy, and observation scheduling remain inside this example.
 | ModelBest MiniCPM-o 4.5 | Supported with `mode=video` | Unavailable through the current public Realtime interface | Automated protocol and browser tests; deployment-specific inference requires verification |
 | Other Omni services | Requires a Gateway adapter with image-buffer input | Requires structured tool calling, client-triggered replies, and a compatible visual reader | Not claimed as verified |
 
-The MiniCPM-o adapter currently exposes neither structured function calls nor
+The MiniCPM-o 4.5 adapter exposes neither structured function calls nor
 client-triggered responses. The example therefore disables typed input,
 on-demand inspection, and observation controls for this provider. It does not
 simulate these features or silently fall back to a cloud service. See the
 [MiniCPM-o integration guide](../../docs/voice-frontends/minicpm-o.md).
 
-The Qwen configuration accepts `qwen3.5-omni-plus-realtime` (default) and
+X-Omni requires an explicit visual model in `QWEN_AUDIO_REALTIME_MODEL`.
+The Qwen configuration accepts `qwen3.5-omni-plus-realtime` (in the template) and
 `qwen3.5-omni-flash-realtime`. Flash uses the same adapter; the live-service
 validation recorded here applies to Plus.
 
@@ -107,7 +108,8 @@ Install and start MiniCPM-o separately using its
 Replace the provider configuration in `.env.local` with:
 
 ```dotenv
-QWEN_AUDIO_REALTIME_PROVIDER=minicpm-o
+QWEN_AUDIO_REALTIME_PROVIDER=modelbest
+QWEN_AUDIO_REALTIME_MODEL=openbmb/MiniCPM-o-4_5
 QWEN_AUDIO_REALTIME_URL=ws://127.0.0.1:8006/v1/realtime?mode=video
 AGENT_PROTOCOL=none
 QWEN_AUDIO_REALTIME_API_KEY=

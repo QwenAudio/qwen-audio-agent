@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   DASHSCOPE_AUDIO_31_REALTIME_MODEL,
   DASHSCOPE_AUDIO_31_FLASH_REALTIME_MODEL,
+  DASHSCOPE_AUDIO_4_LIVE_MODEL,
   DASHSCOPE_AUDIO_31_LIVE_MODEL,
   DASHSCOPE_REALTIME_MODEL_PROFILES,
   DEFAULT_DASHSCOPE_REALTIME_MODEL,
@@ -199,6 +200,21 @@ test('lists the exact DashScope realtime model catalog in product order', () => 
       transportCapabilities: omniTransportCapabilities,
     },
     {
+      id: DASHSCOPE_AUDIO_4_LIVE_MODEL,
+      api: 'live',
+      sessionConstraints: { workspaceEndpoint: true },
+      label: 'Qwen Audio 4 Live',
+      family: 'dashscope-live',
+      sessionDefaults: { voice: 'zhixia', turnDetection: { type: 'duplex' } },
+      modelCapabilities: {
+        textInput: true, audioInput: true, imageInput: false, videoInput: false,
+        textOutput: true, audioOutput: true, functionCalling: false,
+      },
+      transportCapabilities: {
+        textInput: true, audioInput: true, imageInput: false, imageBufferInput: false,
+      },
+    },
+    {
       id: DASHSCOPE_AUDIO_31_LIVE_MODEL,
       api: 'live',
       sessionConstraints: { workspaceEndpoint: true },
@@ -319,6 +335,7 @@ test('resolves Omni and Audio Flash and Plus profiles by exact model id', () => 
     OMNI_38_FLASH_ID,
     OMNI_FLASH_ID,
     OMNI_PLUS_ID,
+    DASHSCOPE_AUDIO_4_LIVE_MODEL,
     DASHSCOPE_AUDIO_31_LIVE_MODEL,
     AUDIO_31_PLUS_ID,
     AUDIO_31_FLASH_ID,

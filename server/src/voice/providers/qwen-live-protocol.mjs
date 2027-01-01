@@ -25,6 +25,19 @@ const OUTGOING_TYPES = new Set([
   ...Object.values(UPDATE_TYPES),
 ])
 
+function delegationTargets(event, operation) {
+  if (operation === 'created') return []
+  if (Object.hasOwn(event, 'target_delegation_id')) {
+    if (operation === 'get' || Object.hasOwn(event, 'target_delegation_ids')) return []
+    const target = identifier(event.target_delegation_id)
+    return target ? [target] : []
+  }
+  if (operation === 'update' || !Array.isArray(event.target_delegation_ids)) return []
+  const targets = event.target_delegation_ids.map(identifier)
+  if (operation === 'cancel' && targets.length < 2) return []
+  return targets.every(Boolean) && new Set(targets).size === targets.length ? targets : []
+}
+
 function delegationInput(unit) {
   let objective = text(unit.summary)
   if (!objective && typeof unit.arguments === 'string') {
@@ -78,8 +91,8 @@ function pcmHasSpeech(delta) {
 // media events have no response.done. These local boundaries only segment the
 // transcript/playback UI; they never acknowledge delivery of a task result.
 export function createQwenLiveProtocol({
-  emit, send, connectionId = id('connection'), inputIdleMs = 2000,
-  outputIdleMs = 1500, inputSegmentGapMs = 1200,
+  emit, send, diagnose, connectionId = id('connection'), inputIdleMs = 2000,
+  outputIdleMs = 1500, inputSegmentGapMs = 1200, live4 = false,
 } = {}) {
   let sessionId = ''
   let input = null
@@ -98,6 +111,7 @@ export function createQwenLiveProtocol({
   const privateEvents = new WeakSet()
   const seenEvents = new Set()
   const seenDelegationEvents = new Set()
+  const seenCallIds = new Set()
   const delegations = new Set()
   const recentInputs = new Map()
 
@@ -165,6 +179,7 @@ export function createQwenLiveProtocol({
     delegations.clear()
     seenEvents.clear()
     seenDelegationEvents.clear()
+    seenCallIds.clear()
     recentInputs.clear()
   }
   const rememberControl = (set, key, limit) => {
@@ -254,17 +269,32 @@ export function createQwenLiveProtocol({
             muteAcknowledged = true
           }
           return []
+        case 'session.event': {
+          const item = event.event?.item
+          if (event.event?.type !== 'response.output_item.done' || item?.type !== 'function_call') return []
+          const callId = identifier(item.call_id)
+          if (!identifier(event.event_id) || !callId || !rememberControl(seenCallIds, callId, MAX_CONTROL_IDS)) return []
+          // No frontend tools are registered. Report a call once without exposing its arguments.
+          diagnose?.({ event: 'realtime.frontend_tool.ignored', reason: 'tools_disabled' })
+          return []
+        }
+        case 'session.delegation.update':
+        case 'session.delegation.get':
+        case 'session.delegation.cancel':
         case 'session.delegation.created': {
+          const operation = event.type.split('.').at(-1)
+          if (!live4 && operation !== 'created') return []
           const delegationId = identifier(event.delegation_id)
           const eventId = identifier(event.event_id)
           if (!delegationId || !eventId) return []
           if (!rememberControl(seenDelegationEvents, eventId, MAX_CONTROL_IDS)) return []
-          rememberControl(delegations, delegationId, MAX_DELEGATIONS)
+          if (!rememberControl(delegations, delegationId, MAX_DELEGATIONS) && live4) return []
           const inputItemId = inputForDelegation(event.context)
           // Delegation can begin before the user's utterance is over. Keep
           // ASR open independently; its turn was already registered at start.
           events.push({
             type: 'delegation.created', delegationId, providerSessionId: sessionId || connectionId, eventId,
+            ...(live4 ? { operation, targets: delegationTargets(event, operation) } : {}),
             inputItemId,
             input: delegationInput(event),
             additions: Array.isArray(event.supplements) ? event.supplements.filter(record).map(delegationInput) : [],

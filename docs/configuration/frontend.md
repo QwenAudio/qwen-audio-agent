@@ -74,6 +74,7 @@ Current built-in DashScope model profiles:
 | --- | --- |
 | `qwen-audio-3.1-realtime-plus` (default) | Text, audio |
 | `qwen-audio-3.1-realtime-flash` | Text, audio |
+| `qwen-audio-4-live` | Text, full-duplex audio; native Client delegation |
 | `qwen-audio-3.1-live` | Text, full-duplex audio; native Client delegation |
 | `qwen-audio-3.0-realtime-plus` | Text, audio |
 | `qwen-audio-3.0-realtime-flash` | Text, audio |
@@ -89,9 +90,8 @@ Audio 3.1 Plus / Flash use the existing `dashscope` provider and default to
 support visual input. See the [Audio guide](../voice-frontends/qwen-audio-realtime.md)
 for model switching and workspace endpoint overrides.
 
-The Audio Live profile instead uses the official duplex configuration and
-defaults to `yunshu`. Its service ID remains `qwen-audio-3.1-live`; the internal
-session model is 4.0 Realtime Preview. See the [Live guide](../voice-frontends/qwen-audio-live.md#configuration)
+4 Live uses `beta` and defaults to `zhixia`. 3.1 Live uses 4.0 Realtime Preview and defaults to `yunshu`.
+See the [Live guide](../voice-frontends/qwen-audio-live.md#configuration)
 before reusing a Realtime endpoint or voice.
 
 ## Volcengine

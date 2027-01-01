@@ -4,6 +4,7 @@ export const DASHSCOPE_AUDIO_30_REALTIME_MODEL = 'qwen-audio-3.0-realtime-plus'
 export const DASHSCOPE_AUDIO_31_REALTIME_MODEL = 'qwen-audio-3.1-realtime-plus'
 export const DASHSCOPE_AUDIO_31_FLASH_REALTIME_MODEL = 'qwen-audio-3.1-realtime-flash'
 export const DASHSCOPE_AUDIO_31_LIVE_MODEL = 'qwen-audio-3.1-live'
+export const DASHSCOPE_AUDIO_4_LIVE_MODEL = 'qwen-audio-4-live'
 export const DEFAULT_DASHSCOPE_REALTIME_MODEL = DASHSCOPE_AUDIO_31_REALTIME_MODEL
 export const DEFAULT_DASHSCOPE_REALTIME_VOICE = 'longanqian_v3.1'
 export const DASHSCOPE_AUDIO_FLASH_REALTIME_MODEL = 'qwen-audio-3.0-realtime-flash'
@@ -34,6 +35,9 @@ export const dashscopeModels = defineProviderModels(DEFAULT_DASHSCOPE_REALTIME_M
   },
   [DASHSCOPE_OMNI_PLUS_REALTIME_MODEL]: {
     label: 'Qwen3.5 Omni Plus Realtime', api: 'omni', voice: 'Ethan',
+  },
+  [DASHSCOPE_AUDIO_4_LIVE_MODEL]: {
+    label: 'Qwen Audio 4 Live', api: 'live', voice: 'zhixia',
   },
   [DASHSCOPE_AUDIO_31_LIVE_MODEL]: {
     // The public ID selects the Live service; its adapter binds the 4.0 Preview

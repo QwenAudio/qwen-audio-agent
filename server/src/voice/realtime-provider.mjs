@@ -174,6 +174,7 @@ export class RealtimeFrontend {
       provider.createProtocol?.({
         connectionId: this.connectionId,
         provider,
+        diagnose: event => this.diagnose({ ...event, provider: provider.key, connectionId: this.connectionId }),
         // Protocol hook: a synthetic provider event, through normalizeIncoming.
         emit: event => this.emitProviderEvent(event),
         // Protocol hook: a wire event of its own; correlate: false skips requests.

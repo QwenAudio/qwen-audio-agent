@@ -357,29 +357,37 @@ export class RealtimeInputRuntime {
       this.send({ type: GatewayServerEvent.VOICE_STATE, state: 'idle', turnId: inputTurnId, origin: 'model' })
       return
     }
+    // A rejected item or cancelled request may never produce response.created.
+    // A timeout during an already-started reply must still be reported, but
+    // late outcomes from a superseded turn must not reset the new turn.
+    const failInput = error => {
+      if (inputContext.turnGeneration !== this.turns.current().turnGeneration) return
+      if (!this.turns.failManualInput(inputContext) && !error) return
+      this.announcementWindow.responseDone({ turnId: inputTurnId, failed: true })
+      this.send({
+        type: GatewayServerEvent.VOICE_STATE,
+        state: 'idle',
+        turnId: inputTurnId,
+        origin: 'model',
+      })
+      if (error) this.reportFrontendError(error)
+      this.announcements.flush()
+    }
     this.ensureFrontend()
       .then(() => this.submitUserInput(parts, inputContext))
       .then(outcome => {
-        // Native input scheduling does not reserve a Realtime response slot.
-        // Allow the next spoken input even while this request awaits a reply.
-        if (this.getFrontend()?.capabilities?.automaticUserResponses) {
+        if (outcome?.timedOut) {
+          failInput(new Error(outcome.phase === 'inactivity'
+            ? '实时模型回复中断，请再试一次。'
+            : '实时模型没有开始回复，请再试一次。'))
+        } else if (outcome?.failed || outcome?.cancelled || outcome?.skipped) {
+          // Provider errors already travel through the session error handler.
+          failInput()
+        } else if (this.getFrontend()?.capabilities?.automaticUserResponses) {
+          // Native input scheduling does not reserve a Realtime response slot.
           this.turns.finishManualResponse(inputContext)
         }
-        if (!outcome?.timedOut) return
-        this.turns.failManualInput(inputContext)
-        this.send({
-          type: GatewayServerEvent.VOICE_STATE,
-          state: 'idle',
-          turnId: inputTurnId,
-          origin: 'model',
-        })
-        this.reportFrontendError(new Error(
-          '实时模型没有开始回复，请再试一次。',
-        ))
       })
-      .catch(error => {
-        this.turns.failManualInput(inputContext)
-        this.reportFrontendError(error)
-      })
+      .catch(failInput)
   }
 }

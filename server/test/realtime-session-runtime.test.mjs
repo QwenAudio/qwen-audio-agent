@@ -2469,9 +2469,11 @@ for (const outcome of ['cancelled', 'timedOut', 'failed']) {
     h.send({ type: Input.TEXT_MESSAGE, text: '换成查后天的' })
     await until(() => requests.length === 2)
 
+    const eventCount = h.events.length
     if (outcome === 'failed') requests[0].reject(new Error('late failure of typed #1'))
     else requests[0].resolve({ [outcome]: true })
     await tick()
+    assert.equal(h.events.slice(eventCount).some(event => ['error', 'voice.state'].includes(event.type)), false)
     assert.equal(speechAccepted(h, f, 'voice-after-settlement'), false, 'typed #2 still owns the input')
 
     f.emit({ type: 'response.created', response: { id: 'typed-2' }, __voiceContext: requests[1].context })
@@ -2503,6 +2505,76 @@ test('switching to external input interrupts a pending typed turn and releases i
   requests[0].resolve({ cancelled: true })
   await tick()
   assert.equal(speechAccepted(h, f, 'voice-after-external-input'), true)
+})
+
+for (const outcome of [{ failed: true, phase: 'input' }, { failed: true, phase: 'start' },
+  { cancelled: true }, { skipped: true }]) {
+  test(`speech resumes when a typed request ends before response.created (${outcome.phase || Object.keys(outcome)[0]})`, async t => {
+    const h = harness(t)
+    const f = await h.connect()
+    const requests = deferredTypedInput(f)
+    h.send({ type: Input.TEXT_MESSAGE, text: '帮我查一下天气' })
+    await until(() => requests.length === 1)
+    assert.equal(speechAccepted(h, f, 'still-pending'), false)
+    requests[0].resolve(outcome)
+    await tick()
+    assert.equal(h.events.findLast(event => event.type === 'voice.state').state, 'idle')
+    assert.equal(speechAccepted(h, f, 'first-after-failure'), true)
+    assert.equal(speechAccepted(h, f, 'second-after-failure'), true)
+    assert.equal(h.events.filter(event => event.type === 'error').length, 0)
+  })
+}
+
+test('disconnect releases an unanswered typed turn even if its cancellation settles after reconnect', async t => {
+  const h = harness(t)
+  const first = await h.connect()
+  const old = deferredTypedInput(first)
+  h.send({ type: Input.TEXT_MESSAGE, text: 'first question' })
+  await until(() => old.length === 1)
+  first.disconnect()
+  await until(() => h.frontends.length === 2 && h.frontends[1].ready)
+  const next = h.frontends[1]
+  assert.equal(speechAccepted(h, next, 'after-reconnect'), true)
+
+  const current = deferredTypedInput(next)
+  h.send({ type: Input.TEXT_MESSAGE, text: 'new question' })
+  await until(() => current.length === 1)
+  const count = h.events.length
+  old[0].resolve({ cancelled: true })
+  await tick()
+  assert.equal(h.events.slice(count).some(event => event.type === 'voice.state'), false)
+  assert.equal(speechAccepted(h, next, 'during-second-request'), false)
+  next.emit({ type: 'response.created', response: { id: 'next-reply' }, __voiceContext: current[0].context })
+  assert.equal(speechAccepted(h, next, 'after-second-reply'), true)
+  current[0].resolve({ completed: true })
+})
+
+test('a failed typed request releases a waiting task announcement without another user turn', async t => {
+  const h = harness(t)
+  const f = await h.connect()
+  const requests = deferredTypedInput(f)
+  const task = h.request('background work')
+  h.send({ type: Input.TEXT_MESSAGE, text: 'hello' })
+  await until(() => requests.length === 1 && h.runs.has(task.id))
+  h.runs.get(task.id).resolve({ content: 'result' })
+  await h.manager.wait(task.id)
+  assert.equal(f.deliveries.length, 0)
+  requests[0].resolve({ failed: true, phase: 'input' })
+  await until(() => f.deliveries.some(delivery => delivery.origin === 'announcement'))
+  assert.equal(h.runs.size, 1)
+})
+
+test('a timeout during an active typed response still reports the interrupted reply', async t => {
+  const h = harness(t)
+  const f = await h.connect()
+  const requests = deferredTypedInput(f)
+  h.send({ type: Input.TEXT_MESSAGE, text: 'hello' })
+  await until(() => requests.length === 1)
+  f.emit({ type: 'response.created', response: { id: 'reply' }, __voiceContext: requests[0].context })
+  requests[0].resolve({ timedOut: true, phase: 'inactivity' })
+  await tick()
+  assert.match(h.events.findLast(event => event.type === 'error').message, /回复中断/u)
+  assert.equal(speechAccepted(h, f, 'after-timeout'), true)
 })
 
 test('silent Skydive sends PCM only to ASR, forwards speech directly and restores conversation', async t => {

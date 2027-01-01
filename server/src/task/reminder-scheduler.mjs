@@ -110,9 +110,21 @@ export class ReminderScheduler {
         timeZone: task.schedule?.timeZone,
       },
     )
-    if (nextAt) this.scheduleNext(task, nextAt, recurrence)
+    if (nextAt && !this.hasLaterOccurrence(task)) this.scheduleNext(task, nextAt, recurrence)
     this.taskManager.emit(TaskDomainEvent.SCHEDULED_FIRED, task)
     return true
+  }
+
+  // A queued/running reminder can be replayed after its successor has
+  // already been persisted. Only the last occurrence extends the series,
+  // even when several dates are overdue or the successor was cancelled.
+  hasLaterOccurrence(task) {
+    if (!task.seriesId) return false
+    for (const other of this.taskManager.tasks.values()) {
+      if (other.ownerId === task.ownerId && other.sessionId === task.sessionId
+        && other.seriesId === task.seriesId && other.schedule?.at > task.schedule.at) return true
+    }
+    return false
   }
 
   scheduleNext(task, at, recurrence) {

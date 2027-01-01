@@ -6,6 +6,7 @@ import { parseEnv } from 'node:util'
 import test from 'node:test'
 import {
   DASHSCOPE_AUDIO_31_LIVE_MODEL,
+  DASHSCOPE_AUDIO_4_LIVE_MODEL,
   DEFAULT_DASHSCOPE_REALTIME_MODEL,
   assertRealtimeFrontendModel,
   normalizeRealtimeProvider,
@@ -83,6 +84,12 @@ test('workspace shortcut selects the declared Live API path and respects explici
     DASHSCOPE_WORKSPACE_ID: 'workspace-test', DASHSCOPE_API_KEY: 'test-only-key',
   }
   assert.equal(resolveRealtimeFrontendConfiguration(environment).active.endpoint, liveEndpoint)
+  const live4 = resolveRealtimeFrontendConfiguration({
+    ...environment, QWEN_AUDIO_REALTIME_MODEL: DASHSCOPE_AUDIO_4_LIVE_MODEL,
+  }).active
+  assert.equal(live4.endpoint, liveEndpoint)
+  assert.equal(live4.adapter, 'dashscope-live')
+  assert.equal(live4.modelProfile.sessionDefaults.voice, 'zhixia')
   assert.equal(resolveRealtimeFrontendConfiguration(environment).credential, 'test-only-key')
   assert.equal(resolveRealtimeFrontendConfiguration({
     ...environment, QWEN_AUDIO_REALTIME_URL: 'wss://router.example/custom/live',

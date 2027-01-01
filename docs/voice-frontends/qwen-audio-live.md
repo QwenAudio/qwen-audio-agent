@@ -1,4 +1,4 @@
-# Qwen Audio 3.1 Live
+# Qwen Audio 4 Live / 3.1 Live
 
 Qwen Audio Live handles full-duplex spoken conversation and decides when to delegate
 work. This integration uses **Client mode**: the Gateway executes delegated
@@ -12,8 +12,8 @@ Edit the user configuration file shown by `qwenaudio config`:
 ```dotenv
 QWEN_AUDIO_REALTIME_PROVIDER=dashscope
 QWEN_AUDIO_REALTIME_API_KEY=your-dashscope-key
-QWEN_AUDIO_REALTIME_MODEL=qwen-audio-3.1-live
-QWEN_AUDIO_REALTIME_URL=wss://<WorkspaceId>.cn-beijing.maas.aliyuncs.com/api-ws/v1/live?model=qwen-audio-3.1-live
+QWEN_AUDIO_REALTIME_MODEL=qwen-audio-4-live
+QWEN_AUDIO_REALTIME_URL=wss://<WorkspaceId>.cn-beijing.maas.aliyuncs.com/api-ws/v1/live
 QWEN_AUDIO_REALTIME_VOICE=
 
 # Example: choose an installed and authenticated backend Agent.
@@ -27,26 +27,30 @@ the public DashScope `/realtime` URL is not a substitute. The existing
 `DASHSCOPE_WORKSPACE_ID` compatibility setting can construct the Live endpoint
 when no explicit `QWEN_AUDIO_REALTIME_URL` is configured.
 
-In Desktop, choose **Voice frontend → DashScope → Qwen Audio 3.1 Live**, then
+In Desktop, choose **Voice frontend → DashScope → Qwen Audio 4 Live**, then
 fill in the workspace URL. The provider stays `dashscope`; protocol selection
 is internal. When switching from Realtime, replace the URL and clear any
 incompatible voice override. A terminal Gateway must be restarted after editing
 the file; for an installed service, run `qwenaudio gateway restart`.
 
-| Setting | This integration |
-| --- | --- |
-| Model selection | `qwen-audio-3.1-live` |
-| Default voice | `yunshu` |
-| Turn detection | `duplex` |
-| Audio transport | Mono PCM16, 16 kHz input / 24 kHz output |
-| Execution | Client delegation to the configured backend |
+| QWEN_AUDIO_REALTIME_MODEL | session.model | Default voice |
+| --- | --- | --- |
+| `qwen-audio-4-live` | `beta` | `zhixia` |
+| `qwen-audio-3.1-live` | `qwen-audio-4.0-realtime-preview` | `yunshu` |
 
-The service route remains `qwen-audio-3.1-live`. Following the official duplex
-configuration, the adapter uses `qwen-audio-4.0-realtime-preview` for
-`session.model`, with `turn_detection.type=duplex`. These are fixed protocol
-settings, not a second model selector. Clear a Realtime voice override such as
-`longanqian_v3.1` when switching; this Live configuration defaults to `yunshu`.
-The upstream configuration is described in the official
+To switch versions in the same workspace, change the model and clear the voice override.
+The adapter sets the URL model parameter. Both use duplex mode and mono PCM16
+at 16 kHz input and 24 kHz output.
+
+4 Live updates and queries target tasks on the current connection. Replies use
+the operation ID. The Gateway sends updates serially per task and reports pending
+delivery before switching result routing on backend acknowledgement. If delivery
+fails, the update receives an error, dependent changes are rejected, and the
+previous confirmed ID remains active. A completed result is recorded locally
+while its voice reply waits for delivery confirmation. Unsent changes are
+discarded on disconnect. Cancellation requests return an error directing the user to
+client controls. Permissions and structured answers also require client action.
+See the official
 [client-event reference](https://help.aliyun.com/zh/model-studio/qwen-audio-live-client-events).
 
 Choose and configure a [backend Agent](../backends/overview.md) before requesting

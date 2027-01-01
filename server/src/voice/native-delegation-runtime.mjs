@@ -171,6 +171,67 @@ export class NativeDelegationRuntime {
     }
   }
 
+  // Keep one delivery queue per task. An operation can be referenced while it
+  // waits, but only a backend delivery acknowledgement changes the reply ID.
+  queueChange(binding, parent, input, context) {
+    const root = this.tasks.get(parent.taskId)
+    if (!root || !this.current(root)) throw new Error('当前连接找不到目标任务。')
+    if (root.finalUpdate) throw new Error('正在确认上一轮修改，请稍后重试。')
+    binding.taskId = root.taskId
+    root.changes ??= []
+    const change = { binding, parent, input, context }
+    root.changes.push(change)
+    if (root.changes.length > 1) {
+      this.enqueue(root, { kind: 'progress', delegationId: binding.delegationId,
+        content: '修改已排队，等待前一项修改确认。' })
+    } else {
+      this.advanceChanges(root)
+    }
+    return !binding.rejected
+  }
+
+  advanceChanges(root) {
+    if (root.advancing || !this.current(root)) return
+    root.advancing = true
+    try {
+      while (root.changes.length) {
+        const change = root.changes[0]
+        const { binding, parent, input, context } = change
+        const delegationId = binding.delegationId
+        try {
+          if (!change.sent) {
+            if (parent.rejected) throw new Error('目标修改未成功，本次修改未提交。')
+            if (root.finalUpdate) throw new Error('原任务已结束，排队的修改未提交。')
+            this.assertAvailable()
+            this.taskOperations.update(input, context)
+            change.sent = true
+            this.enqueue(root, { kind: 'progress', delegationId, content: '修改已受理，等待后台确认。' })
+          }
+          const status = this.taskOperations.updateStatus(root.taskId, input.submissionKey, context)
+          if (status === 'pending' || status === 'queued') {
+            if (!root.finalUpdate?.stopped) return
+            throw new Error('任务已停止，无法确认修改已送达。')
+          }
+          if (status !== 'delivered') throw new Error('修改投递失败，未确认新要求生效。')
+          root.replyId = delegationId
+          root.queue = root.queue.filter(item => !item.coalescible)
+          this.enqueue(root, { kind: 'progress', delegationId, content: '后台已收到修改要求。' })
+        } catch (error) {
+          binding.rejected = true
+          this.enqueue(root, { kind: 'result', delegationId, content: error.message,
+            error: { code: error.code || 'update_failed', message: error.message } })
+        }
+        root.changes.shift()
+      }
+      if (root.finalUpdate) {
+        this.enqueue(root, root.finalUpdate.result)
+        root.finalUpdate = null
+      }
+    } finally {
+      root.advancing = false
+    }
+  }
+
   handle(event) {
     const frontend = this.getFrontend()
     if (this.closed || !frontend?.ready || !frontend.capabilities?.nativeDelegation) return false
@@ -193,6 +254,30 @@ export class NativeDelegationRuntime {
     const context = { ownerId: this.ownerId, sessionId: this.sessionId,
       ...(inputContext ? { turnId: inputContext.turnId, turnGeneration: inputContext.turnGeneration } : {}) }
     try {
+      // Live 4 uses a new reply ID per operation. Resolve targets only within
+      // this connection and provider session, never by a model-supplied task ID.
+      let target, parent
+      if (event.operation && event.operation !== 'created') {
+        if (!event.targets?.length) throw new Error('委派操作缺少有效目标。')
+        const tasks = new Map()
+        for (const id of event.targets) {
+          const prior = this.bindings.get(JSON.stringify([frontend.connectionId, event.providerSessionId, id]))
+          const task = prior?.taskId && this.current(prior) && this.taskOperations.get(prior.taskId, context)
+          if (!task) throw new Error('当前连接找不到目标委派，未执行操作。')
+          if (event.operation === 'update') parent = prior
+          tasks.set(task.id, task)
+        }
+        if (event.operation === 'get') {
+          this.enqueue(binding, { kind: 'result', content: [...tasks.values()].map(taskStateText).join('\n\n') })
+          return true
+        }
+        if (event.operation === 'cancel') {
+          // LIVE_PROMPT reserves cancellation for explicit client controls.
+          throw new Error('尚未取消任务，请用户通过客户端取消。')
+        }
+        if (event.operation !== 'update' || tasks.size !== 1) throw new Error('不支持此委派操作。')
+        target = tasks.values().next().value
+      }
       this.assertAvailable()
       // Providers supply execution-ready text, not their native context schema.
       // Later additions update the same task without resubmitting its base input.
@@ -212,15 +297,17 @@ export class NativeDelegationRuntime {
       const input = taskInput(units, this.inputAssets, context)
       if (input.instruction.length > 16_000) throw new Error('委派内容过长，请缩小任务范围后重试。')
       const submissionKey = JSON.stringify(['native', key, event.eventId])
-      if (!binding.taskId) {
+      if (!binding.taskId && !target) {
         this.submit(binding, { ...input, objective: text(event.input?.objective) || text(units[0].objective) }, context, submissionKey)
       } else {
-        const task = this.taskOperations.get(binding.taskId, context)
+        const task = target || this.taskOperations.get(binding.taskId, context)
         // Task additions are not an authorization or a correlated user reply.
         if (task?.authorization?.status === 'pending' || task?.inputRequest?.status === 'pending') {
           throw new Error('任务正在等待用户回答。请先回复对应的权限或任务提问，不要作为普通任务补充。')
         }
-        this.taskOperations.update({ ...input, taskId: binding.taskId, submissionKey }, context)
+        const update = { ...input, taskId: task.id, submissionKey }
+        if (target) return this.queueChange(binding, parent, update, context)
+        this.taskOperations.update(update, context)
       }
       binding.inputs = inputs
       this.accepted(binding)
@@ -239,17 +326,21 @@ export class NativeDelegationRuntime {
     if (this.stateBinding && (STATE_CHANGES.has(event.type)
       || (event.type === Event.UPDATED && task.status === 'queued'))) this.syncTaskState()
     if (!binding) return
+    if (event.type === Event.UPDATED && binding.changes?.length) this.advanceChanges(binding)
     if (TERMINAL.has(event.type)) {
       const revision = `${task.revision || 0}:${event.type}`
       if (binding.results.has(revision)) return
       binding.results.add(revision)
       // Record execution facts even when the cloud connection has gone away.
       this.onResult(task)
-      binding.queue = binding.queue.filter(update => update.kind !== 'progress')
-      this.enqueue(binding, { kind: 'result', content: `${taskStateText(task)}\n${
+      const result = { kind: 'result', content: `${taskStateText(task)}\n${
         task.status === 'completed' ? task.result || '任务已完成。'
           : task.status === 'cancelled' ? '任务已取消。' : task.error || '任务执行失败。'}`,
-      ...(task.status === 'failed' ? { error: { code: 'task_failed', message: task.error || '任务执行失败。' } } : {}) })
+      ...(task.status === 'failed' ? { error: { code: 'task_failed', message: task.error || '任务执行失败。' } } : {}) }
+      if (binding.changes?.length && this.current(binding)) {
+        binding.finalUpdate = { result, stopped: event.type !== Event.COMPLETED }
+        this.advanceChanges(binding)
+      } else this.enqueue(binding, result)
     } else if (event.type === Event.UPDATED && event.message
       && task.authorization?.status !== 'pending' && task.inputRequest?.status !== 'pending') {
       this.enqueue(binding, { kind: 'progress', content: `task_id: ${task.id}\n${event.message}` })
@@ -296,7 +387,7 @@ export class NativeDelegationRuntime {
     // Correlation only: never log the task text, request prompt, schema or files.
     return { provider: binding.frontend.provider?.key || '', connectionId: binding.frontend.connectionId,
       providerSessionId: binding.providerSessionId ?? null, taskId: binding.taskId ?? null,
-      delegationId: binding.delegationId, updateKind: update.kind,
+      delegationId: update.delegationId ?? binding.delegationId, updateKind: update.kind,
       taskRequestId: update.requestId ?? null, requestKind: update.request?.kind ?? null }
   }
 
@@ -304,7 +395,11 @@ export class NativeDelegationRuntime {
     if (!this.current(binding)) return
     // Coalesce unsent progress only. Requests and terminal results are ordered,
     // bounded and never wait for a local speech/announcement window.
-    binding.queue = binding.queue.filter(pending => pending.kind !== 'progress')
+    // Pin the reply ID before waiting for the preceding cloud receipt. Explicit
+    // operation acknowledgements must survive progress coalescing.
+    if (!update.delegationId) binding.queue = binding.queue.filter(pending => !pending.coalescible)
+    update = { ...update, coalescible: update.kind === 'progress' && !update.delegationId,
+      delegationId: update.delegationId ?? binding.replyId ?? binding.delegationId }
     if (binding.queue.length >= 64) {
       this.onError(new Error('Live 任务更新积压，未自动重发；请通过客户端查看状态。'), this.deliveryContext(binding, update))
       return
@@ -320,7 +415,7 @@ export class NativeDelegationRuntime {
         const update = binding.queue.shift()
         if (update.current && !update.current()) continue
         try {
-          const receipt = await binding.frontend.sendDelegationUpdate({ delegationId: binding.delegationId,
+          const receipt = await binding.frontend.sendDelegationUpdate({ delegationId: update.delegationId,
             kind: update.kind, taskId: binding.taskId ?? null, providerSessionId: binding.providerSessionId ?? null,
             ...(update.request ? { request: update.request } : { content: update.content }),
             ...(update.error ? { error: update.error } : {}),
@@ -346,6 +441,8 @@ export class NativeDelegationRuntime {
     for (const binding of this.bindings.values()) {
       binding.detached = true
       binding.queue = []
+      binding.changes = []
+      binding.finalUpdate = null
     }
   }
 

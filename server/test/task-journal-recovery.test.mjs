@@ -69,3 +69,28 @@ test('journal reconciliation preserves the recurring series anchor', () => {
   assert.equal(manager.restoreFromJournalSnapshots([{ ...created }]), 1)
   assert.equal(manager.tasks.get(created.id).recurrenceStartAt, firstAt)
 })
+
+for (const changed of [
+  { createdAt: 2 }, { ownerId: 'other' }, { sessionId: 'other' },
+  { revision: 2 }, { completedAt: 3 }, { result: 'different outcome' },
+]) {
+  test(`journal reconciliation never borrows continuation from different work: ${JSON.stringify(changed)}`, () => {
+    const now = Date.now()
+    const saved = {
+      id: 'task_1', ownerId: 'owner', sessionId: 'voice', objective: 'original',
+      status: 'completed', result: 'done', createdAt: 1, startedAt: 2, completedAt: now,
+      backendContext: { sessionId: 'original-project' }, submissionKey: 'once', executionVersion: 1,
+    }
+    const manager = new TaskManager({
+      terminalTtlMs: Number.MAX_SAFE_INTEGER,
+      store: { load: () => [saved], save() {} },
+    })
+    manager.restoreFromJournalSnapshots([{ ...manager.get(saved.id), ...changed }])
+    const current = manager.tasks.get(saved.id)
+    assert.equal(current.backendContext, undefined)
+    if ('ownerId' in changed || 'sessionId' in changed || 'createdAt' in changed) {
+      assert.equal(current.submissionKey, undefined)
+    }
+    assert.equal(manager.get(saved.id).revision, changed.revision || 1)
+  })
+}

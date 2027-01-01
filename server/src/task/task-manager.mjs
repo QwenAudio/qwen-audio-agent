@@ -53,6 +53,35 @@ export function taskExecutionContext(task, { onEvent, signal }) {
   })
 }
 
+// The journal records the public Task. Only the compact store has the
+// submission keys, update receipts and adapter-owned continuation data.
+function reconcileJournalTask(snapshot, existing) {
+  const saved = { ...snapshot }
+  if (snapshot.revision) saved.executionVersion = snapshot.revision
+  if (!existing || !Number.isFinite(snapshot.createdAt)
+    || existing.createdAt !== snapshot.createdAt
+    || existing.ownerId !== snapshot.ownerId || existing.sessionId !== snapshot.sessionId
+    || normalizeTaskScope(existing.scope) !== normalizeTaskScope(snapshot.scope)
+    || (existing.kind || 'work') !== (snapshot.kind || 'work')) return saved
+
+  // The creation key belongs to the task lifetime, across continuations.
+  saved.submissionKey ??= existing.submissionKey
+  if ((existing.executionVersion || 0) !== (saved.executionVersion || 0)
+    || (existing.recoveryPersistedStatus || existing.status) !== snapshot.status
+    || existing.startedAt !== snapshot.startedAt || existing.completedAt !== snapshot.completedAt) return saved
+
+  const projected = publicTask(existing)
+  saved.previousResults ??= existing.previousResults
+  saved.queuedAt ??= existing.queuedAt
+  if (isDeepStrictEqual(projected.updates, snapshot.updates)) saved.updates = existing.updates
+  if (projected.result === snapshot.result && projected.error === snapshot.error
+    && isDeepStrictEqual(projected.delegation, snapshot.delegation)) {
+    saved.delegation = existing.delegation
+    saved.backendContext ??= existing.backendContext
+  }
+  return saved
+}
+
 export class TaskManager {
   constructor({
     runner = null,
@@ -298,7 +327,7 @@ export class TaskManager {
         && Number.isFinite(Number(value))
       )
       this.restore([{
-        ...snapshot,
+        ...reconcileJournalTask(snapshot, existing),
         ...(
           hasAnchor(journalAnchor)
             ? { recurrenceStartAt: Number(journalAnchor) }

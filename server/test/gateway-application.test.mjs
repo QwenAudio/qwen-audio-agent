@@ -1723,3 +1723,103 @@ test('health client-input capability uses authenticated owner scope and local ag
   assert.equal(local.body.voiceInput.clients.length, 2)
   assert.equal(calls.at(-1), undefined)
 })
+
+function restartableGateway(t, options) {
+  const directory = mkdtempSync(join(tmpdir(), 'qwaudio-journal-restart-'))
+  const applications = []
+  t.after(async () => {
+    for (const application of applications) await application.close()
+    rmSync(directory, { recursive: true, force: true })
+  })
+  return () => {
+    const application = createGatewayApplication({
+      config: { ...config, stateDirectory: directory, taskStatePath: join(directory, 'tasks.json') },
+      conversationSync: new ConversationSync(),
+      agent: disabledBackend(), parentPort: null, autoStart: false, publicEndpoint: null,
+      frontendMcp: null, frontendOpenApi: null, memoryProvider: null,
+      ...options,
+    })
+    applications.push(application)
+    return application
+  }
+}
+
+test('a Gateway restart preserves task.create deduplication with both task store and journal enabled', async t => {
+  const run = t.mock.fn(async () => ({ content: 'done' }))
+  const open = restartableGateway(t, { backendRuntime: { run } })
+  const context = { ownerId: 'owner', sessionId: 'voice' }
+  const message = { type: 'task.create', event_id: 'create-once', message: { parts: [{ type: 'text', text: 'work' }] } }
+  const first = open()
+  const { task } = await first.services.runtimeCommands.execute(message, context)
+  await first.services.taskManager.wait(task.id)
+  await first.close()
+
+  const second = open()
+  const duplicate = await second.services.runtimeCommands.execute(message, context)
+  await second.services.taskManager.wait(duplicate.task.id)
+  assert.equal(duplicate.task.id, task.id)
+  assert.equal(run.mock.callCount(), 1)
+  assert.equal('submissionKey' in duplicate.task, false)
+})
+
+test('a restarted Gateway continues the same backend execution and deduplicates previous task.update requests', async t => {
+  const continuation = { adapter: 'fixture', sessionId: 'private-session' }
+  const run = t.mock.fn(async () => ({ content: 'done', continuation }))
+  const open = restartableGateway(t, { backendRuntime: { run, canUpdate: () => true } })
+  const context = { ownerId: 'owner', sessionId: 'voice' }
+  const first = open()
+  const task = first.services.runtimeCommands.createTask({
+    event_id: 'create', message: { parts: [{ type: 'text', text: 'work' }] },
+  }, context)
+  await first.services.taskManager.wait(task.id)
+  const update = {
+    type: 'task.update', task_id: task.id, event_id: 'update-1',
+    message: { parts: [{ type: 'text', text: 'continue' }] },
+  }
+  await first.services.runtimeCommands.execute(update, context)
+  await first.services.taskManager.wait(task.id)
+  await first.close()
+
+  const { runtimeCommands, taskManager, sessionJournal } = open().services
+  const retry = await runtimeCommands.execute(update, context)
+  assert.equal(retry.status, 'duplicate')
+  assert.equal(retry.task.revision, 1)
+  assert.doesNotMatch(JSON.stringify(sessionJournal.taskSnapshotsSync()), /private-session|update-1/u)
+  const next = await runtimeCommands.execute({ ...update, event_id: 'update-2' }, context)
+  assert.equal(next.status, 'accepted')
+  const completed = await taskManager.wait(task.id)
+  assert.equal(completed.revision, 2)
+  assert.equal(run.mock.callCount(), 3)
+  assert.deepEqual(run.mock.calls[2].arguments[0].resumeContext, continuation)
+  assert.equal('backendContext' in completed, false)
+})
+
+test('a restarted Gateway offers the complete private delegation checkpoint to its adapter', async t => {
+  const delegation = { title: 'projects', targets: [
+    { id: 'one', sessionId: 'private-one' }, { id: 'two', sessionId: 'private-two' },
+  ] }
+  const recovered = t.mock.fn(async () => ({ content: 'recovered' }))
+  const open = restartableGateway(t, { agent: {
+    ...disabledBackend(), canRecoverDelegatedWork: () => true, recoverDelegatedWork: recovered,
+  } })
+  const first = open()
+  const started = Promise.withResolvers()
+  const blocked = Promise.withResolvers()
+  const task = first.services.taskManager.create({
+    ownerId: 'owner', sessionId: 'voice', objective: 'work',
+    runner: (_objective, { onEvent }) => {
+      onEvent({ type: 'backend.delegated', delegation })
+      started.resolve()
+      return blocked.promise
+    },
+  })
+  await started.promise
+  await first.close()
+  const { taskManager, sessionJournal } = open().services
+  const result = await taskManager.wait(task.id)
+  assert.equal(result.status, 'completed')
+  assert.equal(recovered.mock.callCount(), 1)
+  assert.deepEqual(recovered.mock.calls[0].arguments[0].delegation, delegation)
+  assert.doesNotMatch(JSON.stringify(sessionJournal.taskSnapshotsSync()), /private-one|private-two/u)
+  assert.equal('targets' in result.delegation, false)
+})

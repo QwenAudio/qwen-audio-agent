@@ -15,6 +15,7 @@ import {
   DASHSCOPE_AUDIO_30_REALTIME_MODEL,
   DASHSCOPE_AUDIO_31_REALTIME_MODEL,
   DASHSCOPE_AUDIO_31_FLASH_REALTIME_MODEL,
+  DASHSCOPE_AUDIO_4_LIVE_MODEL,
   DASHSCOPE_AUDIO_FLASH_REALTIME_MODEL,
   realtimeModelCatalog,
 } from '../../shared/realtime-model-catalog.mjs'
@@ -334,8 +335,9 @@ for (const { key, model, provider } of cases) {
       await t.test('confirmed Qwen mute stops all input PCM without blocking text, task receipts or output', async t => {
         const { frontend, peer, events, flush } = await connect(t, key)
         const setup = peer.messages.find(message => message.type === 'session.update').session
-        assert.equal(setup.model, 'qwen-audio-4.0-realtime-preview')
-        assert.equal(setup.voice, 'yunshu')
+        const live4 = model === DASHSCOPE_AUDIO_4_LIVE_MODEL
+        assert.equal(setup.model, live4 ? 'beta' : 'qwen-audio-4.0-realtime-preview')
+        assert.equal(setup.voice, live4 ? 'zhixia' : 'yunshu')
         assert.deepEqual(setup.turn_detection, { type: 'duplex' })
         assert.deepEqual(setup.tools, [])
         assert.deepEqual(setup.delegation, { type: 'client' })
